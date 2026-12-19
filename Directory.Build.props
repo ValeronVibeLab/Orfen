@@ -1,0 +1,5 @@
+<Project>
+  <PropertyGroup>
+    <OrfenEdition Condition="'$(OrfenEdition)' == ''">Public</OrfenEdition>
+  </PropertyGroup>
+</Project>

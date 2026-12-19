@@ -1,0 +1,55 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Orfen">
+  <Style x:Key="OrfenWindowTitleStyle" TargetType="TextBlock">
+    <Setter Property="FontSize" Value="{x:Static local:UiTypography.MainTitle}"/>
+    <Setter Property="FontWeight" Value="{x:Static local:UiTypography.Strong}"/>
+    <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+    <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    <Setter Property="ToolTip" Value="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+  </Style>
+  <Style x:Key="OrfenAuxTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource OrfenWindowTitleStyle}">
+    <Setter Property="FontSize" Value="{x:Static local:UiTypography.AuxiliaryTitle}"/>
+    <Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/>
+  </Style>
+  <Style x:Key="OrfenSectionTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource SectionTextStyle}"/>
+  <Style x:Key="OrfenCaptionStyle" TargetType="TextBlock" BasedOn="{StaticResource HintTextStyle}"/>
+  <Style x:Key="OrfenWindowFrameStyle" TargetType="Border">
+    <Setter Property="Background" Value="{StaticResource AuxiliaryBackground}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource AuxiliaryBorder}"/>
+    <Setter Property="BorderThickness" Value="{x:Static local:UiLayout.StandardBorderThickness}"/>
+    <Setter Property="ClipToBounds" Value="True"/>
+  </Style>
+  <Style x:Key="OrfenTitleBarStyle" TargetType="Border">
+    <Setter Property="Background" Value="{StaticResource AuxiliaryHeader}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource DialogSeparator}"/>
+    <Setter Property="BorderThickness" Value="0,0,0,1"/>
+    <Setter Property="Padding" Value="{x:Static local:UiLayout.HeaderPadding}"/>
+  </Style>
+  <Style x:Key="OrfenDialogFooterStyle" TargetType="Border">
+    <Setter Property="Background" Value="{StaticResource DialogFooter}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource DialogSeparator}"/>
+    <Setter Property="BorderThickness" Value="0,1,0,0"/>
+    <Setter Property="Padding" Value="{x:Static local:UiLayout.FooterPadding}"/>
+  </Style>
+  <Style x:Key="OrfenAuxButtonStyle" TargetType="Button" BasedOn="{StaticResource OrfenButtonBaseStyle}">
+    <Setter Property="Margin" Value="4,0,0,0"/>
+  </Style>
+  <Style x:Key="OrfenChromeButtonStyle" TargetType="Button" BasedOn="{StaticResource OrfenButtonBaseStyle}">
+    <Setter Property="Width" Value="{x:Static local:UiLayout.HeaderActionWidth}"/>
+    <Setter Property="MinWidth" Value="{x:Static local:UiLayout.HeaderActionWidth}"/>
+    <Setter Property="Height" Value="{x:Static local:UiLayout.CloseHeight}"/>
+    <Setter Property="Padding" Value="0"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="BorderBrush" Value="Transparent"/>
+    <Setter Property="Foreground" Value="{StaticResource TextBrushBEBEBE}"/>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush36333F}"/><Setter Property="BorderBrush" Value="{StaticResource BorderBrush4A4856}"/><Setter Property="Foreground" Value="{StaticResource TextBrushE0E0E0}"/></Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="OrfenCloseButtonStyle" TargetType="Button" BasedOn="{StaticResource OrfenChromeButtonStyle}">
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush2A1D1F}"/><Setter Property="BorderBrush" Value="{StaticResource BorderBrush5A393D}"/><Setter Property="Foreground" Value="{StaticResource TextBrushE0C2C5}"/></Trigger>
+    </Style.Triggers>
+  </Style>
+</ResourceDictionary>

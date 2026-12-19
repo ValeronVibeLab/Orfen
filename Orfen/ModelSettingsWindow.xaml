@@ -1,0 +1,80 @@
+<Window x:Class="Orfen.ModelSettingsWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:local="clr-namespace:Orfen" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework" Title="Настройки модели — Orfen" Width="900" Height="680" MinWidth="440" MinHeight="420" WindowStyle="None" WindowStartupLocation="CenterOwner" Background="{StaticResource SurfaceBrush121218}" Foreground="{StaticResource TextBrushCBCBCB}" FontFamily="{StaticResource OrfenFont}" ShowInTaskbar="False" SizeChanged="Window_SizeChanged">
+  <Window.Resources>
+    <Style TargetType="TextBox" BasedOn="{StaticResource OrfenTextBoxStyle}"/>
+    <Style TargetType="Button" BasedOn="{StaticResource OrfenButtonBaseStyle}"><Setter Property="Height" Value="{x:Static local:UiLayout.ButtonHeight}"/><Setter Property="MinWidth" Value="92"/><Setter Property="Padding" Value="{x:Static local:UiLayout.ButtonPadding}"/><Setter Property="Margin" Value="6,0,0,0"/><Setter Property="Foreground" Value="{StaticResource TextBrushD0D0D0}"/><Setter Property="Background" Value="{StaticResource SurfaceBrush22222C}"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Cursor" Value="Hand"/></Style>
+    <Style TargetType="ComboBox" BasedOn="{StaticResource OrfenComboBoxStyle}"/>
+    <Style TargetType="ComboBoxItem" BasedOn="{StaticResource OrfenComboBoxItemStyle}"/>
+    <Style x:Key="Section" TargetType="Border" BasedOn="{StaticResource OrfenSettingsSectionStyle}"/>
+    <Style x:Key="Caption" TargetType="TextBlock" BasedOn="{StaticResource OrfenSettingsCaptionStyle}"/>
+    <Style x:Key="Hint" TargetType="TextBlock" BasedOn="{StaticResource OrfenSettingsHintStyle}"/>
+  </Window.Resources>
+  <shell:WindowChrome.WindowChrome><shell:WindowChrome CaptionHeight="42" ResizeBorderThickness="6" CornerRadius="0" GlassFrameThickness="0" UseAeroCaptionButtons="False"/></shell:WindowChrome.WindowChrome>
+  <Grid><Grid.RowDefinitions><RowDefinition Height="{x:Static local:UiLayout.HeaderRow}"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Border Grid.Row="0" Background="{StaticResource SurfaceBrush111116}" BorderBrush="{StaticResource BorderBrush24242D}" BorderThickness="0,0,0,1" MouseLeftButtonDown="Title_MouseLeftButtonDown"><Grid Margin="{x:Static local:UiLayout.HeaderPadding}"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock TextTrimming="CharacterEllipsis" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}" x:Name="TitleHeaderText" Text="Orfen — Настройки модели" Style="{StaticResource OrfenWindowTitleStyle}" FontSize="{x:Static local:UiTypography.SettingsTitle}"/><Button shell:WindowChrome.IsHitTestVisibleInChrome="True" Content="×" Grid.Column="1" HorizontalAlignment="Right" Width="{x:Static local:UiLayout.CloseWidth}" MinWidth="{x:Static local:UiLayout.CloseWidth}" Height="{x:Static local:UiLayout.CloseHeight}" Padding="0" Margin="0" Click="Cancel_Click" Background="Transparent" BorderBrush="Transparent" Style="{StaticResource OrfenCloseButtonStyle}"></Button></Grid></Border>
+<DockPanel Grid.Row="1" Margin="16,10,16,4"><StackPanel DockPanel.Dock="Top">
+      <TextBlock x:Name="ModelNameText" FontSize="{x:Static local:UiTypography.Label}" FontWeight="{x:Static local:UiTypography.Emphasis}" Foreground="{StaticResource TextBrush8EB5C8}" TextTrimming="CharacterEllipsis"/>
+      <TextBlock x:Name="ModelHintText" Text="Параметры сохраняются отдельно для этого GGUF-файла." Style="{StaticResource Hint}" Margin="0,3,0,12"/>
+
+      </StackPanel><StackPanel DockPanel.Dock="Bottom"><TextBlock x:Name="ReloadWarningText" Text="Изменены параметры загрузки. Они вступят в силу после выгрузки и повторной загрузки модели." Foreground="{StaticResource TextBrushD4B868}" TextWrapping="Wrap" Visibility="Collapsed" Margin="2,0,2,8"/>
+      <TextBlock x:Name="ErrorText" Foreground="{StaticResource TextBrushD28E93}" TextWrapping="Wrap" MinHeight="18"/>
+    </StackPanel><TabControl x:Name="Sections" Style="{StaticResource OrfenTabControlStyle}">
+     <TabItem x:Name="AnswerTab" Width="100" Height="32" Style="{StaticResource OrfenTabItemStyle}">
+      <ScrollViewer  VerticalScrollBarVisibility="Auto" Padding="6"><StackPanel>
+       <Border Style="{StaticResource Section}"><StackPanel><TextBlock x:Name="GenerationCaptionText" Text="Генерация — применяется к следующему ответу" Style="{StaticResource Caption}"/>
+        <UniformGrid x:Name="GenerationGrid" Columns="2">
+          <StackPanel Style="{StaticResource OrfenSettingsFieldStyle}"><TextBlock Text="Temperature"/><TextBox x:Name="TemperatureBox"/><TextBlock x:Name="TempHintText" Text="0 — предсказуемо, большее значение — разнообразнее." Style="{StaticResource Hint}"/></StackPanel>
+          <StackPanel Style="{StaticResource OrfenSettingsFieldStyle}"><TextBlock Text="Top P"/><TextBox x:Name="TopPBox"/><TextBlock x:Name="TopPHintText" Text="Ограничивает выбор суммарной вероятностью." Style="{StaticResource Hint}"/></StackPanel>
+          <StackPanel Style="{StaticResource OrfenSettingsFieldStyle}"><TextBlock Text="Top K"/><TextBox x:Name="TopKBox"/><TextBlock x:Name="TopKHintText" Text="Количество наиболее вероятных вариантов; 0 отключает." Style="{StaticResource Hint}"/></StackPanel>
+          <StackPanel Style="{StaticResource OrfenSettingsFieldStyle}"><TextBlock Text="Min P"/><TextBox x:Name="MinPBox"/><TextBlock x:Name="MinPHintText" Text="Отсекает слишком маловероятные варианты; 0 отключает." Style="{StaticResource Hint}"/></StackPanel>
+          <StackPanel Style="{StaticResource OrfenSettingsFieldStyle}"><TextBlock Text="Repeat Penalty"/><TextBox x:Name="RepeatPenaltyBox"/><TextBlock x:Name="RepeatHintText" Text="1 отключает штраф; большее значение уменьшает повторы." Style="{StaticResource Hint}"/></StackPanel>
+          <StackPanel Style="{StaticResource OrfenSettingsFieldStyle}"><TextBlock Text="Frequency Penalty"/><TextBox x:Name="FrequencyPenaltyBox"/><TextBlock x:Name="FreqHintText" Text="Штрафует слова пропорционально частоте повторения." Style="{StaticResource Hint}"/></StackPanel>
+          <StackPanel Style="{StaticResource OrfenSettingsFieldStyle}"><TextBlock Text="Presence Penalty"/><TextBox x:Name="PresencePenaltyBox"/><TextBlock x:Name="PresHintText" Text="Штрафует уже встречавшиеся элементы текста." Style="{StaticResource Hint}"/></StackPanel>
+          <StackPanel Style="{StaticResource OrfenSettingsFieldStyle}"><TextBlock Text="Seed"/><TextBox x:Name="SeedBox"/><TextBlock x:Name="SeedHintText" Text="−1 — случайный; фиксированное число повышает повторяемость." Style="{StaticResource Hint}"/></StackPanel>
+          <StackPanel Style="{StaticResource OrfenSettingsFieldStyle}"><TextBlock x:Name="MaxTokensLabelText" Text="Максимум токенов ответа"/><TextBox x:Name="MaxTokensBox"/><TextBlock x:Name="MaxTokensHintText" Text="Ограничивает длину ответа и резервируется в контексте." Style="{StaticResource Hint}"/></StackPanel>
+        </UniformGrid>
+        <TextBlock x:Name="StopSeqLabelText" Text="Стоп-последовательности — по одной на строке"/><TextBox x:Name="StopSequencesBox" Height="96" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto"/><TextBlock x:Name="StopSeqHintText" Text="Генерация остановится до вывода совпавшей строки." Style="{StaticResource Hint}"/>
+      </StackPanel></Border>
+
+      <Border Style="{StaticResource Section}"><StackPanel><CheckBox x:Name="ThinkingModeBox" Style="{StaticResource OrfenCheckBoxStyle}" Content="Режим рассуждения"/><TextBlock x:Name="ThinkingModeHint" Style="{StaticResource Hint}"/></StackPanel></Border>
+      
+      </StackPanel></ScrollViewer>
+     </TabItem>
+     <TabItem x:Name="ContextTab" Width="168" Height="32" Style="{StaticResource OrfenTabItemStyle}">
+      <ScrollViewer x:Name="SettingsScroll" VerticalScrollBarVisibility="Auto" Padding="6"><StackPanel>
+       <Border Style="{StaticResource Section}"><StackPanel><TextBlock x:Name="ContextCaptionText" Text="Контекст — требует перезагрузки модели" Style="{StaticResource Caption}"/>
+        <TextBlock x:Name="ContextModeLabelText" Text="Режим"/><ComboBox x:Name="ContextModeBox" Margin="0,5,0,10" SelectionChanged="ContextMode_Changed"><ComboBoxItem x:Name="ContextAutoItem" Content="Автоматически (рекомендуется)" Tag="auto"/><ComboBoxItem x:Name="ContextManualItem" Content="Вручную" Tag="manual"/></ComboBox>
+        <StackPanel Margin="0,0,0,10"><TextBlock x:Name="ContextSizeLabelText" Text="Размер контекста"/><TextBox x:Name="ContextSizeBox"/><TextBlock x:Name="ContextSizeHint" Text="В автоматическом режиме рассчитывается перед каждой загрузкой модели." Style="{StaticResource Hint}"/></StackPanel>
+        <Border Background="{StaticResource SurfaceBrush12171A}" BorderBrush="{StaticResource BorderBrush28343A}" BorderThickness="{x:Static local:UiLayout.StandardBorderThickness}" CornerRadius="{x:Static local:UiLayout.ButtonCorners}" Padding="{x:Static local:UiLayout.PanelPadding}" Margin="0,0,0,10"><StackPanel><TextBlock x:Name="AutomaticContextText" Text="Автоматический контекст будет рассчитан при загрузке." Foreground="{StaticResource TextBrush9DB9C5}"/><TextBlock x:Name="ModelContextLimitText" Text="Предел модели: определяется из GGUF" Style="{StaticResource Hint}"/><TextBlock x:Name="ContextMemoryText" Text="Расчётная память: определяется при загрузке" Style="{StaticResource Hint}"/></StackPanel></Border>
+        <Expander x:Name="MemoryPolicyPanel" Header="Расширенные настройки автоматического контекста" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,10">
+          <UniformGrid Columns="2" Margin="0,8,0,0">
+            <StackPanel Style="{StaticResource OrfenSettingsFieldStyle}"><TextBlock x:Name="MemoryMaximumLabel" Text="Максимальный бюджет RAM, ГиБ"/><TextBox x:Name="MemoryMaximumBox"/><TextBlock x:Name="MemoryMaximumHint" Text="0 — без фиксированного ограничения." Style="{StaticResource Hint}"/></StackPanel>
+            <StackPanel Style="{StaticResource OrfenSettingsFieldStyle}"><TextBlock x:Name="MemoryReserveLabel" Text="Резерв свободной RAM, ГиБ"/><TextBox x:Name="MemoryReserveBox"/></StackPanel>
+            <StackPanel Style="{StaticResource OrfenSettingsFieldStyle}"><TextBlock x:Name="MemorySafetyLabel" Text="Страховочный коэффициент, %"/><TextBox x:Name="MemorySafetyBox"/></StackPanel>
+            <StackPanel Style="{StaticResource OrfenSettingsFieldStyle}"><TextBlock x:Name="MemoryAdditionalLabel" Text="Дополнительный резерв, ГиБ"/><TextBox x:Name="MemoryAdditionalBox"/></StackPanel>
+          </UniformGrid>
+        </Expander>
+        <TextBlock x:Name="HistoryTrimNoteText" Text="Full History сохраняет рабочую историю без сокращения до заполнения контекста." Foreground="{StaticResource TextBrush9C9C9C}" TextWrapping="Wrap" FontSize="{x:Static local:UiTypography.Technical}"/>
+      </StackPanel></Border>
+
+      
+      </StackPanel></ScrollViewer>
+     </TabItem>
+     <TabItem x:Name="LoadTab" Width="116" Height="32" Style="{StaticResource OrfenTabItemStyle}">
+      <ScrollViewer  VerticalScrollBarVisibility="Auto" Padding="6"><StackPanel>
+       <Border Style="{StaticResource Section}"><StackPanel><TextBlock x:Name="PerfCaptionText" Text="Производительность — требует перезагрузки модели" Style="{StaticResource Caption}"/>
+        <UniformGrid x:Name="PerformanceGrid" Columns="2">
+          <StackPanel Style="{StaticResource OrfenSettingsFieldStyle}"><TextBlock x:Name="ThreadsLabelText" Text="Потоки CPU"/><TextBox x:Name="ThreadsBox"/><TextBlock x:Name="ThreadsHintText" Text="0 — автоматический выбор llama.cpp." Style="{StaticResource Hint}"/></StackPanel>
+          <StackPanel Style="{StaticResource OrfenSettingsFieldStyle}"><TextBlock x:Name="PromptThreadsLabelText" Text="Потоки обработки промпта"/><TextBox x:Name="PromptThreadsBox"/><TextBlock x:Name="PromptThreadsHintText" Text="0 — использовать настройку CPU." Style="{StaticResource Hint}"/></StackPanel>
+          <StackPanel Style="{StaticResource OrfenSettingsFieldStyle}"><TextBlock Text="Batch"/><TextBox x:Name="BatchSizeBox"/><TextBlock x:Name="BatchHintText" Text="Логический пакет обработки промпта; стандарт 2048." Style="{StaticResource Hint}"/></StackPanel>
+          <StackPanel Style="{StaticResource OrfenSettingsFieldStyle}"><TextBlock Text="Microbatch"/><TextBox x:Name="MicroBatchSizeBox"/><TextBlock x:Name="MicroBatchHintText" Text="Физический пакет; меньше расход памяти, стандарт 512." Style="{StaticResource Hint}"/></StackPanel>
+        </UniformGrid>
+        <TextBlock x:Name="LoadModeLabelText" Text="Режим загрузки памяти"/><ComboBox x:Name="LoadModeBox"><ComboBoxItem x:Name="LoadModeAutoItem" Content="Авто (рекомендуется)" Tag="auto"/><ComboBoxItem Content="Memory map" Tag="mmap"/><ComboBoxItem x:Name="LoadModeNoneItem" Content="Без memory map" Tag="none"/><ComboBoxItem x:Name="LoadModeMlockItem" Content="Фиксировать в RAM (mlock)" Tag="mlock"/><ComboBoxItem Content="Memory map + mlock" Tag="mmap+mlock"/></ComboBox>
+        <TextBlock x:Name="GpuHiddenHintText" Text="GPU-настройки скрыты: установленная сборка llama.cpp не обнаружила доступных GPU-устройств." Style="{StaticResource Hint}" Margin="0,8,0,0"/>
+      </StackPanel></Border>
+      
+      </StackPanel></ScrollViewer>
+     </TabItem>
+    </TabControl></DockPanel>
+    <Border Grid.Row="2" Background="{StaticResource SurfaceBrush16161D}" BorderBrush="{StaticResource BorderBrush2B2A34}" BorderThickness="0,1,0,0" Padding="{x:Static local:UiLayout.FooterPadding}"><Grid><Button x:Name="DefaultsButton" Width="136" Content="По умолчанию" HorizontalAlignment="Left" Click="Defaults_Click"/><StackPanel HorizontalAlignment="Right" Orientation="Horizontal"><Button x:Name="CancelButton" Width="104" Content="Отмена" Click="Cancel_Click"/><Button x:Name="ApplyButton" Width="104" Content="Применить" Click="Apply_Click" Background="{StaticResource SurfaceBrush2B2535}" BorderBrush="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrushD6C0E2}"/></StackPanel></Grid></Border>
+  </Grid>
+</Window>

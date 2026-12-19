@@ -1,0 +1,137 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Orfen">
+  <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Themes/Tables.xaml"/></ResourceDictionary.MergedDictionaries>
+  <Style x:Key="MonitoringChartToolTipStyle" TargetType="ToolTip">
+    <Setter Property="Background" Value="{StaticResource SurfaceBrush17171E}"/>
+    <Setter Property="Foreground" Value="{StaticResource TextBrushD0D0D0}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource BorderBrush2D2C37}"/>
+    <Setter Property="BorderThickness" Value="{x:Static local:UiLayout.StandardBorderThickness}"/>
+    <Setter Property="Padding" Value="{x:Static local:UiLayout.PanelPadding}"/>
+    <Setter Property="FontSize" Value="{x:Static local:UiTypography.Control}"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="ToolTip">
+        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{x:Static local:UiLayout.ButtonCorners}" Padding="{TemplateBinding Padding}">
+          <ContentPresenter/>
+        </Border>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="MonitoringFocusStyle" TargetType="Control">
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="Control">
+        <Border BorderBrush="{StaticResource AccentBrush}" BorderThickness="1" CornerRadius="4" IsHitTestVisible="False"/>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="MonitoringActionStyle" TargetType="Button" BasedOn="{StaticResource OrfenButtonBaseStyle}">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource MonitoringFocusStyle}"/>
+    <Style.Triggers>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{StaticResource TextBrush909090}"/></Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="MonitoringModeStyle" TargetType="RadioButton" BasedOn="{StaticResource OrfenToggleBaseStyle}">
+    <Setter Property="Template" Value="{StaticResource OrfenModeToggleTemplate}"/>
+    <Setter Property="Height" Value="{x:Static local:UiLayout.ButtonHeight}"/>
+    <Setter Property="Width" Value="112"/>
+    <Setter Property="Tag" Value="{StaticResource IndicatorFillBrush666666}"/>
+    <Setter Property="Foreground" Value="{StaticResource TextBrushBEBEBE}"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource MonitoringFocusStyle}"/>
+    <Style.Triggers>
+      <Trigger Property="IsChecked" Value="True">
+        <Setter Property="Background" Value="{StaticResource SurfaceBrush352F43}"/>
+        <Setter Property="Foreground" Value="{StaticResource TextBrushE0E0E0}"/>
+        <Setter Property="Tag" Value="{StaticResource AccentBrush}"/>
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="MonitoringOptionsStyle" TargetType="CheckBox" BasedOn="{StaticResource OrfenToggleBaseStyle}">
+    <Setter Property="Template" Value="{StaticResource OrfenModeToggleTemplate}"/>
+    <Setter Property="Height" Value="{x:Static local:UiLayout.ButtonHeight}"/>
+    <Setter Property="Tag" Value="{StaticResource IndicatorFillBrush666666}"/>
+    <Setter Property="Foreground" Value="{StaticResource TextBrushBEBEBE}"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource MonitoringFocusStyle}"/>
+    <Style.Triggers>
+      <Trigger Property="IsChecked" Value="True">
+        <Setter Property="Background" Value="{StaticResource SurfaceBrush352F43}"/>
+        <Setter Property="Foreground" Value="{StaticResource TextBrushE0E0E0}"/>
+        <Setter Property="Tag" Value="{StaticResource AccentBrush}"/>
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="MonitoringTabStyle" TargetType="TabItem" BasedOn="{StaticResource OrfenTabItemStyle}">
+    <Setter Property="Height" Value="{x:Static local:UiLayout.ButtonHeight}"/>
+    <Setter Property="Padding" Value="12,0"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource MonitoringFocusStyle}"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="TabItem">
+        <Grid Background="Transparent">
+          <Border x:Name="Chrome" Background="{StaticResource SurfaceBrush20202A}" CornerRadius="5"
+                  Padding="{TemplateBinding Padding}" Margin="0,0,3,0">
+            <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center"
+                              TextElement.Foreground="{TemplateBinding Foreground}" RecognizesAccessKey="True"/>
+          </Border>
+          <Border x:Name="Accent" Height="2" Margin="4,0,7,0" VerticalAlignment="Bottom"
+                  Background="{StaticResource AccentBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
+        </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush2C2B36}"/></Trigger>
+          <Trigger Property="IsSelected" Value="True">
+            <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush352F43}"/>
+            <Setter TargetName="Accent" Property="Visibility" Value="Visible"/>
+            <Setter Property="Foreground" Value="{StaticResource TextBrushE0E0E0}"/>
+          </Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{StaticResource TextBrush909090}"/><Setter TargetName="Accent" Property="Visibility" Value="Collapsed"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="MonitoringCompactTabStyle" TargetType="TabItem" BasedOn="{StaticResource MonitoringTabStyle}">
+    <Setter Property="Height" Value="{x:Static local:UiLayout.ToggleHeight}"/>
+    <Setter Property="Padding" Value="8,0"/>
+    <Setter Property="MinWidth" Value="56"/>
+    <Setter Property="FontSize" Value="{x:Static local:UiTypography.Control}"/>
+  </Style>
+  <DataTemplate x:Key="MonitoringArchiveChoiceTemplate">
+    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" VerticalAlignment="Center"/>
+  </DataTemplate>
+  <Style x:Key="MonitoringMetricLabel" TargetType="TextBlock">
+    <Setter Property="FontSize" Value="{x:Static local:UiTypography.Label}"/>
+    <Setter Property="Foreground" Value="{StaticResource TextBrushC8C8C8}"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+    <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+  </Style>
+  <Style x:Key="MonitoringMetricValue" TargetType="TextBlock">
+    <Setter Property="FontSize" Value="{x:Static local:UiTypography.MetricValue}"/>
+    <Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/>
+    <Setter Property="Foreground" Value="{StaticResource TextBrushE0E0E0}"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+    <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+  </Style>
+  <Style x:Key="MonitoringMetricUnit" TargetType="Run">
+    <Setter Property="FontSize" Value="{x:Static local:UiTypography.Control}"/>
+    <Setter Property="Foreground" Value="{StaticResource TextBrushBEBEBE}"/>
+    <Setter Property="FontWeight" Value="Normal"/>
+  </Style>
+  <Style x:Key="MonitoringMetricCaption" TargetType="TextBlock" BasedOn="{StaticResource MonitoringMetricLabel}">
+    <Setter Property="FontSize" Value="{x:Static local:UiTypography.Control}"/>
+    <Setter Property="Foreground" Value="{StaticResource TextBrush909090}"/>
+    <Setter Property="Height" Value="{x:Static local:UiLayout.CompactButtonHeight}"/>
+  </Style>
+  <Style x:Key="MonitoringMetricRowValue" TargetType="TextBlock" BasedOn="{StaticResource MonitoringMetricLabel}">
+    <Setter Property="TextAlignment" Value="Right"/>
+    <Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/>
+    <Setter Property="Foreground" Value="{StaticResource TextBrushD0D0D0}"/>
+  </Style>
+  <Style x:Key="MonitoringMetricProgress" TargetType="ProgressBar" BasedOn="{StaticResource OrfenProgressStyle}">
+    <Setter Property="Height" Value="{x:Static local:UiLayout.MetricProgressHeight}"/>
+    <Setter Property="Margin" Value="{x:Static local:UiLayout.HorizontalInset}"/>
+    <Setter Property="IsIndeterminate" Value="False"/>
+  </Style>
+  <Style x:Key="MonitoringCard" TargetType="Border">
+    <Setter Property="Background" Value="{StaticResource SurfaceBrush17171E}"/>
+    <Setter Property="CornerRadius" Value="5"/>
+    <Setter Property="Padding" Value="{x:Static local:UiLayout.AuxiliaryPanelPadding}"/>
+    <Setter Property="Margin" Value="{x:Static local:UiLayout.AuxiliarySectionSpacing}"/>
+  </Style>
+</ResourceDictionary>

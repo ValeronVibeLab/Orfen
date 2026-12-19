@@ -1,0 +1,34 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Orfen">
+  <Style x:Key="OrfenSettingsSectionStyle" TargetType="Border">
+    <Setter Property="Background" Value="{StaticResource SurfaceBrush18181F}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource BorderBrush2D2C37}"/>
+    <Setter Property="BorderThickness" Value="{x:Static local:UiLayout.StandardBorderThickness}"/>
+    <Setter Property="CornerRadius" Value="6"/>
+    <Setter Property="Padding" Value="14"/>
+    <Setter Property="Margin" Value="0,0,0,10"/>
+  </Style>
+  <Style x:Key="OrfenSettingsCaptionStyle" TargetType="TextBlock" BasedOn="{StaticResource SectionTextStyle}">
+    <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+    <Setter Property="Margin" Value="0,0,0,10"/>
+  </Style>
+  <Style x:Key="OrfenSettingsHintStyle" TargetType="TextBlock" BasedOn="{StaticResource HintTextStyle}">
+    <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+    <Setter Property="TextWrapping" Value="Wrap"/>
+    <Setter Property="Margin" Value="0,3,0,0"/>
+  </Style>
+  <Style x:Key="OrfenSettingsFieldStyle" TargetType="StackPanel">
+    <Setter Property="Margin" Value="{x:Static local:UiLayout.FieldMargin}"/>
+  </Style>
+  <Style x:Key="OrfenPathTextStyle" TargetType="TextBlock">
+    <Setter Property="VerticalAlignment" Value="Center"/>
+    <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    <Setter Property="ToolTip" Value="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+  </Style>
+  <Style x:Key="OrfenMetricTextStyle" TargetType="TextBlock">
+    <Setter Property="Margin" Value="0,4,0,2"/>
+  </Style>
+  <DataTemplate x:Key="OrfenMetricTemplate">
+    <TextBlock Style="{StaticResource OrfenMetricTextStyle}"><Run Text="{Binding Label,Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding Value,Mode=OneWay}"/></TextBlock>
+  </DataTemplate>
+</ResourceDictionary>

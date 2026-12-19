@@ -1,0 +1,158 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Orfen">
+  <Style x:Key="OrfenTabControlStyle" TargetType="TabControl">
+    <Setter Property="Background" Value="{StaticResource SurfaceBrush17171E}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource BorderBrush383643}"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="TabControl">
+        <Grid KeyboardNavigation.TabNavigation="Local">
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <Border Grid.Row="1" Background="{TemplateBinding Background}" BorderThickness="0" CornerRadius="0,0,4,4">
+            <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent"/>
+          </Border>
+          <Grid>
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Focusable="False" CanContentScroll="False">
+              <StackPanel Orientation="Horizontal" IsItemsHost="True" KeyboardNavigation.TabIndex="1" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+            </ScrollViewer>
+          </Grid>
+        </Grid>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="OrfenTabItemStyle" TargetType="TabItem">
+    <Setter Property="Foreground" Value="{StaticResource TextBrushB8B8C0}"/>
+    <Setter Property="Height" Value="32"/>
+    <Setter Property="MinWidth" Value="64"/>
+    <Setter Property="FontSize" Value="{x:Static local:UiTypography.Control}"/>
+    <Setter Property="Padding" Value="8,0"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="TabItem">
+        <Grid Margin="0,0,3,0" Background="Transparent">
+          <Border x:Name="Chrome" Margin="0,2,0,0" Background="{StaticResource SurfaceBrush20202A}" BorderThickness="0" CornerRadius="6,6,0,0" Padding="{TemplateBinding Padding}">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" ContentSource="Header" TextElement.Foreground="{TemplateBinding Foreground}"/>
+          </Border>
+        </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="#29292F"/></Trigger>
+          <Trigger Property="IsSelected" Value="True">
+            <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush17171E}"/>
+            
+            <Setter Property="Foreground" Value="{StaticResource TextBrushE0E0E0}"/>
+          </Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{StaticResource TextBrush707070}"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="OrfenListStyle" TargetType="ListBox">
+    <Setter Property="Background" Value="{StaticResource SurfaceBrush181820}"/>
+    <Setter Property="Foreground" Value="{StaticResource TextBrushC8C8C8}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="Padding" Value="3"/>
+    <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Hidden"/>
+    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+    <Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
+    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="ListBox">
+        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+          <ScrollViewer x:Name="PART_ScrollViewer" Focusable="False"
+            CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}"
+            VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
+            HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}">
+            <ItemsPresenter/>
+          </ScrollViewer>
+        </Border>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="OrfenListItemStyle" TargetType="ListBoxItem">
+    <Setter Property="Foreground" Value="{StaticResource TextBrushBEBEBE}"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Padding" Value="8,7"/>
+    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="ListBoxItem">
+        <Grid>
+          <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"
+              TextElement.Foreground="{TemplateBinding Foreground}"/>
+          </Border>
+          <Border x:Name="FocusRing" BorderBrush="White" BorderThickness="1" CornerRadius="4" Visibility="Collapsed" IsHitTestVisible="False"/>
+        </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush25232F}"/><Setter Property="Foreground" Value="{StaticResource TextBrushD0D0D0}"/></Trigger>
+          <Trigger Property="IsSelected" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush352F43}"/><Setter Property="Foreground" Value="{StaticResource TextBrushE0E0E0}"/></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="FocusRing" Property="Visibility" Value="Collapsed"/></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{StaticResource TextBrush707070}"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="OrfenMenuStyle" TargetType="ContextMenu">
+    <Setter Property="Background" Value="{StaticResource SurfaceBrush1E1E27}"/>
+    <Setter Property="Foreground" Value="{StaticResource TextBrushE8E8E8}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource BorderBrush3C3949}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="Padding" Value="4"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="ContextMenu">
+        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+          BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" CornerRadius="4">
+          <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+            <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+          </ScrollViewer>
+        </Border>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="OrfenMenuItemStyle" TargetType="MenuItem">
+    <Setter Property="Foreground" Value="{StaticResource TextBrushE8E8E8}"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Padding" Value="9,6"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="MenuItem">
+        <Grid>
+          <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="3" Padding="{TemplateBinding Padding}">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="14"/></Grid.ColumnDefinitions>
+              <ContentPresenter x:Name="IconHost" ContentSource="Icon" VerticalAlignment="Center"/>
+              <TextBlock x:Name="CheckMark" Text="✓" Visibility="Collapsed" VerticalAlignment="Center"/>
+              <ContentPresenter Grid.Column="1" ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"
+                TextElement.Foreground="{TemplateBinding Foreground}"/>
+              <TextBlock Grid.Column="2" Text="{TemplateBinding InputGestureText}" Foreground="{TemplateBinding Foreground}" Margin="12,0,0,0" VerticalAlignment="Center"/>
+              <TextBlock x:Name="Arrow" Grid.Column="3" Text="›" Visibility="Collapsed" HorizontalAlignment="Right"/>
+            </Grid>
+          </Border>
+          <Popup x:Name="PART_Popup" Placement="Right" PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}" IsOpen="{Binding IsSubmenuOpen,RelativeSource={RelativeSource TemplatedParent}}"
+            AllowsTransparency="True" Focusable="False">
+            <Border Background="{StaticResource SurfaceBrush1E1E27}" BorderBrush="{StaticResource BorderBrush3C3949}" BorderThickness="1" Padding="4" CornerRadius="4">
+              <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+            </Border>
+          </Popup>
+        </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="HasItems" Value="True"><Setter TargetName="Arrow" Property="Visibility" Value="Visible"/></Trigger>
+          <Trigger Property="IsChecked" Value="True"><Setter TargetName="CheckMark" Property="Visibility" Value="Visible"/><Setter TargetName="IconHost" Property="Visibility" Value="Collapsed"/></Trigger>
+          <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush2D2B39}"/></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="Background" Value="#29292F"/></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{StaticResource TextBrush707070}"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="OrfenMenuSeparatorStyle" TargetType="Separator">
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="Separator"><Border Height="1" Margin="6,4" Background="{StaticResource BorderBrush383643}"/></ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style TargetType="TabControl" BasedOn="{StaticResource OrfenTabControlStyle}"/>
+  <Style TargetType="TabItem" BasedOn="{StaticResource OrfenTabItemStyle}"/>
+  <Style TargetType="ContextMenu" BasedOn="{StaticResource OrfenMenuStyle}"/>
+  <Style TargetType="MenuItem" BasedOn="{StaticResource OrfenMenuItemStyle}"/>
+  <Style TargetType="Separator" BasedOn="{StaticResource OrfenMenuSeparatorStyle}"/>
+</ResourceDictionary>

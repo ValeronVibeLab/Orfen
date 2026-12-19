@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Orfen">
+
+
+  <Style x:Key="OrfenTextBoxStyle" TargetType="TextBox">
+    <Setter Property="Foreground" Value="{StaticResource TextBrushC8C8C8}"/>
+    <Setter Property="Background" Value="{StaticResource SurfaceBrush181820}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+    <Setter Property="BorderThickness" Value="{x:Static local:UiLayout.InputBorderThickness}"/>
+    <Setter Property="Padding" Value="10,4"/>
+    <Setter Property="FontSize" Value="{x:Static local:UiTypography.Body}"/>
+    <Setter Property="CaretBrush" Value="{StaticResource CaretBrushA8A8A8}"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="SelectionBrush" Value="#505058"/>
+    <Setter Property="SelectionOpacity" Value="0.60"/>
+    <Setter Property="Validation.ErrorTemplate" Value="{x:Null}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="TextBox">
+          <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{x:Static local:UiLayout.InputCornerRadius}" Padding="{TemplateBinding Padding}">
+            <ScrollViewer x:Name="PART_ContentHost" Background="Transparent" BorderThickness="0" HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}" VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush1E1D28}"/>
+              <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource BorderBrush595365}"/>
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="Chrome" Property="BorderBrush" Value="#62626A"/>
+            </Trigger>
+            <Trigger Property="Validation.HasError" Value="True">
+              <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource IndicatorFillBrushF06F7A}"/>
+              <Setter Property="ToolTip" Value="{Binding RelativeSource={RelativeSource Self},Path=(Validation.Errors)[0].ErrorContent}"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="Chrome" Property="Background" Value="{StaticResource InputBrush}"/>
+              <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource BorderBrush2A2934}"/>
+              <Setter Property="Foreground" Value="{StaticResource TextBrush707070}"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+
+  <Style x:Key="OrfenComboBoxStyle" TargetType="ComboBox">
+    <Setter Property="Height" Value="{x:Static local:UiLayout.ComboBoxHeight}"/>
+    <Setter Property="Foreground" Value="{StaticResource TextBrushC8C8C8}"/>
+    <Setter Property="Background" Value="{StaticResource InputBrush}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="Padding" Value="9,3"/>
+    <Setter Property="FontSize" Value="{x:Static local:UiTypography.Control}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ComboBox">
+          <Grid>
+            <ToggleButton x:Name="Toggle" Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}">
+              <ToggleButton.Template>
+                <ControlTemplate TargetType="ToggleButton">
+                  <Border x:Name="Chrome" Background="{Binding Background,RelativeSource={RelativeSource AncestorType=ComboBox}}" BorderBrush="{Binding BorderBrush,RelativeSource={RelativeSource AncestorType=ComboBox}}" BorderThickness="{x:Static local:UiLayout.StandardBorderThickness}" CornerRadius="4">
+                    <Grid>
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="28"/>
+                      </Grid.ColumnDefinitions>
+                      <ContentPresenter TextElement.Foreground="{Binding Foreground,RelativeSource={RelativeSource AncestorType=ComboBox}}" Grid.Column="0" Margin="9,0,4,0" VerticalAlignment="Center" Content="{Binding SelectionBoxItem,RelativeSource={RelativeSource AncestorType=ComboBox}}" ContentTemplate="{Binding SelectionBoxItemTemplate,RelativeSource={RelativeSource AncestorType=ComboBox}}"/>
+                      <Path Grid.Column="1" Data="M 0 0 L 4 4 L 8 0" Stroke="{StaticResource StrokeBrush858585}" StrokeThickness="1.4" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Grid>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                      <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush24242E}"/>
+                      <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource BorderBrush454252}"/>
+                    </Trigger>
+                    <Trigger Property="IsChecked" Value="True">
+                      <Setter TargetName="Chrome" Property="BorderBrush" Value="#55555C"/>
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </ToggleButton.Template>
+            </ToggleButton>
+            <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
+              <Border Background="{StaticResource SurfaceBrush1B1B23}" BorderBrush="{StaticResource BorderBrush383643}" BorderThickness="{x:Static local:UiLayout.StandardBorderThickness}" CornerRadius="{x:Static local:UiLayout.ButtonCorners}" Margin="0,3,0,0" MinWidth="{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="300" Padding="3">
+                <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+                  <ItemsPresenter/>
+                </ScrollViewer>
+              </Border>
+            </Popup>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter Property="Opacity" Value="0.45"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+
+  <Style x:Key="OrfenComboBoxItemStyle" TargetType="ComboBoxItem">
+    <Setter Property="Foreground" Value="{StaticResource TextBrushC2C2C2}"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Padding" Value="9,6"/>
+    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ComboBoxItem">
+          <Border x:Name="ItemBorder" Background="{TemplateBinding Background}" CornerRadius="3" Padding="{TemplateBinding Padding}">
+            <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsHighlighted" Value="True">
+              <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource SurfaceBrush292735}"/>
+              <Setter Property="Foreground" Value="{StaticResource TextBrushD6D6D6}"/>
+            </Trigger>
+            <Trigger Property="IsSelected" Value="True">
+              <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource SurfaceBrush40394F}"/>
+              <Setter Property="Foreground" Value="{StaticResource TextBrushCFD8DC}"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter Property="Foreground" Value="{StaticResource TextBrush666666}"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+
+</ResourceDictionary>

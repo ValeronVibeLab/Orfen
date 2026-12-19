@@ -1,0 +1,11 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:local="clr-namespace:Orfen">
+  <Style x:Key="SectionTextStyle" TargetType="TextBlock">
+    <Setter Property="FontSize" Value="{x:Static local:UiTypography.SectionTitle}"/>
+    <Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/>
+  </Style>
+  <Style x:Key="HintTextStyle" TargetType="TextBlock">
+    <Setter Property="FontSize" Value="{x:Static local:UiTypography.Hint}"/>
+  </Style>
+</ResourceDictionary>

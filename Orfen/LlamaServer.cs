@@ -1,0 +1,370 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Text.Json;
+
+namespace Orfen;
+
+public sealed record ChatResult(bool HasContent, bool HadReasoning, string? FinishReason, int? PromptTokens, int? CompletionTokens, TimeSpan? TimeToFirstToken, TimeSpan? GenerationDuration)
+{
+    internal ServerTiming? Timing {get;init;}
+}
+public sealed record ToolCall(string Id,string Name,JsonElement Arguments);
+public sealed record ToolChatResult(string Content,IReadOnlyList<ToolCall> ToolCalls,JsonElement Message,string? FinishReason,int? PromptTokens,int? CompletionTokens)
+{
+    internal ServerTiming? Timing {get;init;}
+    internal double? HttpMilliseconds {get;init;}
+}
+sealed record LlamaProcessState(int ProcessId,int Port,string ModelPath,string ExecutablePath,DateTime StartTimeUtc,ModelProfile? Profile=null);
+
+public sealed class LlamaServer
+{
+    static readonly TimeSpan StartupTimeout = TimeSpan.FromMinutes(5);
+    readonly string runtimeDirectory;
+    Process? process;
+    HttpClient? http;
+    int port;
+    int contextSize=8192;
+    ModelProfile activeProfile=new();
+
+    public event EventHandler<string>? StatusChanged;
+    public ThinkingSupport ThinkingSupport { get; private set; }=ThinkingSupport.Unknown;
+    public bool SupportsThinking=>ThinkingSupport==ThinkingSupport.Supported;
+    public bool SupportsSystemRole { get; private set; }
+    public bool SupportsTools { get; private set; }
+    public int ContextSize => contextSize;
+    internal ModelProfile ActiveProfile=>activeProfile.Copy();
+    internal AgentResourceSample ResourceSample()=>AgentResourceSample.Capture(process);
+    static string StatePath => Path.Combine(OrfenData.ProfileRoot,"llama-process.json");
+    public LlamaServer(string? runtimeDirectory=null)=>this.runtimeDirectory=runtimeDirectory??AppContext.BaseDirectory;
+    internal void UseDiagnosticClient(HttpClient client,int diagnosticContextSize=131072)
+    { http=client;SupportsTools=true;SupportsSystemRole=true;contextSize=diagnosticContextSize; }
+
+    public async Task StartAsync(string model,ModelProfile? profile=null)
+    {
+        if(!File.Exists(model)||!model.EndsWith(".gguf",StringComparison.OrdinalIgnoreCase))throw new FileNotFoundException(AppText.Pick("Выберите существующий файл .gguf.","Select an existing .gguf file."));
+        activeProfile=(profile??new ModelProfile()).Copy();var validation=activeProfile.Validate();if(validation!=null)throw new ArgumentException(validation,nameof(profile));contextSize=activeProfile.ContextSize;
+        var exe=Path.Combine(runtimeDirectory,"llama-server.exe");
+        if(!File.Exists(exe))throw new FileNotFoundException(AppText.Pick("Положите официальный llama-server.exe рядом с приложением.","Place official llama-server.exe next to the application."),exe);
+        port=FreePort();
+        var start=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true};
+        void Arg(string name,string value){start.ArgumentList.Add(name);start.ArgumentList.Add(value);}
+        Arg("--model",model);Arg("--host","127.0.0.1");Arg("--port",port.ToString());Arg("--ctx-size",contextSize.ToString());
+        if(activeProfile.Threads>0)Arg("--threads",activeProfile.Threads.ToString());
+        if(activeProfile.PromptThreads>0)Arg("--threads-batch",activeProfile.PromptThreads.ToString());
+        Arg("--batch-size",activeProfile.BatchSize.ToString());Arg("--ubatch-size",activeProfile.MicroBatchSize.ToString());
+        if(activeProfile.LoadMode!="auto")Arg("--load-mode",activeProfile.LoadMode);start.ArgumentList.Add("--log-disable");
+        process=Process.Start(start)??throw new InvalidOperationException(AppText.Pick("Не удалось запустить llama-server.","Failed to start llama-server."));
+        SaveState(new(process.Id,port,Path.GetFullPath(model),Path.GetFullPath(exe),process.StartTime.ToUniversalTime(),activeProfile.Copy()));
+        http=CreateClient(port);
+        StatusChanged?.Invoke(this,AppText.Pick("Запуск движка…","Starting engine…"));
+        try
+        {
+            var startup=Stopwatch.StartNew();var lastStartupStatusSecond=-1;
+            while(startup.Elapsed<StartupTimeout)
+            {
+                if(process.HasExited)throw new InvalidOperationException(AppText.Pick("llama-server завершился при запуске.","llama-server exited during startup."));
+                try
+                {
+                    if((await http.GetAsync("/health")).IsSuccessStatusCode)
+                    {
+                        await DetectCapabilitiesAsync();
+                        StatusChanged?.Invoke(this,AppText.Pick($"Готов (порт {port}, контекст {contextSize})",$"Ready (port {port}, context {contextSize})"));
+                        return;
+                    }
+                }
+                catch{}
+                var elapsedSeconds=(int)startup.Elapsed.TotalSeconds;
+                if((elapsedSeconds==0||elapsedSeconds%5==0)&&elapsedSeconds!=lastStartupStatusSecond)
+                {
+                    lastStartupStatusSecond=elapsedSeconds;
+                    StatusChanged?.Invoke(this,AppText.Pick($"Загрузка модели… {elapsedSeconds} с",$"Loading model… {elapsedSeconds} s"));
+                }
+                await Task.Delay(250);
+            }
+            throw new TimeoutException(AppText.Pick($"Движок не подтвердил готовность за {StartupTimeout.TotalMinutes:0} минут. Проверьте журнал и параметры модели.",$"Engine did not become ready within {StartupTimeout.TotalMinutes:0} minutes. Check the log and model settings."));
+        }
+        catch{await StopAsync();throw;}
+    }
+
+    public async Task<string?> TryAttachExistingAsync()
+    {
+        LlamaProcessState? state;
+        try{state=JsonSerializer.Deserialize<LlamaProcessState>(File.ReadAllText(StatePath));}
+        catch{DeleteState();return null;}
+        if(state==null||state.Port is<1 or>65535){DeleteState();return null;}
+        Process? candidate=null;
+        try
+        {
+            candidate=Process.GetProcessById(state.ProcessId);
+            if(candidate.HasExited)throw new InvalidOperationException();
+            var actualExe=candidate.MainModule?.FileName;
+            if(string.IsNullOrWhiteSpace(actualExe)||!Path.GetFullPath(actualExe).Equals(Path.GetFullPath(state.ExecutablePath),StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException();
+            if(Math.Abs((candidate.StartTime.ToUniversalTime()-state.StartTimeUtc).TotalSeconds)>2)throw new InvalidOperationException();
+            var client=CreateClient(state.Port);
+            var ready=false;
+            for(var i=0;i<40&&!candidate.HasExited;i++)
+            {
+                try{using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(1));using var response=await client.GetAsync("/health",timeout.Token);if(response.IsSuccessStatusCode){ready=true;break;}}
+                catch{}
+                await Task.Delay(250);
+            }
+            if(!ready){client.Dispose();try{candidate.Kill(true);await candidate.WaitForExitAsync();}catch{}throw new InvalidOperationException();}
+            process=candidate;candidate=null;http=client;port=state.Port;activeProfile=(state.Profile??new ModelProfile()).Copy();contextSize=activeProfile.ContextSize;await DetectCapabilitiesAsync();StatusChanged?.Invoke(this,$"Готов (восстановлен, порт {port}, контекст {contextSize})");return state.ModelPath;
+        }
+        catch{candidate?.Dispose();DeleteState();return null;}
+    }
+
+    async Task DetectCapabilitiesAsync()
+    {
+        ThinkingSupport=ThinkingSupport.Unknown;SupportsSystemRole=false;SupportsTools=false;
+        if(http==null)return;
+        try
+        {
+            using var response=await http.GetAsync("/props");
+            response.EnsureSuccessStatusCode();
+            using var json=JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
+            if(json.RootElement.TryGetProperty("chat_template",out var template)&&template.ValueKind==JsonValueKind.String)
+                ThinkingSupport=await ThinkingTemplateProbe.DetectAsync(http,template.GetString());
+            if(json.RootElement.TryGetProperty("chat_template_caps",out var caps)&&caps.TryGetProperty("supports_system_role",out var systemRole))
+                SupportsSystemRole=systemRole.ValueKind==JsonValueKind.True;
+            if(json.RootElement.TryGetProperty("chat_template_caps",out caps)&&caps.TryGetProperty("supports_tools",out var tools))
+                SupportsTools=tools.ValueKind==JsonValueKind.True;
+        }
+        catch{}
+    }
+
+    public async Task<IReadOnlyList<ChatMessage>> BuildContextAsync(IReadOnlyList<ChatMessage> savedMessages,bool includeHistory,string commonInstructions,string chatInstructions,CancellationToken cancellationToken)
+    {
+        if(http==null)throw new InvalidOperationException(AppText.Pick("Движок не загружен.","Engine is not loaded."));
+        const int templateReserve=256;var remaining=contextSize-activeProfile.MaxTokens-templateReserve;
+        var result=new List<ChatMessage>();
+        var systemInstructions=InstructionComposer.Compose(commonInstructions,chatInstructions);
+        if(SupportsSystemRole&&!string.IsNullOrWhiteSpace(systemInstructions))
+        {
+            var system=new ChatMessage("system",systemInstructions);
+            remaining-=await CountTokensAsync(system.content,cancellationToken)+16;result.Add(system);
+        }
+        else if(!string.IsNullOrWhiteSpace(systemInstructions))
+        {
+            var instructionMessage=new ChatMessage("user","Инструкции для этого диалога:\n"+systemInstructions);
+            remaining-=await CountTokensAsync(instructionMessage.content,cancellationToken)+16;result.Add(instructionMessage);
+        }
+        IReadOnlyList<ChatMessage> candidates=includeHistory?savedMessages.Where(m=>m.role!="activity").ToArray():savedMessages.LastOrDefault(x=>x.role=="user") is{ } latest?[latest]:[];
+        var selected=new List<ChatMessage>();
+        for(var i=candidates.Count-1;i>=0;i--)
+        {
+            var message=candidates[i];var cost=await CountTokensAsync(message.content,cancellationToken)+16;
+            if(cost>remaining&&selected.Count>0)break;
+            selected.Insert(0,message);remaining-=cost;if(remaining<=0)break;
+        }
+        result.AddRange(selected);return result;
+    }
+
+    async Task<int> CountTokensAsync(string content,CancellationToken cancellationToken)
+    {
+        if(http==null)return Math.Max(1,(content.Length+1)/2);
+        try
+        {
+            using var response=await http.PostAsJsonAsync("/tokenize",new{content,add_special=false},cancellationToken);response.EnsureSuccessStatusCode();
+            using var json=JsonDocument.Parse(await response.Content.ReadAsStreamAsync(cancellationToken));
+            if(json.RootElement.TryGetProperty("tokens",out var tokens)&&tokens.ValueKind==JsonValueKind.Array)return tokens.GetArrayLength();
+        }
+        catch(OperationCanceledException){throw;}
+        catch{}
+        return Math.Max(1,(content.Length+1)/2);
+    }
+
+    public async Task<ChatResult> ChatAsync(IReadOnlyList<ChatMessage> messages,bool thinking,Action<string> contentToken,Action<bool>? reasoningState,CancellationToken cancellationToken)
+    {
+        if(http==null)throw new InvalidOperationException(AppText.Pick("Движок не загружен.","Engine is not loaded."));
+        var clock=Stopwatch.StartNew(); TimeSpan? firstTokenAt=null;
+        var request=CreateRequest(messages,SupportsThinking,thinking,activeProfile);
+        using var query=new HttpRequestMessage(HttpMethod.Post,"/v1/chat/completions"){Content=JsonContent.Create(request)};
+        using var response=await http.SendAsync(query,HttpCompletionOption.ResponseHeadersRead,cancellationToken);
+        response.EnsureSuccessStatusCode();
+        await using var stream=await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var reader=new StreamReader(stream);
+        var hasContent=false;var hadReasoning=false;string? finishReason=null;int? promptTokens=null;int? completionTokens=null;ServerTiming? timing=null;
+        while(await reader.ReadLineAsync(cancellationToken) is{ } line)
+        {
+            if(!line.StartsWith("data: "))continue;
+            var data=line[6..];if(data=="[DONE]")break;
+            using var json=JsonDocument.Parse(data);
+            if(json.RootElement.TryGetProperty("timings",out _))timing=ServerTiming.Parse(json.RootElement);
+            if(json.RootElement.TryGetProperty("usage",out var usage)&&usage.ValueKind==JsonValueKind.Object)
+            {
+                if(usage.TryGetProperty("prompt_tokens",out var prompt)&&prompt.TryGetInt32(out var promptValue))promptTokens=promptValue;
+                if(usage.TryGetProperty("completion_tokens",out var completion)&&completion.TryGetInt32(out var completionValue))completionTokens=completionValue;
+            }
+            if(!json.RootElement.TryGetProperty("choices",out var choices)||choices.GetArrayLength()==0)continue;
+            var choice=choices[0];
+            if(choice.TryGetProperty("finish_reason",out var finish)&&finish.ValueKind==JsonValueKind.String)finishReason=finish.GetString();
+            if(!choice.TryGetProperty("delta",out var delta))continue;
+            if(delta.TryGetProperty("reasoning_content",out var reasoning)&&reasoning.ValueKind==JsonValueKind.String&&!string.IsNullOrEmpty(reasoning.GetString()))
+            {
+                firstTokenAt??=clock.Elapsed;
+                if(!hadReasoning)reasoningState?.Invoke(true);
+                hadReasoning=true;
+            }
+            if(delta.TryGetProperty("content",out var content)&&content.ValueKind==JsonValueKind.String)
+            {
+                var text=content.GetString();
+                if(!string.IsNullOrEmpty(text))
+                {
+                    firstTokenAt??=clock.Elapsed;
+                    if(!hasContent)reasoningState?.Invoke(false);
+                    hasContent=true;contentToken(text);
+                }
+            }
+        }
+        TimeSpan? generationDuration=firstTokenAt is { } first ? clock.Elapsed-first : null;
+        if(timing!=null)timing=timing with{Input=timing.Input??promptTokens,Output=timing.Output??completionTokens};
+        return new ChatResult(hasContent,hadReasoning,finishReason,promptTokens,completionTokens,firstTokenAt,generationDuration){Timing=timing};
+    }
+
+    internal async Task<ToolChatResult> ToolChatAsync(IReadOnlyList<object> messages,IReadOnlyList<object> tools,bool requireTool,CancellationToken cancellationToken,int? maxTokensOverride=null,ContextSnapshot? snapshot=null)
+    {
+        if(http==null)throw new InvalidOperationException(AppText.Pick("Движок не загружен.","Engine is not loaded."));
+        if(tools.Count>0&&!SupportsTools)throw new InvalidOperationException(AppText.Pick("Шаблон загруженной модели не поддерживает вызовы инструментов.","The loaded model template does not support tool calls."));
+        var maxTokens=maxTokensOverride??activeProfile.MaxTokens;if(maxTokens<1)throw new ArgumentOutOfRangeException(nameof(maxTokensOverride));
+        var request=new Dictionary<string,object>{{"model","local"},{"messages",messages},{"tools",tools},{"tool_choice",requireTool?"required":"auto"},{"stream",false},{"temperature",activeProfile.Temperature},{"top_p",activeProfile.TopP},{"top_k",activeProfile.TopK},{"min_p",activeProfile.MinP},{"repeat_penalty",activeProfile.RepeatPenalty},{"frequency_penalty",activeProfile.FrequencyPenalty},{"presence_penalty",activeProfile.PresencePenalty},{"seed",activeProfile.Seed},{"max_tokens",maxTokens},};
+        ThinkingTemplateProbe.Apply(request,SupportsThinking,activeProfile.ThinkingEnabled);
+        if(tools.Count==0){request.Remove("tools");request.Remove("tool_choice");}
+        using var diagnosticRequest=snapshot==null?null:new HttpRequestMessage(HttpMethod.Post,"/v1/chat/completions");
+        var httpClock=Stopwatch.StartNew();
+        using var response=snapshot==null?await http.PostAsJsonAsync("/v1/chat/completions",request,cancellationToken):await ContextInspector.SendAsync(http,diagnosticRequest!,request,snapshot,cancellationToken);
+        if(!response.IsSuccessStatusCode)
+        {
+            var details=await response.Content.ReadAsStringAsync(cancellationToken);
+            if(details.Length>800)details=details[..800]+"…";
+            throw new HttpRequestException($"llama-server вернул {(int)response.StatusCode} ({response.ReasonPhrase}): {details}",null,response.StatusCode);
+        }
+        using var json=JsonDocument.Parse(await response.Content.ReadAsStreamAsync(cancellationToken));
+        var choice=json.RootElement.GetProperty("choices")[0];
+        var message=choice.GetProperty("message");var content=message.TryGetProperty("content",out var contentElement)&&contentElement.ValueKind==JsonValueKind.String?contentElement.GetString()??string.Empty:string.Empty;
+        var finishReason=choice.TryGetProperty("finish_reason",out var finishElement)&&finishElement.ValueKind==JsonValueKind.String?finishElement.GetString():null;
+        int? promptTokens=null,completionTokens=null;
+        if(json.RootElement.TryGetProperty("usage",out var usage)&&usage.ValueKind==JsonValueKind.Object)
+        {
+            if(usage.TryGetProperty("prompt_tokens",out var prompt)&&prompt.TryGetInt32(out var promptValue))promptTokens=promptValue;
+            if(usage.TryGetProperty("completion_tokens",out var completion)&&completion.TryGetInt32(out var completionValue))completionTokens=completionValue;
+        }
+        var calls=new List<ToolCall>();
+        if(message.TryGetProperty("tool_calls",out var toolCalls)&&toolCalls.ValueKind==JsonValueKind.Array)
+            foreach(var call in toolCalls.EnumerateArray())
+            {
+                if(!call.TryGetProperty("function",out var function))continue;
+                var name=function.TryGetProperty("name",out var nameElement)?nameElement.GetString()??string.Empty:string.Empty;
+                var rawArguments=function.TryGetProperty("arguments",out var argumentElement)?argumentElement:default;
+                JsonElement arguments;
+                if(rawArguments.ValueKind==JsonValueKind.String)
+                {
+                    var raw=rawArguments.GetString()??"{}";
+                    try{using var parsed=JsonDocument.Parse(raw);arguments=parsed.RootElement.Clone();}
+                    catch(JsonException error){throw new ToolArgumentParseException(name,toolCalls.GetArrayLength(),raw,finishReason,promptTokens,completionTokens,maxTokens,error);}
+                }
+                else arguments=rawArguments.ValueKind==JsonValueKind.Undefined?JsonDocument.Parse("{}").RootElement.Clone():rawArguments.Clone();
+                calls.Add(new(call.TryGetProperty("id",out var idElement)?idElement.GetString()??Guid.NewGuid().ToString("N"):Guid.NewGuid().ToString("N"),name,arguments));
+            }
+        return new(content,calls,message.Clone(),finishReason,promptTokens,completionTokens){Timing=ServerTiming.Parse(json.RootElement),HttpMilliseconds=snapshot?.HttpMilliseconds??httpClock.Elapsed.TotalMilliseconds};
+    }
+
+    public int ActiveMaxTokens=>activeProfile.MaxTokens;
+    public int GetLaboratoryMaxTokens(IReadOnlyList<object> messages,IReadOnlyList<object> tools)
+        =>LaboratoryGenerationBudget.Calculate(contextSize,JsonSerializer.Serialize(messages).Length+JsonSerializer.Serialize(tools).Length);
+
+    async Task<HttpResponseMessage> PreparationPostAsync(string endpoint,object body,CancellationToken token)
+    {
+        using var span=TaskMonitor.Span(endpoint);
+        return await http!.PostAsJsonAsync(endpoint,body,token);
+    }
+
+    internal async Task<(int Count,bool Exact)> CountDeliveryTokensAsync(string text,CancellationToken token)
+    {
+        try
+        {
+            if(http==null)throw new InvalidOperationException();
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(PreparationTimeoutSeconds,1,600)));
+            using var response=await PreparationPostAsync("/tokenize",new{content=text,add_special=false},timeout.Token);
+            response.EnsureSuccessStatusCode();
+            using var json=JsonDocument.Parse(await response.Content.ReadAsStreamAsync(timeout.Token));
+            return (json.RootElement.GetProperty("tokens").GetArrayLength(),true);
+        }
+        catch(OperationCanceledException) when(token.IsCancellationRequested){throw;}
+        catch(Exception){return (System.Text.Encoding.UTF8.GetByteCount(text),false);}
+    }
+
+    public static int PreparationTimeoutSeconds {get;set;}=30;
+    internal async Task<int> GetFullHistoryBudgetAsync(IReadOnlyList<object> messages,IReadOnlyList<object> tools,CancellationToken token,bool delivery=false)
+    {
+        using var budgetSpan=TaskMonitor.Span("context-budget");
+        if(http==null)throw new InvalidOperationException("Engine is not loaded.");
+        // Reconstruct with the same template inputs as the completion request.
+        // Fail closed if the server cannot provide a count.
+        try
+        {
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(PreparationTimeoutSeconds,1,600)));
+            var watch=Stopwatch.StartNew();
+            var templateRequest=new Dictionary<string,object>{{"messages",messages},{"tools",tools},{"tool_choice","auto"},{"add_generation_prompt",true}};
+            ThinkingTemplateProbe.Apply(templateRequest,SupportsThinking,activeProfile.ThinkingEnabled);
+            using var template=await PreparationPostAsync("/apply-template",templateRequest,timeout.Token);
+            template.EnsureSuccessStatusCode();
+            var templateMs=watch.ElapsedMilliseconds;watch.Restart();
+            using var rendered=JsonDocument.Parse(await template.Content.ReadAsStreamAsync(timeout.Token));
+            var prompt=rendered.RootElement.GetProperty("prompt").GetString()??throw new InvalidOperationException("Missing rendered prompt.");
+            using var response=await PreparationPostAsync("/tokenize",new{content=prompt,add_special=true},timeout.Token);
+            response.EnsureSuccessStatusCode();
+            using var tokens=JsonDocument.Parse(await response.Content.ReadAsStreamAsync(timeout.Token));
+            LaboratoryDiagnostics.Log($"context preparation: apply_template_ms={templateMs}, tokenize_ms={watch.ElapsedMilliseconds}");
+            var count=tokens.RootElement.GetProperty("tokens").GetArrayLength();
+            return (int)Math.Clamp((long)contextSize-count-1024,0,delivery?int.MaxValue:LaboratoryGenerationBudget.PreferredMaxTokens);
+        }
+        catch(OperationCanceledException) when(token.IsCancellationRequested){throw;}
+        catch(Exception error)
+        {
+            // The template/tokenizer may be unavailable on older servers. UTF-8
+            // bytes plus framing provide a conservative fallback; no history is removed.
+            int bytes=System.Text.Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(new{messages,tools}));
+            LaboratoryDiagnostics.Log($"context preparation: estimated_tokens_utf8_bytes={bytes}, framing_reserve=4096, reason={error.GetType().Name}");
+            return (int)Math.Clamp((long)contextSize-bytes-4096-1024,0,delivery?int.MaxValue:LaboratoryGenerationBudget.PreferredMaxTokens);
+        }
+    }
+
+    public void UpdateGenerationSettings(ModelProfile profile)
+    {
+        var validation=profile.Validate();if(validation!=null)throw new ArgumentException(validation,nameof(profile));
+        activeProfile.Temperature=profile.Temperature;activeProfile.TopP=profile.TopP;activeProfile.TopK=profile.TopK;activeProfile.MinP=profile.MinP;
+        activeProfile.RepeatPenalty=profile.RepeatPenalty;activeProfile.FrequencyPenalty=profile.FrequencyPenalty;activeProfile.PresencePenalty=profile.PresencePenalty;
+        activeProfile.ThinkingEnabled=profile.ThinkingEnabled;activeProfile.Seed=profile.Seed;if(profile.MaxTokens+256<contextSize)activeProfile.MaxTokens=profile.MaxTokens;activeProfile.StopSequences=[..profile.StopSequences];
+    }
+
+    public async Task StopAsync()
+    {
+        if(process!=null){try{if(!process.HasExited){process.Kill(true);await process.WaitForExitAsync();}}catch{}process.Dispose();process=null;}
+        http?.Dispose();http=null;ThinkingSupport=ThinkingSupport.Unknown;SupportsSystemRole=false;SupportsTools=false;DeleteState();
+        StatusChanged?.Invoke(this,AppText.EngineNotLoaded);
+    }
+
+    public static string Json(IReadOnlyList<ChatMessage> messages,bool supportsThinking=false,bool thinking=false,ModelProfile? profile=null)
+    {
+        var request=CreateRequest(messages,supportsThinking,thinking,profile??new());
+        return JsonSerializer.Serialize(request,new JsonSerializerOptions{WriteIndented=true});
+    }
+
+    internal static Dictionary<string,object> CreateRequest(IReadOnlyList<ChatMessage> messages,bool supportsThinking,bool thinking,ModelProfile profile)
+    {
+        var request=new Dictionary<string,object>{{"model","local"},{"messages",messages},{"stream",true},{"stream_options",new{include_usage=true}},{"temperature",profile.Temperature},{"top_p",profile.TopP},{"top_k",profile.TopK},{"min_p",profile.MinP},{"repeat_penalty",profile.RepeatPenalty},{"frequency_penalty",profile.FrequencyPenalty},{"presence_penalty",profile.PresencePenalty},{"seed",profile.Seed},{"max_tokens",profile.MaxTokens}};
+        if(profile.StopSequences.Count>0)request["stop"]=profile.StopSequences;ThinkingTemplateProbe.Apply(request,supportsThinking,thinking);return request;
+    }
+
+    static int FreePort(){using var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();return((IPEndPoint)listener.LocalEndpoint).Port;}
+    static HttpClient CreateClient(int serverPort)=>new(){BaseAddress=new Uri($"http://127.0.0.1:{serverPort}"),Timeout=Timeout.InfiniteTimeSpan};
+    static void SaveState(LlamaProcessState state){var folder=Path.GetDirectoryName(StatePath)!;Directory.CreateDirectory(folder);var temporary=StatePath+".tmp";File.WriteAllText(temporary,JsonSerializer.Serialize(state,new JsonSerializerOptions{WriteIndented=true}));File.Move(temporary,StatePath,true);}
+    static void DeleteState(){try{File.Delete(StatePath);}catch{}}
+}

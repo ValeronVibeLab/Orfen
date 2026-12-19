@@ -1,0 +1,44 @@
+# Project Orfen 0.6.0-beta — RECOMBINANT
+
+<img src="Orfen/Assets/OrfenIcon.png" width="64" height="64" alt="Orfen symbol">
+
+**Intelligence evolves.** Developed by ValeronVibeLab.
+
+## Русский
+
+Приложение для Windows 10/11 x64 поддерживает локальные GGUF и OpenAI API. Доступны чат, режим разработки, инструменты, контекст и мониторинг. Голосовая подсистема в Public отсутствует.
+
+Установите Microsoft Visual C++ 2015–2022 x64 Redistributable для нативного движка. Распакуйте portable-архив, запустите `Orfen.exe`, выберите собственную GGUF и загрузите её. Для OpenAI API настройте `OPENAI_API_KEY` в окружении Windows, перезапустите приложение, обновите список моделей и подключите доступную модель. Облачные запросы передаются провайдеру.
+
+Подробности находятся в README.txt бинарной сборки. Модели распространяются отдельно. Доступный контекст зависит от памяти. Вызовы инструментов требуют совместимого шаблона модели.
+
+Для сборки исходников установите .NET SDK 10.0.401. Получите закреплённый runtime по [инструкции](DEPENDENCIES.md) и выполните
+
+```powershell
+& ./Orfen/Packaging/Install-OrfenPublicRuntime.ps1
+$output = Join-Path $env:TEMP ('Orfen-Public-' + [guid]::NewGuid().ToString('N'))
+& ./Orfen/Packaging/Build-Orfen.ps1 -OutputPath $output
+& ./Orfen/Packaging/Test-Orfen.ps1 -BuildPath $output
+```
+
+## English
+
+The Windows 10/11 x64 app supports local GGUF and OpenAI API models, chat, development tools, context inspection and monitoring. Public excludes the voice subsystem.
+
+Install Microsoft Visual C++ 2015–2022 x64 Redistributable for the native engine. Extract the portable archive, run `Orfen.exe`, select your own GGUF and load it. For OpenAI API, configure `OPENAI_API_KEY` in the Windows environment, restart the app, refresh the model list and connect an available model. Cloud requests go to the provider.
+
+See README.txt in the binary package for details. Models are supplied separately. Available context depends on memory. Tool calls require a compatible model template.
+
+Build with .NET SDK 10.0.401. Obtain the pinned runtime using [Dependencies](DEPENDENCIES.md), then run the PowerShell commands above.
+
+See LICENSE and THIRD_PARTY_NOTICES.md for licensing. User data is stored locally. Keep models and profiles outside the source tree.
+## Previous release — MUTAGEN 0.5.1
+
+Русский: исправлены запросы OpenAI API для моделей без поддержки reasoning_effort и обозначения облачных событий. Добавлен выбор глубины рассуждений для поддерживаемых моделей. Уточнено оформление облачной модели, панели чатов, перехода вниз и информационного блока разработки.
+
+English: fixed OpenAI API requests for models without reasoning_effort support and corrected cloud event labels. Supported models offer reasoning effort selection. Refined the cloud model field, chat sidebar, jump-to-bottom button and development status panel.
+
+
+## RECOMBINANT 0.6.0
+
+Live and Archive monitoring cover Overview, Performance, Context and Diagnostics. The main footer groups resource, context and generation metrics. Dark tables, charts and navigation follow the Orfen visual standards. Existing profiles migrate without overwriting a destination profile.

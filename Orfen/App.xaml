@@ -1,0 +1,23 @@
+<Application x:Class="Orfen.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Orfen">
+    <Application.Resources>
+      <ResourceDictionary>
+        <ResourceDictionary.MergedDictionaries>
+          <ResourceDictionary Source="Themes/Palette.xaml"/>
+          <ResourceDictionary Source="Themes/Typography.xaml"/>
+          <ResourceDictionary Source="Themes/Buttons.xaml"/>
+          <ResourceDictionary Source="Themes/Toggles.xaml"/>
+          <ResourceDictionary Source="Themes/Inputs.xaml"/>
+          <ResourceDictionary Source="Themes/Navigation.xaml"/>
+          <ResourceDictionary Source="Themes/Quantities.xaml"/>
+          <ResourceDictionary Source="Themes/WindowFrames.xaml"/>
+          <ResourceDictionary Source="Themes/CompositeComponents.xaml"/>
+        </ResourceDictionary.MergedDictionaries>
+    <FontFamily x:Key="OrfenFont">pack://application:,,,/Assets/Fonts/#Inter</FontFamily>
+    <FontFamily x:Key="ChatFont">pack://application:,,,/Assets/Fonts/#Source Sans 3</FontFamily>
+        <Style TargetType="{x:Type Window}"><Setter Property="FontFamily" Value="{StaticResource OrfenFont}"/></Style>
+      </ResourceDictionary>
+    </Application.Resources>
+</Application>

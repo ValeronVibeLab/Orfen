@@ -1,0 +1,80 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>Orfen</AssemblyName>
+    <RootNamespace>Orfen</RootNamespace>
+    <Product>Orfen</Product>
+    <Company>ValeronVibeLab</Company>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>Assets\OrfenIcon.ico</ApplicationIcon>
+    <CoreBuild Condition="'$(CoreBuild)' == ''">false</CoreBuild>
+    <Version>0.6.0-beta</Version>
+    <AssemblyVersion>0.6.0.0</AssemblyVersion>
+    <FileVersion>0.6.0.0</FileVersion>
+    <InformationalVersion>0.6.0-beta</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+
+  <Import Project="OrfenEdition.props" />
+  <PropertyGroup Condition="'$(OrfenPackagingBuild)' == 'true'">
+    <RuntimeFrameworkVersion>10.0.12</RuntimeFrameworkVersion>
+    <TargetLatestRuntimePatch>false</TargetLatestRuntimePatch>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetLockFilePath>$(MSBuildProjectDirectory)\Packaging\packages.$(OrfenEdition).lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="Tests\**\*.cs" />
+    <None Remove="Tests\**\*" />
+    <Compile Remove="Experiments\**\*.cs" />
+    <EmbeddedResource Remove="Experiments\**\*" />
+    <None Remove="Experiments\**\*" />
+    <Compile Remove="_temp_hybrid_build\**\*.cs" />
+    <EmbeddedResource Remove="_temp_hybrid_build\**\*" />
+    <None Remove="_temp_hybrid_build\**\*" />
+    <Resource Include="Assets\Fonts\Inter-Regular.ttf" />
+    <Resource Include="Assets\Fonts\Inter-SemiBold.ttf" />
+    <Resource Include="Assets\Fonts\Inter-Bold.ttf" />
+    <Content Include="Assets\Fonts\Inter-LICENSE.txt"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></Content>
+    <Resource Include="Assets\Fonts\SourceSans3-Regular.ttf" />
+    <Resource Include="Assets\Fonts\SourceSans3-SemiBold.ttf" />
+    <Content Include="Assets\Fonts\SourceSans3-LICENSE.txt"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></Content>
+    <Content Include="Assets\OrfenIcon.ico"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></Content>
+    <Content Include="Assets\OrfenIcon.png"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></Content>
+    
+    
+    <PackageReference Include="Emoji.Wpf" Version="0.3.4" />
+    
+  </ItemGroup>
+
+  <!-- Reserved for the public profile after the voice lifecycle and XAML are separated. -->
+  
+  <PropertyGroup Condition="'$(CoreBuild)' == 'true'">
+    <DefineConstants>$(DefineConstants);ORFEN_CORE</DefineConstants>
+  </PropertyGroup>
+
+  <!-- Supply the verified native runtime with ORFEN_LLAMA_RUNTIME_DIR. -->
+  <ItemGroup>
+    <Content Include="$(ORFEN_LLAMA_RUNTIME_DIR)\llama*.exe;$(ORFEN_LLAMA_RUNTIME_DIR)\llama*.dll;$(ORFEN_LLAMA_RUNTIME_DIR)\ggml*.dll;$(ORFEN_LLAMA_RUNTIME_DIR)\mtmd.dll;$(ORFEN_LLAMA_RUNTIME_DIR)\libomp.dll;$(ORFEN_LLAMA_RUNTIME_DIR)\LICENSE-LLVM-OPENMP*" Condition="'$(ExcludeLlamaRuntime)' != 'true' and '$(ORFEN_LLAMA_RUNTIME_DIR)' != ''">
+      <Link>%(Filename)%(Extension)</Link>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <Target Name="ValidateOrfenEdition" BeforeTargets="PrepareForBuild;CollectPackageReferences;PrepareForPublish"><Error Condition="'$(OrfenEdition)' != 'Public'" Text="This source tree supports only OrfenEdition=Public." /></Target>
+  <Target Name="GuardPublicPublish" BeforeTargets="PrepareForPublish;Publish" DependsOnTargets="ValidateOrfenEdition">
+    <PropertyGroup Condition="'$(OrfenEdition)' == 'Public' and '$(OrfenLocalTestPackaging)' == 'true' and '$(PublishDir)' != ''">
+      <_OrfenPublishPath>$([System.IO.Path]::GetFullPath('$(PublishDir)'))</_OrfenPublishPath>
+      <_OrfenTempPath>$([System.IO.Path]::GetTempPath())</_OrfenTempPath>
+      <_OrfenPublishInTemp>$([System.String]::Copy('$(_OrfenPublishPath)').StartsWith('$(_OrfenTempPath)', System.StringComparison.OrdinalIgnoreCase))</_OrfenPublishInTemp>
+    </PropertyGroup>
+    <Error Condition="'$(OrfenEdition)' == 'Public' and ('$(OrfenLocalTestPackaging)' != 'true' or '$(_OrfenPublishInTemp)' != 'True')" Text="Public publishing is blocked except for explicit local tests under the temporary directory." />
+  </Target>
+
+</Project>

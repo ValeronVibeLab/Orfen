@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <OrfenEdition Condition="'$(OrfenEdition)' == ''">Public</OrfenEdition>
+    <OrfenVoiceIsolationReady>true</OrfenVoiceIsolationReady>
+    <OrfenVoiceItemsEnabled>false</OrfenVoiceItemsEnabled>
+  </PropertyGroup>
+</Project>
