@@ -1,4 +1,4 @@
-# Project Orfen 0.6.0-beta — RECOMBINANT
+# Project Orfen 0.6.1-beta — RECOMBINANT
 
 <img src="Orfen/Assets/OrfenIcon.png" width="64" height="64" alt="Orfen symbol">
 
@@ -38,6 +38,10 @@ See LICENSE and THIRD_PARTY_NOTICES.md for licensing. User data is stored locall
 
 English: fixed OpenAI API requests for models without reasoning_effort support and corrected cloud event labels. Supported models offer reasoning effort selection. Refined the cloud model field, chat sidebar, jump-to-bottom button and development status panel.
 
+
+## RECOMBINANT 0.6.1
+
+Fixed an issue where a confirmation dialog could restore to an invalid 2×2 pixel size, blocking the main application window and making Orfen appear unresponsive.
 
 ## RECOMBINANT 0.6.0
 

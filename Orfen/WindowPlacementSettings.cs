@@ -108,7 +108,8 @@ public sealed class WindowPlacementSettings
     bool HasValidSavedRect(Window window) =>
         double.IsFinite(Left) && double.IsFinite(Top) &&
         double.IsFinite(Width) && double.IsFinite(Height) &&
-        Width >= Math.Min(window.MinWidth, 400) && Height >= Math.Min(window.MinHeight, 300);
+        Width >= Math.Max(100, Math.Min(window.MinWidth, 400)) &&
+        Height >= Math.Max(60, Math.Min(window.MinHeight, 300));
 
     bool IsVisibleOnVirtualScreen()
     {

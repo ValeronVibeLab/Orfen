@@ -1,4 +1,4 @@
-Project Orfen 0.6.0-beta — RECOMBINANT — Public
+Project Orfen 0.6.1-beta — RECOMBINANT — Public
 
 Русский
 Windows 10/11 x64. Для нативного движка нужен Microsoft Visual C++ 2015–2022 x64 Redistributable:
