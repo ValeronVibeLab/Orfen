@@ -8,13 +8,19 @@ public sealed class AppPreferences
 {
     public string ModelSource { get; set; } = ModelSourceKind.LocalGguf;
     public string OpenAiModelId { get; set; } = "";
+    public Dictionary<string,int> OpenAiMaxTokens { get; set; } = new();
     public Dictionary<string,string> OpenAiReasoningEfforts { get; set; } = new();
     public bool StartupContextInspector {get;set;}=true;
     public string? LastModelPath { get; set; }
+    public bool CleanMode { get; set; } = false;
     public bool HistoryEnabled { get; set; } = true;
+    public bool LocalFullHistory { get; set; } = false;
+    public int HistoryTokenLimit { get; set; } = 8192;
+    public int ApiWorkingContextLimit {get;set;}=8192;
+    public int GgufWorkingContextLimit {get;set;}=32768;
     public bool LaboratoryToolsEnabled { get; set; } = false;
-    public bool LaboratoryFullAccessEnabled { get; set; }
-    public bool LaboratoryRestrictToWorkspace { get; set; }
+    public bool LaboratoryFullAccessEnabled { get; set; } = false;
+    public bool LaboratoryRestrictToWorkspace { get; set; } = true;
     public AgentExecutionOptions AgentExecution {get;set;}=new();
     public AgentModuleSettings AgentModules {get;set;}=new();
     public string? DevelopmentWorkspacePath { get; set; }

@@ -30,9 +30,9 @@ ContextInspector.TestDirectory=Path.Combine(root,"dialogue-inspector");ContextIn
 await DialogueHistoryChecks.Run(root,Check);
 ContextInspector.TestDirectory=Path.Combine(root,"inspector");ContextInspector.Enabled=true;
 var definitions=LaboratoryAgent.Definitions().Concat(LaboratoryAgent.LegacyDefinitions())
-    .Concat(new[]{AgentHistoryArchive.Definition()}).Concat(ReflectivePlan.MemoryTools()).ToArray();
+    .Concat(new[]{AgentHistoryArchive.Definition(),TaskMemorySession.Definition()}).Concat(ReflectivePlan.MemoryTools()).ToArray();
 var schemas=LaboratoryToolArgumentValidator.CreateSchemas(definitions,true);
-Check(schemas.Count==28,"Registered tool count including two legacy aliases");
+Check(schemas.Count==29,"Registered tool count including two legacy aliases");
 foreach(var name in new LaboratoryAgent(new HybridModelEngine(),new LaboratoryWorkspace(ws,Path.Combine(root,"ops"))).AvailableToolNames)
     Check(schemas.ContainsKey(name),"Missing schema "+name);
 static JsonElement J(string s){using var d=JsonDocument.Parse(s);return d.RootElement.Clone();}
@@ -70,8 +70,8 @@ foreach(var definition in definitions)
     sample["unknown_property"]=true;
     Check(LaboratoryToolArgumentValidator.Validate(name,JsonSerializer.SerializeToElement(sample),schemas)!=null,"Unknown property accepted: "+name);
 }
-Check(new LaboratoryAgent(new HybridModelEngine(),new LaboratoryWorkspace(ws,Path.Combine(root,"ops2"))).AvailableToolNames.Count==26,"Exposed tool count");
-Console.WriteLine("PASS: 26 exposed tools, 2 legacy aliases; valid samples and invalid properties checked.");
+Check(new LaboratoryAgent(new HybridModelEngine(),new LaboratoryWorkspace(ws,Path.Combine(root,"ops2"))).AvailableToolNames.Count==27,"Exposed tool count");
+Console.WriteLine("PASS: 27 exposed tools, 2 legacy aliases; valid samples and invalid properties checked.");
 using var handler=new BaselineScript();
 using var http=new HttpClient(handler){BaseAddress=new Uri("http://localhost")};
 var engine=new HybridModelEngine();engine.UseDiagnosticClient(http);
@@ -96,7 +96,7 @@ catch(OperationCanceledException){}
 Console.WriteLine($"PASS: initial analysis, {handler.Work.Count} work requests, full history, rejection, repeat observation, cancellation, {files.Length} exact snapshots. {root}");
 
 var defaults=new AgentModuleSettings();
-Check(defaults.InitialAnalysis&&!defaults.PeriodicAnalysis&&defaults.AnalysisInterval==10&&defaults.TaskObservation&&!defaults.ToolRecovery&&defaults.EvidenceObservation,"Module defaults");
+Check(!defaults.InitialAnalysis&&!defaults.PeriodicAnalysis&&defaults.AnalysisInterval==10&&defaults.TaskObservation&&!defaults.ToolRecovery&&defaults.EvidenceObservation,"Module defaults");
 Check(!defaults.ReviewDue(100),"Disabled review");
 defaults.PeriodicAnalysis=true;
 defaults.AnalysisInterval=5;
@@ -151,7 +151,7 @@ sealed class BaselineScript:HttpMessageHandler
         using var doc=JsonDocument.Parse(body);
         object message;string finish="stop";
         if(!doc.RootElement.TryGetProperty("tools",out _))
-        {Analysis++;message=new{role="assistant",content=FailReview&&Analysis>1?"invalid":"{\"project\":[],\"tools\":[]}"};}
+        {Analysis++;message=new{role="assistant",content=FailReview&&Analysis>1?"invalid":"{\"project\":[],\"tools\":[],\"knowledge\":[],\"progress\":[],\"completion_criteria\":[]}"};}
         else
         {
             Work.Add(body);int n=Work.Count;

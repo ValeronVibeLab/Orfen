@@ -26,7 +26,7 @@ public static class ContextInspector
         {
             if(item is JsonObject obj) foreach(var pair in obj.ToArray())
             {
-                if(Regex.IsMatch(pair.Key,@"(?i)^(authorization|api[_-]?key|access[_-]?token|password|secret|client[_-]?secret)$")) { obj[pair.Key]="[REDACTED]"; masked=true; }
+                if(Regex.IsMatch(pair.Key,@"(?i)^(authorization|api[_-]?key|access[_-]?token|password|secret|client[_-]?secret|encrypted_content)$")) { obj[pair.Key]="[REDACTED]"; masked=true; }
                 else Visit(pair.Value);
             }
             else if(item is JsonArray arr) for(int i=0;i<arr.Count;i++)
@@ -91,6 +91,9 @@ internal sealed class ContextSnapshot
         ContextInspector.Save(Path.Combine(folder,"history.json"),new{session,request,turn,step,history,changes});
     }
     public void Request(byte[] bytes)=>SaveBody("request.json",bytes);
+    public void PreparedInput(InputTokenCount count)=>ContextInspector.Save(Path.Combine(folder,"prepared-input.json"),count);
+    public void Blocks(object diagnostics)=>ContextInspector.Save(Path.Combine(folder,"context-blocks.json"),diagnostics);
+    public void Budget(ContextBudgetInfo budget)=>ContextInspector.Save(Path.Combine(folder,"context-budget.json"),budget);
     public void Response(byte[] bytes,int status,long elapsed)
     {
         SaveBody("response.json",bytes);
@@ -122,5 +125,66 @@ internal sealed class ContextLineage
         foreach(var m in current) if(!previous.Any(p=>ReferenceEquals(p,m)))previous.Add(m);
         return new {before_compaction=previous.Select(m=>new{message_id=Id(m),message=m}).ToArray(),after_compaction=active,changes=events.ToArray(),
             note="Before is the accumulated agent conversation before agent-turn compaction; initial history selection is recorded separately."};
+    }
+}
+
+// Logical block estimates are diagnostic only. They are not API usage or a tokenizer result.
+internal sealed class ContextBlockDiagnostics
+{
+    string? previousTools;
+    string[] previousMessages=[];
+    bool previousRegistryTail;
+    static string Fingerprint(object value)=>Convert.ToHexString(
+        System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
+    static long Estimate(IEnumerable<object> values)
+    {
+        var items=new JsonArray();
+        foreach(var value in values)
+        {
+            var node=JsonSerializer.SerializeToNode(value);
+            if(node is JsonObject obj&&obj.ContainsKey("role"))
+                foreach(var item in OpenAiApiEngine.ResponsesInput(new[]{value}))items.Add(item?.DeepClone());
+            else items.Add(node);
+        }
+        return Math.Max(0,OpenAiApiEngine.EstimateResponsesTokens(items,new JsonArray()).Count
+            -OpenAiApiEngine.EstimateResponsesTokens(new JsonArray(),new JsonArray()).Count);
+    }
+    internal object Capture(IReadOnlyList<object> messages,IReadOnlyList<object> tools,
+        int limit,long? workingTokens,string method,int excluded,int partialResults,
+        string registry)
+    {
+        var groups=new Dictionary<string,List<object>>();
+        foreach(var name in new[]{"system","tools","user","assistant","calls","results"})groups[name]=[];
+        for(int i=0;i<messages.Count;i++)
+        {
+            var message=messages[i];
+            var node=JsonSerializer.SerializeToElement(message);
+            string role=node.TryGetProperty("role",out var r)?r.GetString()??"":"";
+            bool calls=node.TryGetProperty("tool_calls",out _);
+            string category=role=="system"?"system":role=="tool"?"results":calls?"calls":
+                role=="assistant"?"assistant":"user";
+            if(i==messages.Count-1&&!string.IsNullOrEmpty(registry)&&role=="user"&&
+                node.TryGetProperty("content",out var content)&&content.ValueKind==JsonValueKind.String&&content.GetString()==registry)continue;
+            groups[category].Add(message);
+        }
+        groups["tools"].AddRange(tools);
+        var hashes=messages.Select(Fingerprint).ToArray();
+        string toolHash=Fingerprint(tools);
+        bool toolsChanged=previousTools!=null&&previousTools!=toolHash;
+        int common=0;
+        while(common<hashes.Length&&common<previousMessages.Length&&hashes[common]==previousMessages[common])common++;
+        string reason=previousTools==null?"first-request":toolsChanged?"tool-schemas-changed":
+            previousRegistryTail && common==previousMessages.Length-1 && common<hashes.Length?"previous-registry-tail-changed":
+            common<Math.Min(hashes.Length,previousMessages.Length)?"message-changed-or-removed":
+            hashes.Length<previousMessages.Length?"transcript-shortened":"previous-prefix-preserved";
+        previousTools=toolHash;previousMessages=hashes;previousRegistryTail=!string.IsNullOrEmpty(registry);
+        long TextEstimate(string text)=>text.Length==0?0:Estimate(new object[]{new{role="user",content=text}});
+        return new{block_estimates=groups.ToDictionary(p=>p.Key,p=>Estimate(p.Value)),
+            registry_estimate=TextEstimate(registry),
+            precision="standalone text estimates; not actual API usage or an exact tokenizer count",
+            working_limit=limit,working_tokens=workingTokens,working_count_method=method,
+            excluded_working_blocks=excluded,partial_results_so_far=partialResults,
+            prefix=new{unchanged_logical_messages=common,tool_schemas_changed=toolsChanged,reason,
+                note="Logical message comparison; provider wire formatting and actual cache hits may differ"}};
     }
 }

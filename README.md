@@ -1,4 +1,4 @@
-# Project Orfen 0.6.1-beta — RECOMBINANT
+# Project Orfen 0.7.0-beta — SYMBIOSIS
 
 <img src="Orfen/Assets/OrfenIcon.png" width="64" height="64" alt="Orfen symbol">
 
@@ -32,6 +32,12 @@ See README.txt in the binary package for details. Models are supplied separately
 Build with .NET SDK 10.0.401. Obtain the pinned runtime using [Dependencies](DEPENDENCIES.md), then run the PowerShell commands above.
 
 See LICENSE and THIRD_PARTY_NOTICES.md for licensing. User data is stored locally. Keep models and profiles outside the source tree.
+## SYMBIOSIS 0.7.0
+
+Русский: единая панель настроек, чистый режим, память задач и раздельные лимиты истории и рабочего контекста. Улучшены учёт токенов, доставка результатов и диагностика. Обновлён llama.cpp до b13548.
+
+English: unified settings, Clean Mode, task memory and separate history and working-context limits. Token accounting, result delivery and diagnostics are improved. llama.cpp is updated to b13548.
+
 ## Previous release — MUTAGEN 0.5.1
 
 Русский: исправлены запросы OpenAI API для моделей без поддержки reasoning_effort и обозначения облачных событий. Добавлен выбор глубины рассуждений для поддерживаемых моделей. Уточнено оформление облачной модели, панели чатов, перехода вниз и информационного блока разработки.

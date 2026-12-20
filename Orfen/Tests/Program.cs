@@ -58,10 +58,15 @@ catch(System.Text.Json.JsonException parseError)
     Check(!diagnostic.SafeArgumentsFragment.Contains("secret-command"),"Truncated argument values must remain redacted.");
 }
 
-Check(LaboratoryGenerationBudget.Calculate(132_096,8_000)==32_768,"Development mode must use the preferred 32768-token ceiling when the context allows it.");
+Check(LaboratoryGenerationBudget.Calculate(132_096,8_000)==129_072,"Auto must use available context without a fixed ceiling.");
 Check(LaboratoryGenerationBudget.Calculate(8_192,7_900)==5_193,"Development mode must estimate JSON input at roughly four characters per token.");
-Check(LaboratoryGenerationBudget.Calculate(40_000,10_000)==32_768,"Development mode must preserve its context reserve and preferred ceiling.");
+Check(LaboratoryGenerationBudget.Calculate(40_000,10_000)==36_476,"Auto must preserve the technical reserve.");
 Check(LaboratoryGenerationBudget.Calculate(1_024,8_000)==0,"Exhausted context must not request one output token.");
+Check(LaboratoryGenerationBudget.Output(100000,1000,4096)==94904,"Auto uses available output.");
+Check(LaboratoryGenerationBudget.Output(100000,1000,4096,16000)==16000,"Model output cap.");
+Check(LaboratoryGenerationBudget.Output(100000,1000,4096,16000,8000)==8000,"Manual output cap.");
+Check(LaboratoryGenerationBudget.Output(1000,2000,256)==0,"No negative output.");
+try { LaboratoryGenerationBudget.Require(255); throw new Exception("Insufficient budget accepted."); } catch(LaboratoryGenerationLimitException) {}
 
 var supplementsQueue=new LaboratorySupplementQueue();
 Check(!supplementsQueue.HasPending,"A new task must not receive additions from a previous task.");

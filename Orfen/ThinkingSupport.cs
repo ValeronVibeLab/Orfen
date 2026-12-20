@@ -8,9 +8,9 @@ public enum ThinkingSupport { Unknown, Supported, Unsupported }
 
 internal static class ThinkingTemplateProbe
 {
-    internal static void Apply(Dictionary<string,object> request,bool supported,bool enabled)
+    internal static void Apply(Dictionary<string,object> request,bool supported,bool? enabled)
     {
-        if(supported)request["chat_template_kwargs"]=new{enable_thinking=enabled};
+        if(supported&&enabled.HasValue)request["chat_template_kwargs"]=new{enable_thinking=enabled.Value};
     }
 
     internal static ThinkingSupport Classify(string? template,string? off,string? on)

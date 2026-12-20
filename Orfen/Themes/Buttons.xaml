@@ -14,19 +14,31 @@
     <Setter Property="Template" Value="{StaticResource OrfenButtonTemplate}"/>
   </Style>
 
-  <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource OrfenButtonBaseStyle}"><Setter Property="Margin" Value="4,0,0,0"/><Setter Property="Background" Value="{StaticResource SurfaceBrush202B30}"/><Setter Property="BorderBrush" Value="{StaticResource BorderBrush405B65}"/><Setter Property="Foreground" Value="{StaticResource TextBrushC7DCE3}"/><Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/></Style>
+  <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource OrfenButtonBaseStyle}"><Setter Property="Margin" Value="{x:Static local:UiLayout.LeadingButtonMargin}"/><Setter Property="Background" Value="{StaticResource SurfaceBrush202B30}"/><Setter Property="BorderBrush" Value="{StaticResource BorderBrush405B65}"/><Setter Property="Foreground" Value="{StaticResource TextBrushC7DCE3}"/><Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/></Style>
+  <ControlTemplate x:Key="StopActionTemplate" TargetType="Button">
+    <Grid>
+      <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="{x:Static local:UiLayout.ButtonCorners}" Padding="{TemplateBinding Padding}">
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+          <Rectangle x:Name="StopMark" Width="7" Height="7" Fill="{TemplateBinding Foreground}" Margin="0,0,6,0"/>
+          <ContentPresenter VerticalAlignment="Center"/>
+        </StackPanel>
+      </Border>
+      <Border x:Name="StateOverlay" Background="Transparent" CornerRadius="{x:Static local:UiLayout.ButtonCorners}" IsHitTestVisible="False"/>
+    </Grid>
+    <ControlTemplate.Triggers>
+      <Trigger Property="Tag" Value="Task"><Setter TargetName="StopMark" Property="Fill" Value="{StaticResource IndicatorFillBrushF06F7A}"/><Setter TargetName="StopMark" Property="Opacity" Value="0.75"/></Trigger>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="StateOverlay" Property="Background" Value="#18FFFFFF"/></Trigger>
+      <Trigger Property="IsPressed" Value="True"><Setter TargetName="StateOverlay" Property="Background" Value="#22000000"/></Trigger>
+      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource TextBrushD0D0D0}"/><Setter TargetName="Chrome" Property="BorderThickness" Value="1"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter TargetName="StateOverlay" Property="Background" Value="Transparent"/><Setter TargetName="Chrome" Property="Background" Value="{StaticResource PanelBrush}"/><Setter TargetName="StopMark" Property="Fill" Value="{StaticResource TextBrush5F5F5F}"/><Setter Property="Foreground" Value="{StaticResource TextBrush5F5F5F}"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+    </ControlTemplate.Triggers>
+  </ControlTemplate>
   <Style x:Key="StopActionButton" TargetType="Button" BasedOn="{StaticResource OrfenButtonBaseStyle}">
-    <Setter Property="Background" Value="{StaticResource SurfaceBrush29231E}"/>
-    <Setter Property="Foreground" Value="{StaticResource TextBrushC79B68}"/>
+    <Setter Property="Template" Value="{StaticResource StopActionTemplate}"/>
+    <Setter Property="Background" Value="{StaticResource SurfaceBrush23232D}"/>
+    <Setter Property="Foreground" Value="{StaticResource TextBrushFFFFFF}"/>
     <Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/>
-    <Style.Triggers>
-      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush322922}"/><Setter Property="Foreground" Value="{StaticResource TextBrushD4AA78}"/></Trigger>
-      <Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush241D19}"/></Trigger>
-      <Trigger Property="Tag" Value="Task"><Setter Property="Background" Value="{StaticResource SurfaceBrush271A1C}"/><Setter Property="Foreground" Value="{StaticResource TextBrushFF9AA3}"/></Trigger>
-      <MultiTrigger><MultiTrigger.Conditions><Condition Property="Tag" Value="Task"/><Condition Property="IsMouseOver" Value="True"/></MultiTrigger.Conditions><Setter Property="Background" Value="#422329"/><Setter Property="Foreground" Value="{StaticResource TextBrushFFD0D5}"/></MultiTrigger>
-      <MultiTrigger><MultiTrigger.Conditions><Condition Property="Tag" Value="Task"/><Condition Property="IsPressed" Value="True"/></MultiTrigger.Conditions><Setter Property="Background" Value="#51272E"/></MultiTrigger>
-    </Style.Triggers>
   </Style>
-  <Style x:Key="WarningButton" TargetType="Button" BasedOn="{StaticResource OrfenButtonBaseStyle}"><Setter Property="Margin" Value="4,0,0,0"/><Setter Property="Background" Value="{StaticResource SurfaceBrush29231E}"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Foreground" Value="{StaticResource TextBrushC79B68}"/><Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush322922}"/><Setter Property="Foreground" Value="{StaticResource TextBrushD4AA78}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush241D19}"/></Trigger></Style.Triggers></Style>
-  <Style x:Key="QuietButton" TargetType="Button" BasedOn="{StaticResource OrfenButtonBaseStyle}"><Setter Property="Margin" Value="4,0,0,0"/><Setter Property="Foreground" Value="{StaticResource TextBrushAFAFAF}"/><Setter Property="Background" Value="{StaticResource SurfaceBrush21212A}"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#29292F"/><Setter Property="Foreground" Value="{StaticResource TextBrushD0D0D0}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush191922}"/></Trigger></Style.Triggers></Style>
+  <Style x:Key="WarningButton" TargetType="Button" BasedOn="{StaticResource OrfenButtonBaseStyle}"><Setter Property="Margin" Value="{x:Static local:UiLayout.LeadingButtonMargin}"/><Setter Property="Background" Value="{StaticResource SurfaceBrush29231E}"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Foreground" Value="{StaticResource TextBrushC79B68}"/><Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush322922}"/><Setter Property="Foreground" Value="{StaticResource TextBrushD4AA78}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush241D19}"/></Trigger></Style.Triggers></Style>
+  <Style x:Key="QuietButton" TargetType="Button" BasedOn="{StaticResource OrfenButtonBaseStyle}"><Setter Property="Margin" Value="{x:Static local:UiLayout.LeadingButtonMargin}"/><Setter Property="Foreground" Value="{StaticResource TextBrushAFAFAF}"/><Setter Property="Background" Value="{StaticResource SurfaceBrush21212A}"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#29292F"/><Setter Property="Foreground" Value="{StaticResource TextBrushD0D0D0}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush191922}"/></Trigger></Style.Triggers></Style>
 </ResourceDictionary>

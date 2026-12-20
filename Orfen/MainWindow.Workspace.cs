@@ -25,7 +25,7 @@ public partial class MainWindow
 
         OpenAiModeHint.SetBinding(ToolTipProperty,new System.Windows.Data.Binding("Text"){Source=OpenAiModeHint});
         AutomationProperties.SetName(ModelSourceBox,ModelSourceLabel.Text);
-        ModelSelectionPanel.Focusable=true;AutomationProperties.SetName(ModelSelectionPanel,Pick("Контекст и рассуждение","Context and reasoning"));
+        ModelSelectionPanel.Focusable=true;AutomationProperties.SetName(ModelSelectionPanel,Pick("Состояние модели","Model status"));
         ModelSelectionPanel.Cursor=System.Windows.Input.Cursors.Hand;
         RefreshAccess();
     }
@@ -123,8 +123,7 @@ public partial class MainWindow
             int index=i;
             Add(m,(index==ModelSourceBox.SelectedIndex?"✓  ":"")+(i==0?"GGUF":"OpenAI API"),()=>{if(ModelSourceBox.IsEnabled)ModelSourceBox.SelectedIndex=index;},ModelSourceBox.IsEnabled);
         }
-        foreach(var b in new[]{ResponseProcessingButton,InstructionsButton,EmbeddedLaboratory.MonitoringButton,EmbeddedLaboratory.ContextSettingsButton,EmbeddedLaboratory.OpenContextFolderButton})Link(m,b);LinkVoiceMenu(m);
-        if(loadedModelPath!=null&&!IsOpenAiSource())Add(m,Pick("Контекст и рассуждение","Context and reasoning"),()=>ModelInfo(this,null!));
+        foreach(var b in new[]{ModelSettingsButton,EmbeddedLaboratory.MonitoringButton,EmbeddedLaboratory.OpenContextFolderButton})Link(m,b);
         Open(More,m);
     }
     void ChatSidebarToggle_Click(object sender,RoutedEventArgs e)
@@ -134,41 +133,12 @@ public partial class MainWindow
     }
     void ModelInfo(object sender,MouseButtonEventArgs e)
     {
-        if(loadedModelPath==null)return;
-        if(IsOpenAiSource())
-        {
-            var model=SelectedOpenAiModel();
-            if(!OpenAiApiEngine.SupportsReasoningEffort(model)||gen!=null||VoiceConversation||powerBusy)return;
-            var cloudMenu=new ContextMenu();
-            var heading=new MenuItem{Header=Pick("Глубина рассуждений","Reasoning effort")};
-            foreach(var effort in new string?[]{null,"low","medium","high"})
-            {
-                var option=new MenuItem{Header=effort??Pick("По умолчанию","Default"),IsCheckable=true,IsChecked=server.CloudReasoningEffort==effort};
-                option.Click+=(_,_)=>{
-                    if(gen!=null||VoiceConversation||powerBusy||SelectedOpenAiModel()!=model)return;
-                    server.SetCloudReasoningEffort(effort);
-                    appPreferences.OpenAiReasoningEfforts??=new();
-                    if(effort==null)appPreferences.OpenAiReasoningEfforts.Remove(model);
-                    else appPreferences.OpenAiReasoningEfforts[model]=effort;
-                    SavePreferences();
-                };
-                heading.Items.Add(option);
-            }
-            cloudMenu.Items.Add(heading);cloudMenu.PlacementTarget=ModelSelectionPanel;cloudMenu.IsOpen=true;
-            return;
-        }
-        var path=loadedModelPath;
-        var menu=new ContextMenu();
-        Add(menu,ContextStatusText.Text,()=>OrfenDialog.Show(this,Title,ModelPathBox.Text,ContextStatusBadge.ToolTip?.ToString()??"",OrfenDialogKind.Information));
-        var item=new MenuItem{Header=Pick("Режим рассуждения","Reasoning mode")+" · "+server.ThinkingSupport,
-            IsEnabled=server.SupportsThinking&&gen==null&&!VoiceConversation&&!powerBusy,IsCheckable=true,IsChecked=server.SupportsThinking&&modelProfiles.Get(path).ThinkingEnabled};
-        item.Click+=(_,_)=>{
-            if(loadedModelPath!=path||gen!=null||powerBusy||!server.SupportsThinking)return;
-            var profile=modelProfiles.Get(path).Copy();profile.ThinkingEnabled=item.IsChecked;
-            try{modelProfiles.Set(path,profile);server.UpdateGenerationSettings(profile);}
-            catch(Exception ex){OrfenDialog.Show(this,Title,Pick("Ошибка профиля","Profile error"),ex.Message,OrfenDialogKind.Error);}
-        };
-        menu.Items.Add(item);menu.PlacementTarget=ModelSelectionPanel;menu.IsOpen=true;
+        if(gen!=null||powerBusy||VoiceConversation)return;
+        string name=IsOpenAiSource()?SelectedOpenAiModel():(loadedModelPath??selectedModelPath??Pick("Модель не выбрана","No model selected"));
+        string details=IsOpenAiSource()
+            ? Pick("Источник: OpenAI API","Source: OpenAI API")+"\n"+(loadedModelPath!=null?Pick("Подключено","Connected"):Pick("Не подключено","Not connected"))
+            : ContextStatusText.Text+"\n"+(ContextStatusBadge.ToolTip?.ToString()??"");
+        OrfenDialog.Show(this,Pick("Состояние модели","Model status"),name,details,OrfenDialogKind.Information);
     }
     void SetPowerBusy(bool value)
     {
@@ -177,9 +147,9 @@ public partial class MainWindow
         LanguageToggleButton.IsEnabled=!value;
         PromptBox.IsEnabled=!value&&loadedModelPath!=null;
         ToolTipService.SetShowOnDisabled(ModelSettingsButton,true);
-        ModelSettingsButton.ToolTip=loadedModelPath!=null?Pick("Сначала выгрузите модель. Рассуждение — по нажатию на имя модели.","Unload first. Click the model name for reasoning."):null;
+        ModelSettingsButton.ToolTip=Pick("Настройки Orfen","Orfen settings");
         BrowseModelButton.IsEnabled=ModelSourceBox.IsEnabled=RefreshOpenAiModelsButton.IsEnabled=OpenAiModelBox.IsEnabled=edit;
-        ModelSettingsButton.IsEnabled=edit&&selectedModelPath!=null;
+        ModelSettingsButton.IsEnabled=!value;
         if(value)
         {
             LoadButton.IsEnabled=SendButton.IsEnabled=false;SetVoiceReady(false);
@@ -196,7 +166,7 @@ public partial class MainWindow
     {
         bool task=laboratorySupplements!=null&&gen!=null;
         StopButton.Tag=task?"Task":null;
-        StopButton.Content=task?Pick("■  Остановить задачу","■  Stop task"):Pick("■  Остановить ответ","■  Stop response");
+        StopButton.Content=task?Pick("Остановить задачу","Stop task"):Pick("Остановить ответ","Stop response");
         StopButton.IsEnabled=gen!=null||PlaybackActive;
     }
     (ulong Idle,ulong Total)? lastSystem;

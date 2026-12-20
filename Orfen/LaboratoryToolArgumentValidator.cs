@@ -24,7 +24,7 @@ internal static class LaboratoryToolArgumentValidator
         return schemas;
     }
 
-    public static string? Validate(string name,JsonElement arguments,IReadOnlyDictionary<string,JsonElement> schemas)
+    public static string? Validate(string name,JsonElement arguments,IReadOnlyDictionary<string,JsonElement> schemas,MemoryModuleOptions? memory=null)
     {
         if(!schemas.TryGetValue(name,out var schema))return $"unknown tool '{name}'";
         if(arguments.ValueKind!=JsonValueKind.Object)return "arguments must be a JSON object";
@@ -70,7 +70,9 @@ internal static class LaboratoryToolArgumentValidator
         }
         if(name=="memory_write")
         {
-            if(Has("section")&&!new[]{"Project","Tools"}.Contains(arguments.GetProperty("section").GetString(),StringComparer.OrdinalIgnoreCase))return "section must be Project or Tools";
+            string section=Has("section")?arguments.GetProperty("section").GetString()??"Project":"Project";
+            var sections=(memory??new MemoryModuleOptions()).Sections;
+            if(!sections.GetValueOrDefault(section))return "section is disabled or unknown";
             if(Has("field")&&arguments.GetProperty("field").GetString()=="id")return "id cannot be changed";
             if(!Has("text")&&(!Has("field")||!Has("value")))return "provide text or both field and value";
         }

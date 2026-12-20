@@ -83,7 +83,7 @@ static class DialogueHistoryChecks
             using var doc=JsonDocument.Parse(raw);
             var body=doc.RootElement.Clone();object message;string finish="stop";
             if(!body.TryGetProperty("tools",out _))
-            {Analysis.Add(body);message=new{role="assistant",content="{\"project\":[],\"tools\":[]}"};}
+            {Analysis.Add(body);message=new{role="assistant",content="{\"project\":[],\"tools\":[],\"knowledge\":[],\"progress\":[],\"completion_criteria\":[]}"};}
             else
             {
                 Work.Add(body);step++;

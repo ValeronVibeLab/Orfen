@@ -105,7 +105,7 @@ internal sealed class MonitoringWindow : Window
     readonly Dictionary<DataGrid,TextBlock> diagnosticEmpty=[];
     bool updatingDiagnostics;
     readonly TextBox details=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap,AcceptsReturn=true,MinHeight=60,MaxHeight=120,
-        VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Background=B("SurfaceBrush17171E"),Foreground=B("TextBrushC8C8C8"),BorderThickness=new Thickness(0),Padding=new Thickness(8)};
+        VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Background=B("ModelMessageBackground"),Foreground=B("TextBrushC8C8C8"),BorderThickness=new Thickness(0),Padding=new Thickness(8)};
     readonly CheckBox snapshots=new(){Content=L("Включить полные запросы и ответы","Include full requests and responses")};
     Button? raw;
     bool archive, binding;
@@ -129,7 +129,10 @@ internal sealed class MonitoringWindow : Window
         contextFill=new MetricProgress(Resources);
         contextFillText=new TextBlock{Style=(Style)Resources["MonitoringMetricCaption"]};
         tokenStats=new MetricGroup(Resources,[],[L("Входные токены","Input tokens"),L("Выходные токены","Output tokens"),
-            L("Лимит выхода","Output limit"),L("Повторно использовано","Cached tokens"),L("Обработано","Processed tokens")]);
+            L("Бюджет генерации","Generation budget"),L("Повторно использовано","Cached tokens"),L("Обработано","Processed tokens"),
+            L("Источник окна","Window source"),L("Лимит истории","History limit"),L("Токены истории","History tokens"),
+            L("Исключено сообщений","Excluded messages"),L("Причина остановки","Stop reason"),
+            L("Запись кеша","Cache writes"),L("Обычный вход","Ordinary input")]);
         kvStats=new MetricGroup(Resources,[(L("KV reuse · последний запрос","KV reuse · last request"),null)],
             [L("Без первого запроса задачи","Task excluding first request")]);
         overviewContext=new MetricHeadline(Resources,L("Вход / окно","Input / window"),null);
@@ -170,9 +173,11 @@ internal sealed class MonitoringWindow : Window
             L("Подтверждение","Approval"),L("Исходный результат · символы","Original · characters"),
             L("Передано · символы","Delivered · characters"),L("Частичный","Partial"),L("Повтор","Repeated")]);
         eventMetrics=new MetricGroup(Resources,[],[L("Время","Time"),L("Категория","Category"),L("Статус","Status"),L("Длительность","Duration")]);
+        diagnosticTabs.Background=B("ModelMessageBackground");
+        details.Style=(Style)Resources["MonitoringDetailText"];
         foreach(var table in new[]{reqTable,toolTable,eventTable})
         {
-            table.Style=(Style)Resources["OrfenDataGridStyle"];
+            table.Style=(Style)Resources["MonitoringDiagnosticTable"];
             foreach(DataGridTextColumn column in table.Columns)
             {
                 string path=((System.Windows.Data.Binding)column.Binding).Path.Path;
@@ -189,7 +194,7 @@ internal sealed class MonitoringWindow : Window
                 column.ElementStyle=style;
             }
         }
-        history.Style=(Style)Resources["OrfenDataGridStyle"];
+        history.Style=(Style)Resources["MonitoringStaticTable"];
         foreach(DataGridTextColumn column in history.Columns)column.ElementStyle=(Style)Resources["OrfenTableNumericTextStyle"];
         Title=L("Мониторинг","Monitoring");Width=UiLayout.MonitoringWindowWidth;Height=UiLayout.MonitoringWindowHeight;
         MinWidth=UiLayout.MonitoringMinWidth;MinHeight=UiLayout.MonitoringMinHeight;
@@ -251,7 +256,6 @@ internal sealed class MonitoringWindow : Window
             Place(grid,body,col);
             if(body is Border card)
             {
-                card.Padding=UiLayout.PanelPadding;
                 double gap=UiLayout.SectionGap/2;
                 card.Margin=col==0?new Thickness(0,0,gap,UiLayout.SectionGap):
                     new Thickness(gap,0,0,UiLayout.SectionGap);
@@ -298,7 +302,9 @@ internal sealed class MonitoringWindow : Window
         var diag=new Grid{Margin=UiLayout.AuxiliarySectionTopSpacing};
         diag.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star),MinHeight=130});
         diag.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
-        Grid.SetRow(diagnosticTabs,0);diag.Children.Add(diagnosticTabs);
+        Border DiagnosticSurface(UIElement content)=>new(){Style=(Style)Resources["MonitoringCard"],Margin=new Thickness(0),Child=content};
+        var diagnosticSurface=DiagnosticSurface(diagnosticTabs);
+        Grid.SetRow(diagnosticSurface,0);diag.Children.Add(diagnosticSurface);
         var detailArea=Stack();detailArea.Margin=UiLayout.SectionTopMargin;
         var detailScroll=new ScrollViewer{Content=detailMetricsHost,MaxHeight=160,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Style=S("OrfenScrollViewerStyle")};
@@ -306,10 +312,12 @@ internal sealed class MonitoringWindow : Window
         var da=new StackPanel{Orientation=System.Windows.Controls.Orientation.Horizontal,Margin=UiLayout.SectionTopMargin};
         snapshots.Style=(Style)Resources["MonitoringOptionsStyle"];snapshots.VerticalAlignment=VerticalAlignment.Center;
         raw=Action(L("Запрос и ответ","Request and response"),OpenRaw);da.Children.Add(raw);da.Children.Add(snapshots);
-        detailArea.Children.Add(da);Grid.SetRow(detailArea,1);diag.Children.Add(detailArea);
+        detailArea.Children.Add(da);
+        var detailSurface=DiagnosticSurface(detailArea);Grid.SetRow(detailSurface,1);diag.Children.Add(detailSurface);
         Tab(tabs,L("Диагностика","Diagnostics"),diag);
         snapshots.ToolTip=L("Экспорт может содержать конфиденциальные данные","Export may contain sensitive data");
         OrfenAuxiliaryTheme.Apply(this,true);
+        if(Content is Border frame)frame.BorderThickness=new Thickness(0);
         timer.Tick+=(_,_)=>{if(!archive)Render();};
         Loaded+=(_,_)=>{WindowPlacementSettings.FitWindowToMonitor(this,1,1);Refresh();timer.Start();};Closed+=(_,_)=>timer.Stop();
     }
@@ -317,7 +325,7 @@ internal sealed class MonitoringWindow : Window
     static DataGrid ContextTable()
     {
         var grid=new DataGrid{IsReadOnly=true,AutoGenerateColumns=false,CanUserAddRows=false,CanUserDeleteRows=false,
-            CanUserReorderColumns=false,CanUserResizeColumns=false,CanUserSortColumns=false,MinHeight=130,MaxHeight=280};
+            CanUserReorderColumns=false,CanUserResizeColumns=false,CanUserSortColumns=false,MinHeight=130};
         void Column(string title,string path,double width)=>grid.Columns.Add(new DataGridTextColumn
             {Header=title,Binding=new System.Windows.Data.Binding(path),Width=new DataGridLength(width,DataGridLengthUnitType.Star)});
         Column("#",nameof(ContextRow.Number),.55);Column("Input",nameof(ContextRow.Input),1);
@@ -560,12 +568,33 @@ internal sealed class MonitoringWindow : Window
         double? toolMs=report==null?null:report.Tools.Count==0?(report.ToolOperationCount==0?0:null):report.Tools.Sum(t=>t.ExecutionMs);
         timeDistribution.Set([],MonitoringNumbers.Read(report?.PrefillMs,"ms"),MonitoringNumbers.Read(report?.DecodeMs,"ms"),
             MonitoringNumbers.Read(toolMs,"ms",estimated:report!=null&&(report.Dropped>0||report.Tools.Any(t=>!t.ExecutionExact))));
-        var measured=list.LastOrDefault(r=>r.Metric.Timing?.Input!=null&&r.Metric.Window>0);
-        contextHeadline.Set(MonitoringNumbers.Ratio(measured?.Metric.Timing?.Input,measured?.Metric.Window));
+        var measured=list.LastOrDefault(r=>(r.Metric.Timing?.Input!=null||r.Metric.PreparedInput!=null)&&r.Metric.Window>0);
+        double? displayedInput=measured?.Metric.Timing?.Input??(double?)measured?.Metric.PreparedInput?.Count;
+        bool estimatedInput=measured?.Metric.Timing?.Input==null&&measured?.Metric.PreparedInput?.Source.StartsWith("estimated",StringComparison.Ordinal)==true;
+        contextHeadline.Set(new((estimatedInput?"≈ ":"")+MonitoringNumbers.Number(displayedInput,0)+" / "+MonitoringNumbers.Number(measured?.Metric.Window,0)));
         contextFill.Set(measured?.ContextFillPercent??Measurement.Reported(null));
         contextFillText.Text=Q(measured?.ContextFillPercent??Measurement.Reported(null),"%");
-        tokenStats.Set([],new(MonitoringNumbers.Number(sec.Context.Input,0)),new(MonitoringNumbers.Number(sec.Performance.OutputTokens,0)),
-            new(MonitoringNumbers.Number(request?.MaxTokens,0)),new(MonitoringNumbers.Number(sec.Context.Cached,0)),new(MonitoringNumbers.Number(sec.Context.Processed,0)));
+        var budget=report?.Status is "context-limit" or "generation-limit"?report.Budget:request?.Budget;
+        string source=budget?.WindowSource switch
+        {
+            "gguf_auto"=>L("GGUF · авто","GGUF · auto"),"gguf_manual"=>L("GGUF · вручную","GGUF · manual"),
+            "gguf_fallback"=>L("GGUF · заданный размер","GGUF · configured size"),
+            "openai_catalog"=>L("Каталог OpenAI","OpenAI catalog"),"orfen_estimate"=>L("Оценка Orfen","Orfen estimate"),_=>"—"
+        };
+        string stopReason=budget?.StopReason switch
+        {
+            "context-limit"=>L("Контекст исчерпан","Context exhausted"),
+            "generation-limit"=>L("Лимит генерации","Generation limit"),_=>"—"
+        };
+        var inputReading=sec.Context.Input is { } actual?new MetricReading(MonitoringNumbers.Number(actual,0)):
+            MonitoringNumbers.Read(request?.PreparedInput?.Count,"",0,estimated:request?.PreparedInput?.Source.StartsWith("estimated",StringComparison.Ordinal)==true);
+        tokenStats.Set([],inputReading,new(MonitoringNumbers.Number(sec.Performance.OutputTokens,0)),
+            new(MonitoringNumbers.Number(budget?.GenerationBudget??request?.MaxTokens,0)),new(MonitoringNumbers.Number(sec.Context.Cached,0)),
+            new(MonitoringNumbers.Number(sec.Context.Processed,0)),new(source),
+            new(MonitoringNumbers.Number(budget?.HistoryLimit,0)),new(MonitoringNumbers.Number(budget?.IncludedHistoryTokens,0)),
+            new(MonitoringNumbers.Number(budget?.ExcludedMessages,0)),new(stopReason),
+            new(MonitoringNumbers.Number(request?.Timing?.CacheWriteTokens,0)),
+            new(MonitoringNumbers.Number(request?.Timing?.OrdinaryInputTokens,0)));
         kvStats.Set([MonitoringNumbers.Read(sec.Context.CacheReusePercent,"%",2)],MonitoringNumbers.Read(report?.CacheRate(true),"%",2));
         SetComposition(sec.Context.Composition);
         var allRequests=archive?(selected?.Requests??[]):(live?.Requests??[]);

@@ -23,6 +23,8 @@ public static class UiLayout
     public static Thickness AuxiliarySectionTopSpacing => new(0,AuxiliarySectionGap,0,0);
     public static CornerRadius ButtonCorners => new(ButtonCornerRadius);
     public static CornerRadius ToggleCorners => new(ToggleCornerRadius);
+    public static CornerRadius ContentPanelCorners => new(7);
+    public static CornerRadius InformationCardCorners => new(12);
     public static GridLength HeaderRow => new(HeaderHeight);
     public static Thickness HeaderPadding => new(16,0,8,0);
     public static Thickness FooterPadding => new(16,10,16,10);
@@ -59,6 +61,9 @@ public static class UiLayout
     public static Thickness PanelPadding => new(PanelInset);
     public static Thickness ButtonPadding => new(12,3,12,3);
     public static Thickness TogglePadding => new(11,0,11,0);
+    public static Thickness ToggleSegmentPadding => new(4,0,4,0);
+    public static Thickness UtilityButtonPadding => new(11,3,11,3);
+    public static Thickness LeadingButtonMargin => new(4,0,0,0);
     public static Thickness LaboratoryActionMargin => new(0,0,6,6);
     public static Thickness StandardBorderThickness => new(1);
     public static Thickness InputBorderThickness => new(2);

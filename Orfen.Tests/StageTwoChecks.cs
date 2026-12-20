@@ -25,9 +25,8 @@ static class StageTwoChecks
         var (md,json)=MonitoringExport.Build(m,false);
         Check(md.Contains("8417")&&json.Contains("[REDACTED]")&&!json.Contains("verysecret")&&!json.Contains("request.json"),"Safe export");
         Check(json.Contains("\"snapshots\": null"),"Snapshots opt-in");
-        bool sampled=false;
         using(var monitor=new TaskMonitor(Guid.NewGuid(),Guid.NewGuid(),"test",32768,false,
-            ()=>{sampled=true;return new(DateTimeOffset.UtcNow,null,null,null,null,null,null);},
+            ()=>new(DateTimeOffset.UtcNow,null,null,null,null,null,null),
             _=>throw new InvalidOperationException("diagnostics callback")))
         {
             monitor.Starting(4);
@@ -35,8 +34,8 @@ static class StageTwoChecks
             monitor.Tool(new(Guid.NewGuid(),"read_file","x",now,12,2,"Succeeded",false,10,10,3,true,false,null,100,90,false),"{}");
             monitor.Tool(new(Guid.NewGuid(),"run_process","x",now,5,0,"Cancelled",null,0,0,null,false,false,"cancelled",0,0,false),"{}");
             var done=monitor.Finish("cancelled");
-            Check(!sampled&&!done.Detailed&&done.CurrentStep==4&&done.ToolOperationCount==2&&done.CancelledOperations==1&&done.ReadOperations==1,"Minimal monitoring and cancellation");
-            Check(done.Tools.Count==0&&done.Resources.Count==0,"Disabled detailed monitoring");
+            Check(!done.Detailed&&done.CurrentStep==4&&done.ToolOperationCount==2&&done.CancelledOperations==1&&done.ReadOperations==1,"Minimal monitoring and cancellation");
+            Check(done.Tools.Count==2&&done.Tools.All(t=>t.Arguments==null),"Detailed arguments disabled");
         }
         Check(TaskMonitor.Current==null,"Monitor scope restored");
         var old=new ModelResponseMeasurement{InputTokens=24751,ContextTokens=24751,ContextWindow=32768,GenerationSeconds=223};

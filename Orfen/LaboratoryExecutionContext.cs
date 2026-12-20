@@ -134,7 +134,7 @@ public sealed record LaboratoryToolResult(string Text,string Target,string? Befo
         {
             if(Enum.TryParse<LaboratoryToolOutcome>(Status,true,out var parsed))return parsed;
             if(Status.Equals("Succeeded",StringComparison.OrdinalIgnoreCase))
-                return Before is not null&&After is not null?(Before==After?LaboratoryToolOutcome.SuccessUnchanged:LaboratoryToolOutcome.SuccessChanged):LaboratoryToolOutcome.Success;
+                return KnownSuccessOutcome();
             if(Status.Equals("Running",StringComparison.OrdinalIgnoreCase))return LaboratoryToolOutcome.Running;
             if(Status.Equals("TimedOut",StringComparison.OrdinalIgnoreCase))return LaboratoryToolOutcome.TimedOut;
             if(Status.Equals("Cancelled",StringComparison.OrdinalIgnoreCase))return LaboratoryToolOutcome.Cancelled;
@@ -145,7 +145,24 @@ public sealed record LaboratoryToolResult(string Text,string Target,string? Befo
             if(Status.Equals("InvalidArguments",StringComparison.OrdinalIgnoreCase))return LaboratoryToolOutcome.InvalidArguments;
         }
         if(IsError)return LaboratoryToolOutcome.Failed;
+        return KnownSuccessOutcome();
+    }
+
+    LaboratoryToolOutcome KnownSuccessOutcome()
+    {
+        if(StateChanged is bool changed)return changed?LaboratoryToolOutcome.SuccessChanged:LaboratoryToolOutcome.SuccessUnchanged;
         if(Before is not null&&After is not null)return Before==After?LaboratoryToolOutcome.SuccessUnchanged:LaboratoryToolOutcome.SuccessChanged;
-        return Text.StartsWith("OK:",StringComparison.OrdinalIgnoreCase)?LaboratoryToolOutcome.SuccessChanged:LaboratoryToolOutcome.SuccessUnchanged;
+        return LaboratoryToolOutcome.Success;
+    }
+
+    internal LaboratoryToolResult WithKnownState()
+    {
+        if(StateChanged.HasValue||IsError)return this;
+        return Outcome switch
+        {
+            LaboratoryToolOutcome.SuccessChanged=>this with{StateChanged=true},
+            LaboratoryToolOutcome.SuccessUnchanged=>this with{StateChanged=false},
+            _=>this
+        };
     }
 }

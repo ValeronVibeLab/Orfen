@@ -14,7 +14,7 @@ internal enum MonitoringState { Unloaded, Loading, Ready, Generating, AgentTask 
 internal sealed record MonitoringModel(string Source, string Name, string? Size, string? Quantization, long? FileBytes);
 internal sealed record MonitoringTotals(int Requests, int ToolOperations, int Errors, int Cancellations, int Repeats,
     double? InputTokens, double? OutputTokens, double? PrefillMs = null, double? DecodeMs = null,
-    double? CachedTokens = null, double? ProcessedTokens = null, double? RequestDurationMs = null)
+    double? CachedTokens = null, double? ProcessedTokens = null, double? RequestDurationMs = null, double? ReasoningTokens = null)
 {
     internal Measurement PrefillSpeed => Measurement.Reported(PrefillMs is > 0 && ProcessedTokens.HasValue ? ProcessedTokens * 1000 / PrefillMs : null);
     internal Measurement DecodeSpeed => Measurement.Reported(DecodeMs is > 0 && OutputTokens.HasValue ? OutputTokens * 1000 / DecodeMs : null);
@@ -110,7 +110,8 @@ internal static class MonitoringData
             count == 0 ? a.OutputTokens : AddKnown(a.OutputTokens, b.OutputSum, a.Requests == 0),
             Merge(a.PrefillMs, SumTiming(t => t.PrefillMs)), Merge(a.DecodeMs, SumTiming(t => t.DecodeMs)),
             Merge(a.CachedTokens, SumTiming(t => t.Cached)), Merge(a.ProcessedTokens, SumTiming(t => t.Processed)),
-            Merge(a.RequestDurationMs, count > 0 ? b.Models.Sum(m => m.HttpMs) : null));
+            Merge(a.RequestDurationMs, count > 0 ? b.Models.Sum(m => m.HttpMs) : null),
+            Merge(a.ReasoningTokens, SumTiming(t => t.ReasoningTokens)));
     }
 
     internal static void Observe(Guid? id, TaskMetrics task, bool finished)

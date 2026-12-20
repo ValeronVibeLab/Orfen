@@ -41,7 +41,7 @@ public partial class LaboratoryPanel
     {
         public bool Problem=>Op.PermissionStatus=="DeniedByUser"||Op.IsError||Op.Status is "Denied" or "Interrupted" or "Failed" or "Cancelled" or "TestsFailed"||Op.ResultTruncatedBeforeModel==true;
         public bool File=>Op.Tool is "read_file" or "write_file" or "apply_patch" or "edit_file" or "delete_file" or "move_file" or "file_info" or "append_file" or "create_file" or "replace_text";
-        public string Ink=>Problem?"#FFD084":Op.StateChanged==true?"#70A383":"#A181B7";
+        public string Ink=>Problem?"#D4B868":Op.StateChanged==true?"#70A383":"#C5A2D8";
         public string Outcome=>Op.Status switch
         {
             _ when Op.PermissionStatus=="DeniedByUser"=>Pick("Запуск отклонён","Launch declined"),
@@ -93,14 +93,16 @@ public partial class LaboratoryPanel
         Phase.Text=modelLoaded?Pick("Жду задание","Waiting for task"):Pick("Модель не загружена","Model not loaded");
         Phase.ToolTip=null;
         Clock.Text="—";
-        Phase.Foreground=OrfenPalette.Get(modelLoaded&&ToolsModeToggle.IsChecked==true?"TextBrushFFE27A":"TextBrush8C8C8C");
+        Phase.Foreground=OrfenPalette.Get(modelLoaded&&ToolsModeToggle.IsChecked==true?"DevelopmentHighlightBrush":"TextBrush8C8C8C");
     }
     bool taskRunning;
     internal void SetBusy(bool busy,bool task)
     {
         taskRunning=task;
-        ToolsModeToggle.IsEnabled=FullAccessToggle.IsEnabled=RestrictWorkspaceCheckBox.IsEnabled=
-            ChooseWorkspaceButton.IsEnabled=ContextSettingsButton.IsEnabled=!busy;
+        CleanModeToggle.IsEnabled=!busy;
+        ToolsModeToggle.IsEnabled=!busy&&!cleanModeActive;
+        FullAccessToggle.IsEnabled=RestrictWorkspaceCheckBox.IsEnabled=
+            ChooseWorkspaceButton.IsEnabled=!busy;
     }
     internal void SetCompact(bool value)
     {
@@ -155,7 +157,7 @@ public partial class LaboratoryPanel
             "time-limit"=>Pick("Лимит времени","Timed out"),
             _=>Pick("Ошибка","Error")};
         Phase.ToolTip=Phase.Text;
-        Phase.Foreground=OrfenPalette.Get(m.Status=="running"?"TextBrushFFE27A":m.Status=="completed"?"TextBrushA8DFC0":"TextBrushFF9AA3");
+        Phase.Foreground=OrfenPalette.Get(m.Status=="running"?"DevelopmentHighlightBrush":m.Status=="completed"?"TextBrushA8DFC0":"TextBrushFF9AA3");
         ClockTickCore(m);
         UpdateFeed();
     }

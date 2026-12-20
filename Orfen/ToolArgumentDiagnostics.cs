@@ -17,8 +17,8 @@ public sealed class ToolArgumentParseException : IOException
     public string ParserErrorType { get; }
     public long? BytePosition { get; }
     public long? LineNumber { get; }
-    public ToolArgumentParseException(string toolName,int toolCallCount,string arguments,string? finishReason,int? promptTokens,int? completionTokens,int maxTokens,JsonException inner)
-        : base(AppText.Pick($"llama-server вернул незавершённые аргументы инструмента «{toolName}».",$"llama-server returned incomplete arguments for tool \"{toolName}\"."),inner)
+    public ToolArgumentParseException(string toolName,int toolCallCount,string arguments,string? finishReason,int? promptTokens,int? completionTokens,int maxTokens,JsonException inner,string provider="llama-server")
+        : base(AppText.Pick($"{provider} вернул некорректные аргументы инструмента «{toolName}».",$"{provider} returned invalid arguments for tool \"{toolName}\"."),inner)
     {
         ToolName=toolName;ToolCallCount=toolCallCount;ArgumentsLength=arguments.Length;FinishReason=finishReason;PromptTokens=promptTokens;CompletionTokens=completionTokens;MaxTokens=maxTokens;
         ParserErrorType=inner.GetType().Name;BytePosition=inner.BytePositionInLine;LineNumber=inner.LineNumber;SafeArgumentsFragment=ToolArgumentDiagnostics.SafeFragment(arguments,inner.BytePositionInLine);
@@ -27,6 +27,11 @@ public sealed class ToolArgumentParseException : IOException
 
 public static class ToolArgumentDiagnostics
 {
+    internal static JsonElement Parse(string name,int count,string raw,string? finish,int? prompt,int? completion,int maxTokens)
+    {
+        try { using var document=JsonDocument.Parse(raw);return document.RootElement.Clone(); }
+        catch(JsonException error) { throw new ToolArgumentParseException(name,count,raw,finish,prompt,completion,maxTokens,error,"OpenAI API"); }
+    }
     static readonly HashSet<string> KnownKeys=new(StringComparer.Ordinal){"path","source_path","destination_path","content","old_text","new_text","executable","arguments","working_directory","timeout_seconds"};
     public static string SafeFragment(string arguments,long? bytePosition)
     {

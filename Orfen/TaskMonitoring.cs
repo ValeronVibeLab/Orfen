@@ -6,8 +6,24 @@ using System.Text.Json;
 
 namespace Orfen;
 
+internal sealed record InputTokenCount(long Count,string Source);
+internal sealed record ContextBudgetInfo(int Window,string WindowSource,int? GenerationBudget,int? ExcludedMessages,string? StopReason=null)
+{
+    public int? HistoryLimit {get;init;}
+    public long? IncludedHistoryTokens {get;init;}
+    public int? WorkingContextLimit {get;init;}
+    public long? WorkingContextTokens {get;init;}
+    public int? ExcludedWorkingBlocks {get;init;}
+    public string? WorkingCountMethod {get;init;}
+    public string? WorkingReductionReason {get;init;}
+}
+
 internal sealed record ServerTiming(int? Input,int? Output,int? Cached,int? Processed,double? PrefillMs,double? DecodeMs)
 {
+    public int? ReasoningTokens {get;init;}
+    public int? CacheWriteTokens {get;init;}
+    public int? OrdinaryInputTokens=>Input is int input && Cached is int cached &&
+        CacheWriteTokens is int written && input>=cached+written?input-cached-written:null;
     internal static ServerTiming Parse(JsonElement root)
     {
         static int? I(JsonElement e,string k)=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(k,out var v)&&v.TryGetInt32(out int n)?n:null;
@@ -15,18 +31,27 @@ internal sealed record ServerTiming(int? Input,int? Output,int? Cached,int? Proc
         var usage=root.TryGetProperty("usage",out var u)?u:default;
         var timing=root.TryGetProperty("timings",out var t)?t:default;
         var details=usage.ValueKind==JsonValueKind.Object&&usage.TryGetProperty("prompt_tokens_details",out var d)?d:default;
-        return new(I(usage,"prompt_tokens"),I(usage,"completion_tokens"),I(timing,"cache_n")??I(details,"cached_tokens"),I(timing,"prompt_n"),D(timing,"prompt_ms"),D(timing,"predicted_ms"));
+        if(usage.ValueKind==JsonValueKind.Object && usage.TryGetProperty("input_tokens_details",out var inputDetails)) details=inputDetails;
+        var outputDetails=usage.ValueKind==JsonValueKind.Object && usage.TryGetProperty("output_tokens_details",out var od)?od:default;
+        var input=I(usage,"prompt_tokens")??I(usage,"input_tokens");
+        var cached=I(timing,"cache_n")??I(details,"cached_tokens");
+        var processed=I(timing,"prompt_n")??(I(usage,"input_tokens") is int total && cached is int hit && hit<=total ? total-hit : null);
+        return new(input,I(usage,"completion_tokens")??I(usage,"output_tokens"),cached,processed,D(timing,"prompt_ms"),D(timing,"predicted_ms"))
+            {ReasoningTokens=I(outputDetails,"reasoning_tokens"),CacheWriteTokens=I(details,"cache_write_tokens")};
     }
 }
 internal sealed record ContextComposition(int SystemChars,int ToolSchemaChars,int UserChars,int AssistantChars,int CallChars,int ResultChars,int MemoryChars,string Precision);
 internal sealed record ModelMetric(Guid Id,string Phase,long Step,DateTimeOffset Start,double HttpMs,int Window,int? MaxTokens,ServerTiming? Timing,string? Snapshot,string? Error)
 {
+    public InputTokenCount? PreparedInput {get;init;}
+    public ContextBudgetInfo? Budget {get;init;}
     public double? TimeToFirstTokenMs {get;init;}
     public int ToolCalls {get;init;}
     public ContextComposition? Composition {get;init;}
 }
 internal sealed record ToolMetric(Guid Id,string Name,string Target,DateTimeOffset Start,double ExecutionMs,double DeliveryMs,string Status,bool? Changed,int OriginalChars,int DeliveredChars,int? DeliveredTokens,bool Exact,bool Partial,string? Reason,int BudgetBefore,int BudgetAfter,bool Repeated)
 {
+    public DeliveryTokenAccounting? TokenAccounting {get;init;}
     public string? Arguments {get;init;}
     public double ApprovalMs {get;init;}
     public double DispatchMs {get;init;}
@@ -38,6 +63,7 @@ internal sealed record ResourcePoint(DateTimeOffset Time,long? Total,long? Avail
 internal sealed record TaskMetrics(Guid ChatId,Guid TaskId,string Model,int Window,DateTimeOffset Start,double DurationMs,string Status,bool Detailed,
     List<ModelMetric> Models,List<ToolMetric> Tools,List<TimeMetric> Phases,List<ResourcePoint> Resources,int Dropped,long SnapshotBytes)
 {
+    public ContextBudgetInfo? Budget {get;init;}
     public Guid? MonitoringSessionId {get;init;}
     public MonitoringModel? MonitoringModel {get;init;}
     public object? Configuration {get;init;}
@@ -54,6 +80,9 @@ internal sealed record TaskMetrics(Guid ChatId,Guid TaskId,string Model,int Wind
     public int CancelledOperations {get;init;}
     public int RepeatedOperations {get;init;}
     public int? InputSum=>Models.Count>0&&Models.All(m=>m.Timing?.Input!=null)?Models.Sum(m=>m.Timing!.Input!.Value):null;
+    public int? CachedSum=>Models.Count>0&&Models.All(m=>m.Timing?.Cached!=null)?Models.Sum(m=>m.Timing!.Cached!.Value):null;
+    public int? CacheWriteSum=>Models.Count>0&&Models.All(m=>m.Timing?.CacheWriteTokens!=null)?Models.Sum(m=>m.Timing!.CacheWriteTokens!.Value):null;
+    public int? OrdinaryInputSum=>Models.Count>0&&Models.All(m=>m.Timing?.OrdinaryInputTokens!=null)?Models.Sum(m=>m.Timing!.OrdinaryInputTokens!.Value):null;
     public int? OutputSum=>Models.Count>0&&Models.All(m=>m.Timing?.Output!=null)?Models.Sum(m=>m.Timing!.Output!.Value):null;
     public int? LastInput=>Models.LastOrDefault()?.Timing?.Input;
     public int? PeakInput=>Models.Where(m=>m.Timing?.Input!=null).Select(m=>m.Timing!.Input).Max();
@@ -100,6 +129,25 @@ internal sealed class TaskMonitor : IDisposable
     readonly (Guid? Id, MonitoringModel? Model) binding;
     double? firstTokenMs;
     ContextComposition? chatComposition;
+    internal InputTokenCount? PreparedInput {get;private set;}
+    internal ContextBudgetInfo? Budget {get;private set;}
+    internal void SetBudget(ContextBudgetInfo budget)
+    {
+        Budget=budget;
+        if(ContextInspector.Enabled)ContextInspector.Save(Path.Combine(ContextInspector.DirectoryPath,chat.ToString("N"),task.ToString("N"),"context-budget.json"),budget);
+    }
+    internal void StopBudget(string reason) { if(Budget is { } b)SetBudget(b with{StopReason=reason}); }
+    internal void ChatPrepared(InputTokenCount input,int output)
+    {
+        SetPreparedInput(input);
+        if(Budget is { } b)SetBudget(b with{GenerationBudget=output});
+    }
+    internal void SetPreparedInput(InputTokenCount? count)
+    {
+        PreparedInput=count;
+        if(ContextInspector.Enabled&&count!=null)
+            ContextInspector.Save(Path.Combine(ContextInspector.DirectoryPath,chat.ToString("N"),task.ToString("N"),"prepared-input.json"),count);
+    }
     internal void SetChatDetails(TimeSpan? value,IReadOnlyList<ChatMessage> messages)
     {
         firstTokenMs=value?.TotalMilliseconds;
@@ -144,7 +192,7 @@ internal sealed class TaskMonitor : IDisposable
     internal void Model(ModelMetric m)
     {
         TaskMetrics view;
-        lock(gate){if(models.Count<MaxEvents)models.Add(m with { TimeToFirstTokenMs=m.TimeToFirstTokenMs??firstTokenMs, Composition=m.Composition??chatComposition });else dropped++;view=View("running");}
+        lock(gate){if(models.Count<MaxEvents)models.Add(m with { TimeToFirstTokenMs=m.TimeToFirstTokenMs??firstTokenMs, Composition=m.Composition??chatComposition, PreparedInput=m.PreparedInput??PreparedInput, Budget=m.Budget??Budget, MaxTokens=m.MaxTokens??Budget?.GenerationBudget });else dropped++;view=View("running");}
         MonitoringData.Observe(binding.Id,view,false);
         try{notify?.Invoke(view);}catch{}
     }
@@ -210,7 +258,7 @@ internal sealed class TaskMonitor : IDisposable
             snapshotBytes+=bytes;storedSnapshotBytes+=bytes;return true;
         }
     }
-    TaskMetrics View(string status)=>new(chat,task,model,window,start,clock.Elapsed.TotalMilliseconds,status,detailed,[..models],[..tools],[..phases],[..resources],dropped,snapshotBytes){MonitoringSessionId=binding.Id,MonitoringModel=binding.Model,Configuration=configuration,CurrentStep=currentStep,ToolOperationCount=toolCount,ReadOperations=readCount,ChangedOperations=changeCount,MemoryOperations=memoryCount,FailedOperations=failedCount,CancelledOperations=cancelledCount,RepeatedOperations=repeatCount};
+    TaskMetrics View(string status)=>new(chat,task,model,window,start,clock.Elapsed.TotalMilliseconds,status,detailed,[..models],[..tools],[..phases],[..resources],dropped,snapshotBytes){Budget=Budget,MonitoringSessionId=binding.Id,MonitoringModel=binding.Model,Configuration=configuration,CurrentStep=currentStep,ToolOperationCount=toolCount,ReadOperations=readCount,ChangedOperations=changeCount,MemoryOperations=memoryCount,FailedOperations=failedCount,CancelledOperations=cancelledCount,RepeatedOperations=repeatCount};
     [StructLayout(LayoutKind.Sequential)]
     struct FileTime {public uint Low,High;public ulong Value=>((ulong)High<<32)|Low;}
     [DllImport("kernel32.dll")]

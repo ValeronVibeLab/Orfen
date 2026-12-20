@@ -12,9 +12,9 @@ New-Item -ItemType Directory -Path $scratch | Out-Null
 try {
     if(!$ArchivePath){
         $ArchivePath=Join-Path $scratch 'runtime.zip'
-        Invoke-WebRequest 'https://github.com/ggml-org/llama.cpp/releases/download/b12211/llama-b12211-bin-win-cpu-x64.zip' -OutFile $ArchivePath
+        Invoke-WebRequest 'https://github.com/ggml-org/llama.cpp/releases/download/b13548/llama-b13548-bin-win-cpu-x64.zip' -OutFile $ArchivePath
     }
-    if((Get-FileHash -LiteralPath $ArchivePath -Algorithm SHA256).Hash -ne '23729000408c6968faf5e322afc99319d3b8c576ba872ef7663d9b89810090f3'){throw 'Runtime archive hash mismatch.'}
+    if((Get-FileHash -LiteralPath $ArchivePath -Algorithm SHA256).Hash -ne '1513a0fd44d607b42828b6499f56ff6b3c7a94bd91770e8305c90d408f44cbc6'){throw 'Runtime archive hash mismatch.'}
     $stage=Join-Path $scratch 'dependencies'
     $llama=Join-Path $stage 'llama'
     New-Item -ItemType Directory -Path $llama -Force | Out-Null

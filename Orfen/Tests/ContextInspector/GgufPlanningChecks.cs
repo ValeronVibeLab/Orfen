@@ -34,8 +34,8 @@ internal static class GgufPlanningChecks
         var custom=ContextPlanner.BuildPlan(split,16000,100,100,10,20000,experiment);
         Check(custom.BudgetMiB==20000-8192&&custom.RequiredMiB==1245&&custom.Policy==experiment,"Custom memory policy");
         Check(ContextPlanner.CalculateBudget(100*1024,experiment)==92*1024,"Unlimited budget");
-        Check(new ModelProfile().AutomaticContext&&new ContextMemoryPolicy()==experiment,"Default automatic policy");
-        Check(ContextPlanner.CalculateBudget(100*1024,new())==92*1024,"Default budget");
+        Check(new ModelProfile().AutomaticContext&&new ContextMemoryPolicy()==(experiment with{ReserveGiB=2}),"Default automatic policy");
+        Check(ContextPlanner.CalculateBudget(100*1024,new())==98*1024,"Default budget");
         Check(ContextPlanner.CalculateBudget(100*1024,legacyPolicy)==48*1024,"Configured cap");
         Check(ContextPlanner.CalculateBudget(4*1024,experiment)==0,"Reserve floor");
         var profile=new ModelProfile{AutomaticContext=true,MemoryPolicy=experiment};

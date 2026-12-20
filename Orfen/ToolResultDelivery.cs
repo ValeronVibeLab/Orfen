@@ -4,6 +4,43 @@ using System.Text.Encodings.Web;
 
 namespace Orfen;
 
+// Approximation for text without a provider tokenizer. Counts are never reported as usage.
+internal static class TextTokenEstimate
+{
+    internal static int Count(string text)
+    {
+        long tokens=0;int run=0,kind=0;
+        void Flush()
+        {
+            if(run==0)return;
+            int width=kind switch {1=>4,2=>2,3=>3,4=>8,_=>1};
+            tokens+=(run+width-1)/width;run=0;
+        }
+        foreach(var rune in text.EnumerateRunes())
+        {
+            int value=rune.Value;
+            int next=Rune.IsDigit(rune)?3:value is >=0x0400 and <=0x052f?2:
+                Rune.IsLetter(rune)&&value<=0x024f?1:value==' '||value=='\t'?4:0;
+            if(next==0){Flush();tokens++;kind=0;continue;}
+            if(next!=kind){Flush();kind=next;}
+            run++;
+        }
+        Flush();return (int)Math.Min(int.MaxValue,tokens);
+    }
+}
+
+internal sealed record DeliveryTokenAccounting(int CharacterCount,int Utf16Units,int Utf8Bytes,
+    int? EstimatedTokens,int? ExactTokens,string Method)
+{
+    internal static DeliveryTokenAccounting Measure(string text,int count,bool exact,string? method=null)
+    {
+        int characters=0;
+        foreach(var rune in text.EnumerateRunes()) characters++;
+        return new(characters,text.Length,Encoding.UTF8.GetByteCount(text),
+            exact?null:count,exact?count:null,exact?"llama_server_tokenize":method??"utf8_bytes_estimate");
+    }
+}
+
 internal static class ToolResultDelivery
 {
 
@@ -52,6 +89,21 @@ internal static class ToolResultDelivery
         // independently checked against the server's full template budget.
         int chars=fullTokens<=0?0:(int)Math.Min(text.Length,(long)text.Length*Math.Max(0,tokenBudget-128)/fullTokens);
         return Prepare(text,id,chars);
+    }
+
+    internal static Delivery PrepareEstimated(string text,Guid id,int tokenBudget,int fullTokens)
+    {
+        if(fullTokens<=tokenBudget)return new(text,text.Length,false);
+        // The allocator already reserves 128 tokens per partial-result notice.
+        long available=(long)Math.Max(0,tokenBudget)+128;int lo=0,hi=text.Length-1,best=0;
+        while(lo<=hi)
+        {
+            int mid=lo+(hi-lo)/2;
+            var candidate=Prepare(text,id,mid);
+            if(TextTokenEstimate.Count(candidate.Text)<=available){best=mid;lo=mid+1;}
+            else hi=mid-1;
+        }
+        return Prepare(text,id,best);
     }
 
     internal static string Page(string text,Guid id,int offset,int size)

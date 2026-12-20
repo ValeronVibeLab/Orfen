@@ -72,7 +72,13 @@ internal static class ThinkingChecks
             Check(chat.HasContent&&output=="ok"&&agent.Content=="ok");
             Check(completions.Requests.TakeLast(2).SequenceEqual(new[]{(true,(bool?)enabled),(false,(bool?)enabled)}));
         }
-        Check(!new ModelProfile().ThinkingEnabled);
+        Check(new ModelProfile().ThinkingEnabled==null);
+        var auto=new ModelProfile();
+        Check(auto.Temperature==0.7);
+        var autoRequest=LlamaServer.CreateRequest(Array.Empty<ChatMessage>(),true,auto.ThinkingEnabled,auto);
+        Check(!autoRequest.ContainsKey("chat_template_kwargs"));
+        var autoTools=new Dictionary<string,object>();ThinkingTemplateProbe.Apply(autoTools,true,auto.ThinkingEnabled);
+        Check(!autoTools.ContainsKey("chat_template_kwargs"));
     }
 }
 

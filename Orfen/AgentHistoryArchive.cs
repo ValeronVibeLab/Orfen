@@ -7,7 +7,9 @@ namespace Orfen;
 
 public sealed class AgentHistoryArchive
 {
-    sealed record Operation(int Number,string Tool,JsonElement Arguments,string Result);
+    internal const string RegistryHeader="Operation registry (id action object params count result)\n";
+    sealed record Operation(int Number,string Tool,JsonElement Arguments,string Result,string? Outcome=null);
+    int cycleStart;
     readonly List<Operation> operations=[];
     readonly List<string> history=[];
     readonly string directory;
@@ -19,11 +21,16 @@ public sealed class AgentHistoryArchive
     public void SaveMemoryDocument(string document)
     {
         Directory.CreateDirectory(directory);
-        var temporary=MemoryFilePath+".tmp";
-        File.WriteAllText(temporary,document,new UTF8Encoding(false));
-        File.Move(temporary,MemoryFilePath,true);
-        using var parsed=JsonDocument.Parse(document);
-        File.AppendAllText(MemoryRevisionsPath,JsonSerializer.Serialize(new{saved_utc=DateTimeOffset.UtcNow,document=parsed.RootElement},JsonOptions)+Environment.NewLine,new UTF8Encoding(false));
+        var temporary=MemoryFilePath+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try
+        {
+            using var parsed=JsonDocument.Parse(document);
+            File.WriteAllText(temporary,document,new UTF8Encoding(false));
+            // Publish the current document only after its revision has been recorded.
+            File.AppendAllText(MemoryRevisionsPath,JsonSerializer.Serialize(new{saved_utc=DateTimeOffset.UtcNow,document=parsed.RootElement},JsonOptions)+Environment.NewLine,new UTF8Encoding(false));
+            File.Move(temporary,MemoryFilePath,true);
+        }
+        finally { if(File.Exists(temporary))File.Delete(temporary); }
     }
     public AgentHistoryArchive(string root,Guid id,bool persist=true)
     {
@@ -39,9 +46,12 @@ public sealed class AgentHistoryArchive
         {
             var item=JsonSerializer.SerializeToElement(data);
             string? tool=item.GetProperty("Name").GetString();
-            if(tool!=null&&tool is not ("history_search" or "memory_read" or "memory_write"))
+            if(tool!=null&&tool is not ("history_search" or "memory_read" or "memory_write" or "task_manage"))
                 operations.Add(new(operations.Count+1,tool,item.GetProperty("arguments").Clone(),
-                    item.GetProperty("result").GetProperty("Text").GetString()??string.Empty));
+                    item.GetProperty("result").GetProperty("Text").GetString()??string.Empty,
+                    item.GetProperty("result").TryGetProperty("Outcome",out var outcome)&&outcome.TryGetInt32(out int code)&&
+                    Enum.IsDefined(typeof(LaboratoryToolOutcome),code)?((LaboratoryToolOutcome)code).ToString():
+                    item.GetProperty("result").TryGetProperty("IsError",out var error)&&error.ValueKind==JsonValueKind.True?"Failed":"Completed"));
         }
     }
     public sealed record DialogueHistory(List<object> Messages,List<bool> Outcomes);
@@ -76,13 +86,22 @@ public sealed class AgentHistoryArchive
                         for(int i=calls.Count-1;i>=0;i--)
                             if(!ids.Contains(calls[i]?["id"]?.GetValue<string>()??""))calls.RemoveAt(i);
                         if(calls.Count==0)return;
+                        var retained=calls.Select(c=>c?["id"]?.GetValue<string>()).Where(id=>id!=null).ToHashSet();
+                        // Responses replays this array in preference to tool_calls. Keep both
+                        // representations aligned when execution stopped partway through a group.
+                        if(node["_responses_output"] is JsonArray output)
+                            for(int i=output.Count-1;i>=0;i--)
+                                if(output[i] is JsonObject item && item["type"]?.GetValue<string>()=="function_call" &&
+                                   !retained.Contains(item["call_id"]?.GetValue<string>()))output.RemoveAt(i);
                         result.Add(node);
+                        var deliveredIds=new HashSet<string>();
                         foreach(var reply in replies)
                         {
+                            if(!retained.Contains(reply.Id)||!deliveredIds.Add(reply.Id))continue;
                             result.Add(reply.Message);
                             var call=calls.First(c=>c?["id"]?.GetValue<string>()==reply.Id);
                             string? name=call?["function"]?["name"]?.GetValue<string>();
-                            if(name is not ("history_search" or "memory_read" or "memory_write"))outcomes.Add(reply.Success);
+                            if(name is not ("history_search" or "memory_read" or "memory_write" or "task_manage"))outcomes.Add(reply.Success);
                         }
                     }
                     foreach(var doc in entries)
@@ -107,6 +126,65 @@ public sealed class AgentHistoryArchive
         }
         return new(result,outcomes);
     }
+    // Compact projection of the current cycle. The operation archive remains untouched.
+    internal string OperationRegistry()
+    {
+        static string Quote(string value)=>JsonSerializer.Serialize(value,JsonOptions);
+        static string Compact(string value,int max)=>value.Length<=max?value:value[..max]+"…";
+        static string Normalize(string value)
+        {
+            try{return Path.GetFullPath(value,Path.Combine(Path.GetPathRoot(Environment.SystemDirectory)!,"workspace")).Replace('\\','/').ToUpperInvariant();}
+            catch{return value.Replace('\\','/');}
+        }
+        var entries=new Dictionary<string,(int Id,string Tool,string Object,string Parameters,int Count,string Result)>(StringComparer.Ordinal);
+        foreach(var op in operations.Skip(cycleStart))
+        {
+            var args=op.Arguments;
+            string target="";
+            string[] targets=["path","source_path","left_path","executable","command","query","action"];
+            string? targetKey=null;
+            foreach(string k in targets)
+                if(args.ValueKind==JsonValueKind.Object&&args.TryGetProperty(k,out var v))
+                {target=v.ToString();targetKey=k;break;}
+            bool path=targetKey is "path" or "source_path" or "left_path";
+            // Include only parameters that change the meaning of the operation.
+            string[] significant=["start_line","end_line","count","offset","limit","depth","pattern","query",
+                "destination_path","right_path","arguments","working_directory","cwd","stream","offset_chars","max_chars","action","topic"];
+            var parameters=new SortedDictionary<string,string>(StringComparer.Ordinal);
+            if(args.ValueKind==JsonValueKind.Object)
+                foreach(string k in significant)
+                    if(k!=targetKey&&args.TryGetProperty(k,out var v))parameters[k]=v.GetRawText();
+            string paramText=JsonSerializer.Serialize(parameters,JsonOptions);
+            string signature=parameters.Count==0?"":Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                Encoding.UTF8.GetBytes(paramText)))[..12];
+            string key=op.Tool+"\0"+(path?Normalize(target):target)+"\0"+signature;
+            string outcome=op.Outcome??(op.Result.StartsWith("ERROR:",StringComparison.OrdinalIgnoreCase)?"Failed":"Completed");
+            int count=entries.TryGetValue(key,out var prior)?prior.Count+1:1;
+            entries[key]=(op.Number,op.Tool,target,signature,count,outcome);
+        }
+        const string header=RegistryHeader;
+        var lines=entries.Values.OrderByDescending(e=>e.Id).Take(50).Select(e=>
+            $"{e.Id} {e.Tool} {Quote(Compact(e.Object,140))} {Quote(e.Parameters)} {e.Count} {Quote(Compact(e.Result,60))}\n").ToList();
+        return header+string.Concat(lines);
+    }
+    internal async Task<string> BoundedOperationRegistryAsync(
+        Func<string,CancellationToken,Task<long>> count,CancellationToken token)
+    {
+        string registry=OperationRegistry();
+        var lines=registry.Split('\n',StringSplitOptions.RemoveEmptyEntries);
+        if(lines.Length==0)return "";
+        string Build(int n)=>string.Join("\n",lines.Take(n+1))+"\n";
+        int low=0,high=lines.Length-1,best=0;
+        while(low<=high)
+        {
+            token.ThrowIfCancellationRequested();
+            int mid=low+(high-low)/2;
+            if(await count(Build(mid),token)<=1024){best=mid;low=mid+1;}
+            else high=mid-1;
+        }
+        string selected=Build(best);
+        return await count(selected,token)<=1024?selected:"";
+    }
     public void SeedOperations(IEnumerable<object> messages)
     {
         var calls=new Dictionary<string,(string Name,JsonElement Arguments)>();
@@ -122,9 +200,10 @@ public sealed class AgentHistoryArchive
                 }
             if(!m.TryGetProperty("role",out var role)||role.GetString()!="tool")continue;
             if(calls.TryGetValue(m.GetProperty("tool_call_id").GetString()!,out var callInfo)&&
-               callInfo.Name is not ("history_search" or "memory_read" or "memory_write"))
+               callInfo.Name is not ("history_search" or "memory_read" or "memory_write" or "task_manage"))
                 operations.Add(new(operations.Count+1,callInfo.Name,callInfo.Arguments,m.GetProperty("content").GetString()??""));
         }
+        cycleStart=operations.Count;
     }
     public static object ReadableAssistantMessage(JsonElement message)
     {

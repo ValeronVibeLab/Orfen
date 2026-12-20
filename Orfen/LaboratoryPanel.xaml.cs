@@ -12,20 +12,27 @@ public partial class LaboratoryPanel : System.Windows.Controls.UserControl
     LaboratoryAgent? agent;LaboratoryWorkspace? workspace;int observedOperationCount;bool synchronizingModes;
     public string ModelTitle { get; set; }="Не загружена";
     public event Action<bool>? ToolsModeChanged;
+    public event Action<bool>? CleanModeChanged;
+    bool cleanModeActive;
+    public void SetCleanModeState(bool clean, bool busy)
+    {
+        synchronizingModes=true;
+        cleanModeActive=clean;
+        CleanModeToggle.IsChecked=clean;
+        CleanModeToggle.IsEnabled=!busy;
+        ToolsModeToggle.IsEnabled=!clean&&!busy;
+        synchronizingModes=false;
+    }
+    void CleanModeToggle_Changed(object sender,RoutedEventArgs e)
+    {
+        if(!synchronizingModes)CleanModeChanged?.Invoke(CleanModeToggle.IsChecked==true);
+    }
     public event Action<bool>? FullAccessChanged;
-    public event Action<string,bool>? ContextSelectionChanged;
+
     public event Action<string>? WorkspacePathChanged;
     public event Action<bool>? WorkspaceRestrictionChanged;
 
-    public event Action<AgentExecutionOptions>? ExecutionOptionsChanged;
-    public event Action<AgentModuleSettings>? ModulesChanged;
-    void ExecutionOptions_Click(object sender,RoutedEventArgs e)
-    {
-        if(agent==null)return;
-        var dialog=new AgentExecutionWindow(agent.ExecutionOptions){Owner=Window.GetWindow(this)};
-        if(dialog.ShowDialog()==true){agent.ExecutionOptions=dialog.Options;ExecutionOptionsChanged?.Invoke(dialog.Options);}
-    }
-    void RefreshEnvironment_Click(object sender,RoutedEventArgs e)
+    internal void RefreshEnvironment()
     {
         LaboratoryEnvironmentPassport.Invalidate();
         LaboratoryDiagnostics.Log("Environment passport cache invalidated by user.");
@@ -39,33 +46,6 @@ public partial class LaboratoryPanel : System.Windows.Controls.UserControl
     {
 
     }
-    internal void AttachContextSettingsButton(System.Windows.Controls.Panel host)
-    {
-        if(ContextSettingsButton.Parent is System.Windows.Controls.Panel parent)parent.Children.Remove(ContextSettingsButton);
-        ContextSettingsButton.Style=(Style)FindResource("QuietButton");
-        ContextSettingsButton.Width=double.NaN;
-        ContextSettingsButton.MinWidth=0;
-        ContextSettingsButton.Height=UiLayout.CompactButtonHeight;
-        ContextSettingsButton.Margin=new Thickness(8,0,0,0);
-        ContextSettingsButton.Padding=new Thickness(8,0,8,0);
-        host.Children.Add(ContextSettingsButton);
-    }
-    void ContextSettings_Click(object sender,RoutedEventArgs e)
-    {
-        var dialog=new ContextSettingsWindow(ContextInspector.Enabled,agent?.Modules){Owner=Window.GetWindow(this)};
-        WindowPlacementSettings.AttachAuxiliary(dialog,"context-settings");
-        if(dialog.ShowDialog()!=true)return;
-        ContextInspector.Enabled=dialog.InspectorEnabled;
-        if(agent!=null){agent.Modules=dialog.Modules;ModulesChanged?.Invoke(dialog.Modules);}
-        ContextSelectionChanged?.Invoke("ModularFullHistory",ContextInspector.Enabled);
-        var args=new RoutedEventArgs();
-        switch(dialog.SelectedAction)
-        {
-            case "clear":ClearInspector_Click(this,args);break;
-            case "limits":ExecutionOptions_Click(this,args);break;
-            case "environment":RefreshEnvironment_Click(this,args);break;
-        }
-    }
     void OpenContextFolder_Click(object sender,RoutedEventArgs e)
     {
         try
@@ -75,7 +55,7 @@ public partial class LaboratoryPanel : System.Windows.Controls.UserControl
         }
         catch(Exception error){OrfenDialog.Show(Window.GetWindow(this),"Контекст","Не удалось открыть папку",error.Message,OrfenDialogKind.Error);}
     }
-    void ClearInspector_Click(object sender,RoutedEventArgs e)
+    internal void ClearInspector_Click(object sender,RoutedEventArgs e)
     {
         if(!OrfenDialog.Confirm(Window.GetWindow(this),"Context Inspector","Очистить снимки?","Сохранённые запросы и ответы будут удалены.","Очистить","Отмена"))return;
         try{ContextInspector.Clear();}catch(Exception error){OrfenDialog.Show(Window.GetWindow(this),"Context Inspector","Не удалось очистить снимки",error.Message,OrfenDialogKind.Error);}
@@ -84,17 +64,20 @@ public partial class LaboratoryPanel : System.Windows.Controls.UserControl
     {
         MonitoringButton.Content=AppText.Pick("Мониторинг","Monitoring");
         ContextModeLabel.Text=AppText.Pick("Контекст","Context");
-        ContextSettingsButton.Content=AppText.Pick("Настройки контекста","Context settings");
+
         OpenContextFolderButton.Content=AppText.Pick("Запросы и ответы","Requests and responses");
         OpenContextFolderButton.ToolTip=AppText.Pick("Открыть архив запросов и ответов модели","Open the model request and response archive");
         DevelopmentTitle.Text=AppText.Pick("Разработка","Development");
-        AgentModeCaption.Text=AppText.Pick("Модульный агент · Full History","Modular agent · Full History");
+        CleanModeToggle.Content=AppText.Pick("Чистый режим","Clean Mode");
+        AgentModeCaption.Text=AppText.Pick("Модульный агент","Modular agent");
         WorkspaceLabel.Text=AppText.Pick("Рабочая папка","Workspace folder");
         ChooseWorkspaceButton.Content=AppText.Pick("Обзор…","Browse…");
         RestrictWorkspaceCheckBox.Content=AppText.Pick("Ограничить рабочей папкой","Restrict to workspace");
         FitHeader(null,null);LocalizeFeed();
         ToolsModeToggle.Content=AppText.Pick("Режим разработки","Dev mode");
-        FullAccessToggle.Content=AppText.Pick("Полный доступ","Full access");
+        FullAccessToggle.Content=AppText.Pick("Запуск без подтверждения","Run without confirmation");
+        RestrictWorkspaceCheckBox.ToolTip=AppText.Pick("Orfen ограничивает файловые операции рабочей папкой. Дочерние процессы не имеют отдельной системной изоляции.","Orfen restricts file operations to the workspace. Child processes have no separate system isolation.");
+        FullAccessToggle.ToolTip=AppText.Pick("Разрешает запуск процессов без подтверждения.","Allows processes to run without confirmation.");
         OpenProjectFolderButton.ToolTip=AppText.Pick("Открыть рабочую папку проекта разработки","Open development workspace folder");
         System.Windows.Automation.AutomationProperties.SetName(OpenProjectFolderButton,AppText.Pick("Открыть папку","Open folder"));
         ClearHistoryButton.Content=AppText.Pick("Очистить журнал","Clear log");
@@ -149,7 +132,7 @@ public partial class LaboratoryPanel : System.Windows.Controls.UserControl
     public void SetToolsActive(bool active)
     {
         TaskTitle.Foreground=OrfenPalette.Get(active?"TextBrushFFFFFF":"TextBrush8C8C8C");
-        if(currentMetrics==null)IdlePhase();DevelopmentTitle.Foreground=(Brush)new BrushConverter().ConvertFromString(active?"#FFE27A":"#8C8C8C")!;
+        if(currentMetrics==null)IdlePhase();DevelopmentTitle.Foreground=OrfenPalette.Get(active?"DevelopmentHighlightBrush":"TextBrush8C8C8C");
     }
     void ToolsModeToggle_Changed(object sender,RoutedEventArgs e){if(synchronizingModes)return;SetToolsActive(ToolsModeToggle.IsChecked==true);ToolsModeChanged?.Invoke(ToolsModeToggle.IsChecked==true);}
     void FullAccessToggle_Changed(object sender,RoutedEventArgs e){if(synchronizingModes)return;FullAccessChanged?.Invoke(FullAccessToggle.IsChecked==true);}

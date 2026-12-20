@@ -1,0 +1,220 @@
+using System.IO;
+using System.Text;
+using System.Text.Json;
+
+namespace Orfen;
+
+// The index is scoped to one chat. Task documents use the existing memory archive format.
+internal sealed class TaskMemorySession
+{
+    internal sealed record TaskInfo(Guid Id,string Title,string Status,bool Archived,DateTimeOffset UpdatedUtc);
+    sealed record Index(Guid? ActiveTaskId,List<TaskInfo> Tasks);
+    static readonly JsonSerializerOptions Json=new(){WriteIndented=true};
+    readonly string? directory;
+    readonly ReflectivePlan plan;
+    Index index=new(null,[]);
+    bool indexValid;
+    string? restoreError;
+    internal bool HasActive=>index.ActiveTaskId.HasValue && restoreError==null;
+
+    internal TaskMemorySession(string root,Guid? chatId,ReflectivePlan plan)
+    {
+        this.plan=plan;
+        if(chatId==null){restoreError="Chat ID is unavailable.";return;}
+        directory=Path.Combine(root,"Tasks",chatId.Value.ToString("N"));
+        try
+        {
+            string file=Path.Combine(directory,"tasks.json");
+            if(!File.Exists(file)){indexValid=true;return;}
+            var loadedIndex=JsonSerializer.Deserialize<Index>(File.ReadAllText(file))??throw new InvalidDataException("Empty task index.");
+            if(loadedIndex.Tasks==null||loadedIndex.Tasks.Any(t=>t is null || t.Id==Guid.Empty || string.IsNullOrWhiteSpace(t.Title) ||
+                    t.Status is not ("InProgress" or "Completed" or "Blocked")) ||
+                loadedIndex.Tasks.Select(t=>t.Id).Distinct().Count()!=loadedIndex.Tasks.Count ||
+                loadedIndex.Tasks.Count(t=>!t.Archived)!=(loadedIndex.ActiveTaskId.HasValue?1:0) ||
+                loadedIndex.ActiveTaskId is Guid id&&!loadedIndex.Tasks.Any(t=>t.Id==id&&!t.Archived))
+                throw new InvalidDataException("Invalid task index.");
+            index=loadedIndex;indexValid=true;
+            if(index.ActiveTaskId is Guid active)
+            {
+                var loaded=ReadDocument(active);
+                plan.RestoreDocument(loaded.Document,loaded.Version);
+            }
+        }
+        catch(Exception e) when(IsStorageError(e)){restoreError=e.Message;}
+    }
+
+    static bool IsStorageError(Exception e)=>e is IOException or UnauthorizedAccessException or JsonException or FormatException or InvalidOperationException or ArgumentException;
+    string TaskDirectory(Guid id)=>Path.Combine(directory??throw new InvalidOperationException("Chat ID is unavailable."),id.ToString("N"));
+    (string Document,int Version) ReadDocument(Guid id)
+    {
+        var archive=new AgentHistoryArchive(directory!,id,persist:false);
+        string document=File.ReadAllText(archive.MemoryFilePath);
+        int version=File.Exists(archive.MemoryRevisionsPath)?File.ReadLines(archive.MemoryRevisionsPath).Count():1;
+        var check=new ReflectivePlan{Modules=plan.Modules};
+        check.RestoreDocument(document,version);
+        return (document,version);
+    }
+    void WriteIndex(Index next)
+    {
+        Directory.CreateDirectory(directory??throw new InvalidOperationException("Chat ID is unavailable."));
+        string file=Path.Combine(directory,"tasks.json");
+        string temp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try
+        {
+            File.WriteAllText(temp,JsonSerializer.Serialize(next,Json),new UTF8Encoding(false));
+            File.Move(temp,file,true);
+        }
+        finally { if(File.Exists(temp))File.Delete(temp); }
+        index=next;
+    }
+    object Metadata(TaskInfo t)=>new {id=t.Id,title=t.Title,status=t.Status,archived=t.Archived,
+        updated_utc=Updated(t),restore_source="memory-current.json",archive_available=File.Exists(Path.Combine(TaskDirectory(t.Id),"memory-current.json"))};
+    DateTimeOffset Updated(TaskInfo task)
+    {
+        string file=Path.Combine(TaskDirectory(task.Id),"memory-current.json");
+        var written=File.Exists(file)?new DateTimeOffset(File.GetLastWriteTimeUtc(file)):DateTimeOffset.MinValue;
+        return written>task.UpdatedUtc?written:task.UpdatedUtc;
+    }
+    internal object Current()
+    {
+        if(restoreError!=null)return new {state="restore_error",error=restoreError};
+        var active=index.Tasks.FirstOrDefault(t=>t.Id==index.ActiveTaskId);
+        return new {state=active==null?"none":"active",active_task=active==null?null:Metadata(active)};
+    }
+    internal string Read(JsonElement args)
+    {
+        if(restoreError!=null && (!indexValid || !args.TryGetProperty("task_id",out var requested) ||
+            !Guid.TryParse(requested.GetString(),out var requestedId) || requestedId==index.ActiveTaskId))
+            return "ERROR: task restoration failed: "+restoreError;
+        if(args.TryGetProperty("task_id",out var id))
+        {
+            if(!Guid.TryParse(id.GetString(),out var target)||!index.Tasks.Any(t=>t.Id==target))
+                return "ERROR: unknown task in this chat";
+            if(target!=index.ActiveTaskId)
+            {
+                try
+                {
+                    var loaded=ReadDocument(target);
+                    var archived=new ReflectivePlan{Modules=plan.Modules};
+                    archived.RestoreDocument(loaded.Document,loaded.Version);
+                    return archived.MemoryRead(args);
+                }
+                catch(Exception e) when(IsStorageError(e)){return "ERROR: task restoration failed: "+e.Message;}
+            }
+        }
+        return HasActive?plan.MemoryRead(args):"ERROR: no active task; use task_manage create or activate";
+    }
+    internal string Write(JsonElement args)
+    {
+        if(!HasActive)return restoreError!=null?"ERROR: task restoration failed: "+restoreError:
+            "ERROR: no active task; use task_manage create or activate";
+        string prior=plan.Plan;int version=plan.Version;
+        string result=plan.MemoryWrite(args);
+        if(result.StartsWith("ERROR:",StringComparison.Ordinal)||plan.Version==version)return result;
+        try { Save();return result; }
+        catch(Exception e) when(IsStorageError(e))
+        {
+            plan.RestoreDocument(string.IsNullOrEmpty(prior)?null:prior,version);
+            restoreError="Memory save failed: "+e.Message;
+            return "ERROR: "+restoreError;
+        }
+    }
+    internal void Save()
+    {
+        if(!HasActive||plan.Version==0)return;
+        var archive=new AgentHistoryArchive(directory!,index.ActiveTaskId!.Value,persist:false);
+        try { archive.SaveMemoryDocument(plan.Plan); }
+        catch(Exception e) when(IsStorageError(e))
+        {
+            try
+            {
+                var previous=ReadDocument(index.ActiveTaskId!.Value);
+                plan.RestoreDocument(previous.Document,previous.Version);
+            }
+            catch(Exception recovery) when(IsStorageError(recovery))
+            { restoreError="Memory recovery failed: "+recovery.Message; }
+            throw;
+        }
+        index=index with {Tasks=index.Tasks.Select(t=>t.Id==index.ActiveTaskId?t with {UpdatedUtc=DateTimeOffset.UtcNow}:t).ToList()};
+    }
+    internal string Manage(JsonElement args,bool canRead,bool canWrite)
+    {
+        string action=args.GetProperty("action").GetString()!;
+        if(action=="list")
+            return canRead?ReflectivePlan.Encode(new {current=Current(),tasks=index.Tasks.Select(Metadata)}):"ERROR: memory read is not authorized";
+        if(!canWrite)return "ERROR: memory write is not authorized";
+        if(directory==null)return "ERROR: "+restoreError;
+        // A corrupt index must never be replaced with a new one.
+        if(!indexValid)return "ERROR: task restoration failed: "+restoreError;
+        try
+        {
+            if(action=="create")
+            {
+                if(restoreError!=null)return "ERROR: task restoration failed: "+restoreError;
+                if(!args.TryGetProperty("title",out var titleArg))return "ERROR: title is required";
+                string title=titleArg.GetString()!.Trim();
+                if(title.Length is 0 or >160)return "ERROR: title must contain 1–160 characters";
+                Guid id=Guid.NewGuid();
+                var blank=new ReflectivePlan{Modules=plan.Modules};
+                blank.Accept("""{"project":[],"tools":[],"progress":[],"completion_criteria":[]}""");
+                new AgentHistoryArchive(directory,id,persist:false).SaveMemoryDocument(blank.Plan);
+                var task=new TaskInfo(id,title,"InProgress",false,DateTimeOffset.UtcNow);
+                var next=index.Tasks.Select(t=>t with {Archived=true}).Append(task).ToList();
+                WriteIndex(new(id,next));
+                plan.RestoreDocument(blank.Plan,blank.Version);
+                restoreError=null;
+                return ReflectivePlan.Encode(Metadata(task));
+            }
+            if(action=="activate"&&!args.TryGetProperty("task_id",out _))return "ERROR: task ID is required";
+            Guid target;
+            if(args.TryGetProperty("task_id",out var taskId))
+            {
+                if(!Guid.TryParse(taskId.GetString(),out target))return "ERROR: invalid task ID";
+            }
+            else if(index.ActiveTaskId is Guid active)target=active;
+            else return "ERROR: task ID is required";
+            var found=index.Tasks.FirstOrDefault(t=>t.Id==target);
+            if(found==null)return "ERROR: unknown task in this chat";
+            if(action=="activate")
+            {
+                var loaded=ReadDocument(target); // Validate before changing the active pointer.
+                var next=index.Tasks.Select(t=>t with {Archived=t.Id!=target}).ToList();
+                WriteIndex(new(target,next));
+                plan.RestoreDocument(loaded.Document,loaded.Version);
+                restoreError=null;
+                return ReflectivePlan.Encode(Current());
+            }
+            if(restoreError!=null)return "ERROR: task restoration failed: "+restoreError;
+            if(action=="archive")
+            {
+                var next=index.Tasks.Select(t=>t.Id==target?t with {Archived=true,UpdatedUtc=DateTimeOffset.UtcNow}:t).ToList();
+                WriteIndex(new(index.ActiveTaskId==target?null:index.ActiveTaskId,next));
+                if(index.ActiveTaskId==null&&!next.Any(t=>!t.Archived))
+                {plan.RestoreDocument(null);}
+                return ReflectivePlan.Encode(Current());
+            }
+            if(action=="update")
+            {
+                if(target!=index.ActiveTaskId)return "ERROR: activate the task before updating it";
+                string title=args.TryGetProperty("title",out var ti)?ti.GetString()!.Trim():found.Title;
+                string status=args.TryGetProperty("status",out var st)?st.GetString()!:found.Status;
+                if(title.Length is 0 or >160||status is not ("InProgress" or "Completed" or "Blocked"))return "ERROR: invalid title or status";
+                var updated=found with {Title=title,Status=status,UpdatedUtc=DateTimeOffset.UtcNow};
+                WriteIndex(index with {Tasks=index.Tasks.Select(t=>t.Id==target?updated:t).ToList()});
+                return ReflectivePlan.Encode(Metadata(updated));
+            }
+            return "ERROR: unknown task action";
+        }
+        catch(Exception e) when(IsStorageError(e))
+        {
+            return "ERROR: task operation failed: "+e.Message;
+        }
+    }
+    internal static object Definition()=>new {type="function",function=new {
+        name="task_manage",description="Управляет задачами текущего чата. list — список, create — создать и активировать, activate — восстановить, archive — архивировать, update — изменить название или рабочий статус активной задачи.",
+        parameters=new {type="object",properties=new {
+            action=new {type="string",@enum=new[]{"list","create","activate","archive","update"}},
+            task_id=new {type="string"},title=new {type="string"},
+            status=new {type="string",@enum=new[]{"InProgress","Completed","Blocked"}}},
+            required=new[]{"action"},additionalProperties=false}}};
+}

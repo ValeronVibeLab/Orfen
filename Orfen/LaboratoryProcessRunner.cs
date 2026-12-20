@@ -25,24 +25,24 @@ public sealed class LaboratoryProcessRunner
     public async Task<LaboratoryToolResult> RunAsync(JsonElement arguments,Func<LaboratoryExecutionRequest,CancellationToken,Task<bool>>? approval,CancellationToken cancellationToken,bool fullAccess=false,bool restrictToRoot=true,LaboratoryExecutionContext? executionContext=null,string? projectPython=null)
     {
         string executable;IReadOnlyList<string> commandArguments;string workingDirectory;int timeoutSeconds;string resolvedExecutable;
-        try{executable=Required(arguments,"executable").Trim();commandArguments=ReadArguments(arguments);workingDirectory=ResolveWorkingDirectory(Optional(arguments,"working_directory")??".",restrictToRoot,executionContext);timeoutSeconds=Math.Clamp(OptionalInt(arguments,"timeout_seconds")??(restrictToRoot?20:600),1,restrictToRoot?60:86400);resolvedExecutable=projectPython is not null?ResolveProjectPython(projectPython,executionContext,restrictToRoot):ResolveExecutable(executable,restrictToRoot,workingDirectory);}
-        catch(DirectoryNotFoundException error){var input=Optional(arguments,"working_directory")??".";var basePath=executionContext?.WorkspaceRoot??rootPath;return new(LaboratoryPathResolver.DescribeDirectoryFailure(input,basePath,error),input,IsError:true,Status:"NotFound"){ExplicitOutcome=LaboratoryToolOutcome.NotFound,FailurePhase="working_directory",ErrorKind="directory_not_found",ExceptionType=error.GetType().FullName};}
-        catch(InvalidOperationException error) when(error.Message.Contains("path outside",StringComparison.OrdinalIgnoreCase)||error.Message.Contains("symbolic",StringComparison.OrdinalIgnoreCase)||error.Message.Contains("junction",StringComparison.OrdinalIgnoreCase)){var input=Optional(arguments,"working_directory")??".";return new(LaboratoryPathResolver.DescribeDirectoryFailure(input,executionContext?.WorkspaceRoot??rootPath,error),input,IsError:true,Status:"Blocked"){ExplicitOutcome=LaboratoryToolOutcome.Blocked,FailurePhase="working_directory",ErrorKind="directory_blocked"};}
-        catch(InvalidOperationException error){var invalid=error.Message.Contains("required",StringComparison.OrdinalIgnoreCase)||error.Message.Contains("must be",StringComparison.OrdinalIgnoreCase);return new($"ERROR: {error.Message}",Optional(arguments,"executable")??".",IsError:true,Status:invalid?"InvalidArguments":"Blocked"){ExplicitOutcome=invalid?LaboratoryToolOutcome.InvalidArguments:LaboratoryToolOutcome.Blocked};}
+        try{executable=Required(arguments,"executable").Trim();commandArguments=ReadArguments(arguments);workingDirectory=ResolveWorkingDirectory(Optional(arguments,"working_directory")??".",restrictToRoot,executionContext);timeoutSeconds=NormalizeTimeout(OptionalInt(arguments,"timeout_seconds"));resolvedExecutable=projectPython is not null?ResolveProjectPython(projectPython,executionContext,restrictToRoot):ResolveExecutable(executable,restrictToRoot,workingDirectory);}
+        catch(DirectoryNotFoundException error){var input=Optional(arguments,"working_directory")??".";var basePath=executionContext?.WorkspaceRoot??rootPath;return new(LaboratoryPathResolver.DescribeDirectoryFailure(input,basePath,error),input,IsError:true,Status:"NotFound"){ExplicitOutcome=LaboratoryToolOutcome.NotFound,FailurePhase="working_directory",ErrorKind="directory_not_found",ExceptionType=error.GetType().FullName,StateChanged=false};}
+        catch(InvalidOperationException error) when(error.Message.Contains("path outside",StringComparison.OrdinalIgnoreCase)||error.Message.Contains("symbolic",StringComparison.OrdinalIgnoreCase)||error.Message.Contains("junction",StringComparison.OrdinalIgnoreCase)){var input=Optional(arguments,"working_directory")??".";return new(LaboratoryPathResolver.DescribeDirectoryFailure(input,executionContext?.WorkspaceRoot??rootPath,error),input,IsError:true,Status:"Blocked"){ExplicitOutcome=LaboratoryToolOutcome.Blocked,FailurePhase="working_directory",ErrorKind="directory_blocked",StateChanged=false};}
+        catch(InvalidOperationException error){var invalid=error.Message.Contains("required",StringComparison.OrdinalIgnoreCase)||error.Message.Contains("must be",StringComparison.OrdinalIgnoreCase);return new($"ERROR: {error.Message}",Optional(arguments,"executable")??".",IsError:true,Status:invalid?"InvalidArguments":"Blocked"){ExplicitOutcome=invalid?LaboratoryToolOutcome.InvalidArguments:LaboratoryToolOutcome.Blocked,StateChanged=false,FailurePhase="precondition"};}
         var visible=arguments.TryGetProperty("visible",out var visibleValue)&&visibleValue.ValueKind==JsonValueKind.True;
         var request=new LaboratoryExecutionRequest(executable,commandArguments,workingDirectory,timeoutSeconds,resolvedExecutable,visible);
         var permissionDecision=fullAccess?"BypassedFullAccess":"UserApprovalPending";
         if(!fullAccess)
         {
-            if(approval==null)return new LaboratoryToolResult("EXECUTION_DENIED: confirmation handler is unavailable.",request.DisplayCommand,IsError:true,Status:"Denied"){PermissionDecision="DeniedNoApprovalHandler"};
+            if(approval==null)return new LaboratoryToolResult("EXECUTION_DENIED: confirmation handler is unavailable.",request.DisplayCommand,IsError:true,Status:"Denied"){PermissionDecision="DeniedNoApprovalHandler",StateChanged=false,FailurePhase="approval"};
             var approved=await approval(request,cancellationToken).ConfigureAwait(false);
             permissionDecision=approved?"ApprovedByUser":"DeniedByUser";
-            if(!approved)return new LaboratoryToolResult("EXECUTION_DENIED: пользователь не разрешил запуск процесса.",request.DisplayCommand,IsError:true,Status:"Denied"){PermissionDecision=permissionDecision,ResolvedPath=resolvedExecutable,WorkingDirectory=workingDirectory};
+            if(!approved)return new LaboratoryToolResult("EXECUTION_DENIED: пользователь не разрешил запуск процесса.",request.DisplayCommand,IsError:true,Status:"Denied"){PermissionDecision=permissionDecision,ResolvedPath=resolvedExecutable,WorkingDirectory=workingDirectory,StateChanged=false,FailurePhase="approval"};
         }
         if(visible&&Optional(arguments,"stdin") is not null)
-            return new("ERROR: stdin cannot be redirected for visible launches.",request.DisplayCommand,IsError:true,Status:"InvalidArguments"){ExplicitOutcome=LaboratoryToolOutcome.InvalidArguments};
+            return new("ERROR: stdin cannot be redirected for visible launches.",request.DisplayCommand,IsError:true,Status:"InvalidArguments"){ExplicitOutcome=LaboratoryToolOutcome.InvalidArguments,StateChanged=false,FailurePhase="precondition"};
         if(visible&&arguments.TryGetProperty("environment",out _))
-            return new("ERROR: custom environment is unavailable for visible shell launches.",request.DisplayCommand,IsError:true,Status:"InvalidArguments"){ExplicitOutcome=LaboratoryToolOutcome.InvalidArguments};
+            return new("ERROR: custom environment is unavailable for visible shell launches.",request.DisplayCommand,IsError:true,Status:"InvalidArguments"){ExplicitOutcome=LaboratoryToolOutcome.InvalidArguments,StateChanged=false,FailurePhase="precondition"};
         var startInfo=new ProcessStartInfo{FileName=resolvedExecutable,WorkingDirectory=workingDirectory,UseShellExecute=visible,RedirectStandardInput=!visible,RedirectStandardOutput=!visible,RedirectStandardError=!visible,CreateNoWindow=!visible};foreach(var argument in commandArguments)startInfo.ArgumentList.Add(argument);
         if(visible)startInfo.WindowStyle=ProcessWindowStyle.Normal;
         else
@@ -53,7 +53,7 @@ public sealed class LaboratoryProcessRunner
         }
         Encoding encoding;
         try{encoding=ResolveEncoding(Optional(arguments,"output_encoding")??"utf-8");}
-        catch(InvalidOperationException error){return new("ERROR: "+error.Message,request.DisplayCommand,IsError:true,Status:"InvalidArguments");}
+        catch(InvalidOperationException error){return new("ERROR: "+error.Message,request.DisplayCommand,IsError:true,Status:"InvalidArguments"){StateChanged=false,FailurePhase="precondition"};}
         var process=new Process{StartInfo=startInfo,EnableRaisingEvents=true};var stdout=new BoundedTextBuffer();var stderr=new BoundedTextBuffer();var clock=Stopwatch.StartNew();
         Task pumps=Task.CompletedTask;
         try
@@ -185,6 +185,7 @@ public sealed class LaboratoryProcessRunner
     static async Task DrainAfterKill(Process process){try{await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);}catch{}}
     static string Required(JsonElement root,string name)=>root.TryGetProperty(name,out var value)&&value.ValueKind==JsonValueKind.String?value.GetString()??string.Empty:throw new InvalidOperationException($"parameter '{name}' is required");
     static string? Optional(JsonElement root,string name)=>root.TryGetProperty(name,out var value)&&value.ValueKind==JsonValueKind.String?value.GetString():null;
+    internal static int NormalizeTimeout(int? seconds)=>Math.Clamp(seconds??600,1,86400);
     static int? OptionalInt(JsonElement root,string name)=>root.TryGetProperty(name,out var value)&&value.TryGetInt32(out var result)?result:null;
     sealed class BoundedTextBuffer
     {

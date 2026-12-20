@@ -42,17 +42,19 @@
   <Grid x:Name="TitleGrid" SizeChanged="FitHeader">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+<ToggleButton Grid.Column="1" x:Name="CleanModeToggle" Content="Чистый режим" Style="{StaticResource CleanModeControlStyle}" Checked="CleanModeToggle_Changed" Unchecked="CleanModeToggle_Changed"/>
 <TextBlock  x:Name="DevelopmentTitle" VerticalAlignment="Center" Text="Разработка" FontSize="{x:Static local:UiTypography.DevelopmentTitle}" FontWeight="{x:Static local:UiTypography.Strong}" Foreground="{StaticResource TextBrush8C8C8C}"/>
   </Grid>
   <DockPanel Margin="0,6,0,6">
 <TextBlock Visibility="Collapsed" x:Name="WorkspaceLabel" Text="Рабочая папка" Margin="0,8,0,3" Foreground="{StaticResource TextBrushC8C8C8}"/><Button x:Name="OpenProjectFolderButton" DockPanel.Dock="Left" Width="32" Height="32" MinWidth="0" Padding="0" Margin="0,0,8,0" Click="OpenProjectFolder_Click" ToolTip="Открыть папку" AutomationProperties.Name="Открыть папку"><Path Width="18" Height="18" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M 2,5 L 8,5 L 10,7 L 17,7 L 17,15 L 2,15 Z"/></Button><Button Width="88" MinWidth="0" Margin="8,0,0,0" DockPanel.Dock="Right" x:Name="ChooseWorkspaceButton" Content="Обзор…" Click="ChooseWorkspace_Click"/><Border Height="32" Background="{StaticResource SurfaceBrush171720}" Padding="8,0" VerticalAlignment="Center"><TextBlock x:Name="WorkspacePathBox" Style="{StaticResource OrfenPathTextStyle}" Foreground="{StaticResource TextBrushD0D0D0}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/></Border>
   </DockPanel>
   <StackPanel>
-   <ToggleButton Height="36" FontSize="15" FontWeight="SemiBold" MinWidth="0" Margin="0,0,0,8" x:Name="ToolsModeToggle" Content="Режим разработки" Style="{StaticResource ModeToggleStyle}" HorizontalAlignment="Stretch" Checked="ToolsModeToggle_Changed" Unchecked="ToolsModeToggle_Changed"/>
-   <StackPanel Orientation="Horizontal">
-   <ToggleButton Width="224" MinWidth="0" Margin="{x:Static local:UiLayout.ActionMargin}" x:Name="RestrictWorkspaceCheckBox" Content="Ограничить рабочей папкой" Style="{StaticResource WorkspaceToggleStyle}" HorizontalAlignment="Left" VerticalAlignment="Center" Checked="RestrictionChanged" Unchecked="RestrictionChanged"/>
-   <ToggleButton Width="136" MinWidth="0" Margin="{x:Static local:UiLayout.ActionMargin}" x:Name="FullAccessToggle" Content="Полный доступ" Style="{StaticResource FullAccessToggleStyle}" HorizontalAlignment="Left" Checked="FullAccessToggle_Changed" Unchecked="FullAccessToggle_Changed"/>
-   </StackPanel>
+   <ToggleButton Height="36" FontSize="15" FontWeight="SemiBold" MinWidth="0" Margin="0,0,0,8" x:Name="ToolsModeToggle" Content="Режим разработки" Style="{StaticResource DevelopmentModeControlStyle}" HorizontalAlignment="Stretch" Checked="ToolsModeToggle_Changed" Unchecked="ToolsModeToggle_Changed"/>
+   <Grid HorizontalAlignment="Stretch">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+   <ToggleButton MinWidth="0" x:Name="RestrictWorkspaceCheckBox" Content="Ограничить рабочей папкой" Style="{StaticResource DevelopmentWorkspaceControlStyle}" HorizontalAlignment="Stretch" VerticalAlignment="Center" Checked="RestrictionChanged" Unchecked="RestrictionChanged"/>
+   <ToggleButton Grid.Column="1" MinWidth="0" x:Name="FullAccessToggle" Content="Запуск без подтверждения" Style="{StaticResource DevelopmentFullAccessControlStyle}" HorizontalAlignment="Stretch" Checked="FullAccessToggle_Changed" Unchecked="FullAccessToggle_Changed"/>
+   </Grid>
   </StackPanel>
 
  </StackPanel>
@@ -117,9 +119,9 @@
  <Grid Grid.Row="3" x:Name="WorkspaceFooter" Margin="0,8,0,0" SizeChanged="FooterChanged">
   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
   <Grid><TextBlock Visibility="Collapsed" x:Name="ContextModeLabel" Text="Контекст" Foreground="{StaticResource TextBrushC8C8C8}" VerticalAlignment="Center" Margin="{x:Static local:UiLayout.ControlMargin}"/><Border x:Name="AgentModeCaptionFrame" Height="{x:Static local:UiLayout.ButtonHeight}" Margin="0,0,8,0" Background="{StaticResource SurfaceBrush101016}" CornerRadius="{x:Static local:UiLayout.ButtonCorners}" Padding="8,0">
-  <TextBlock x:Name="AgentModeCaption" Text="Модульный агент · Full History" Foreground="{StaticResource TextBrushBEBEBE}" FontSize="{x:Static local:UiTypography.Control}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" HorizontalAlignment="Center" VerticalAlignment="Center" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+  <TextBlock x:Name="AgentModeCaption" Text="Модульный агент" Foreground="{StaticResource TextBrushBEBEBE}" FontSize="{x:Static local:UiTypography.Control}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" HorizontalAlignment="Center" VerticalAlignment="Center" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
  </Border></Grid>
-  <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"><Button Width="104" MinWidth="0" Margin="0,0,8,0" Style="{StaticResource WorkspaceActionButton}"  x:Name="MonitoringButton" Content="Мониторинг" Click="Monitoring_Click"/><Button Width="100" MinWidth="0" Margin="0,0,8,0" Style="{StaticResource WorkspaceActionButton}" x:Name="ContextSettingsButton" Content="Параметры" Click="ContextSettings_Click"/><Button Width="176" MinWidth="0" Margin="0" Style="{StaticResource WorkspaceActionButton}" x:Name="OpenContextFolderButton" Content="Запросы и ответы" ToolTip="Открыть архив запросов и ответов модели" Click="OpenContextFolder_Click"/>
+  <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"><Button Width="104" MinWidth="0" Margin="0,0,8,0" Style="{StaticResource WorkspaceActionButton}"  x:Name="MonitoringButton" Content="Мониторинг" Click="Monitoring_Click"/><Button Width="176" MinWidth="0" Margin="0" Style="{StaticResource WorkspaceActionButton}" x:Name="OpenContextFolderButton" Content="Запросы и ответы" ToolTip="Открыть архив запросов и ответов модели" Click="OpenContextFolder_Click"/>
  </StackPanel>
  </Grid>
  <Grid x:Name="Raw" SizeChanged="FitRaw" PreviewKeyDown="RawKey" Grid.RowSpan="4" Background="{StaticResource PanelBrush}" Visibility="Collapsed">

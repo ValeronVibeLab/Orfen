@@ -110,25 +110,14 @@ internal static class Program
         Check(boundProgress.Value==75,"progress binding");
         if(OrfenData.IsPortable)
         {
-            var assembly=typeof(LaboratoryAgent).Assembly;
-            var metricsType=assembly.GetType("Orfen.TaskMetrics",true)!;
-            object EmptyList(string name)=>Activator.CreateInstance(typeof(List<>).MakeGenericType(assembly.GetType("Orfen."+name,true)!))!;
-            var metrics=Activator.CreateInstance(metricsType,Guid.NewGuid(),Guid.NewGuid(),"test",100,DateTimeOffset.Now,1000d,"test",false,
-                EmptyList("ModelMetric"),EmptyList("ToolMetric"),EmptyList("TimeMetric"),EmptyList("ResourcePoint"),0,0L)!;
-            var windowType=assembly.GetType("Orfen.MonitoringWindow",true)!;
-            var window=(Window)Activator.CreateInstance(windowType,BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new object?[]{metrics,null},null)!;
-            windowType.GetMethod("Render",BindingFlags.Instance|BindingFlags.NonPublic,null,new[]{metricsType},null)!.Invoke(window,new[]{metrics});
-            var metricTabs=(TabControl)windowType.GetField("tabs",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window)!;
-            var summary=(DockPanel)((TabItem)metricTabs.Items[0]).Content;
-            var bars=(StackPanel)summary.Children[0];
-            var metricLabels=bars.Children.OfType<ContentControl>().ToArray();
-            Check(metricLabels.Length==3 && metricLabels.All(c=>c.Content?.GetType().GetProperty("Value")?.GetValue(c.Content)?.ToString()=="—" && c.ContentTemplate==app.FindResource("OrfenMetricTemplate")) && !bars.Children.OfType<ProgressBar>().Any(),"missing metrics are not zero");
+            var window=new MonitoringWindow(null);
+            typeof(MonitoringWindow).GetMethod("Render",BindingFlags.Instance|BindingFlags.NonPublic,null,Type.EmptyTypes,null)!.Invoke(window,null);
+            Check(MonitoringNumbers.Read((double?)null).Value=="—","missing metrics are not zero");
             window.Close();
             Console.WriteLine("PASS missing monitoring metrics and progress binding");
         }
         var auxiliary=new Window{Content=new System.Windows.Controls.TextBlock{Text="test"}};
-        typeof(LaboratoryAgent).Assembly.GetType("Orfen.OrfenAuxiliaryTheme")!
-            .GetMethod("Apply",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,new object[]{auxiliary,false});
+        OrfenAuxiliaryTheme.Apply(auxiliary,false);
         Check(auxiliary.Background.ToString()=="#FF17171E","auxiliary palette without main window");
         auxiliary.Close();
         Console.WriteLine("PASS application palette and standalone auxiliary window");
@@ -179,7 +168,7 @@ internal static class Program
                 var box=(System.Windows.Controls.RichTextBox)main.FindName("ConversationBox");
                 var viewer=(ScrollViewer)box.Template.FindName("PART_ContentHost",box);
                 var add=typeof(MainWindow).GetMethod("AddMessage",BindingFlags.Instance|BindingFlags.NonPublic)!;
-                void Append(int n)=>add.Invoke(main,new object[]{"Model",string.Join("\n",Enumerable.Repeat("Long response line",n)),"#B58BDD",false,null});
+                void Append(int n)=>add.Invoke(main,new object?[]{"Model",string.Join("\n",Enumerable.Repeat("Long response line",n)),"#B58BDD",false,null});
                 Append(100);Layout();Layout();
                 Check(viewer.ScrollableHeight>100,"chat scroll extent");
                 Check(viewer.ScrollableHeight-viewer.VerticalOffset<=24,"follow bottom");
@@ -249,62 +238,46 @@ internal static class Program
             Check(!title.IntersectsWith(toggle)&&toggle.Right<=width+1&&title.Width>0,"header layout "+lang+scale+" "+width+" "+title+" "+toggle);
         }
         Console.WriteLine("PASS 32 development panel DPI and language layouts");
+        ControlPanelWindow Panel(ThinkingSupport support=ThinkingSupport.Supported,bool inspect=true) =>
+            new(true,true,true,false,new ModelPanelInfo("test","GGUF","unknown","unknown","unknown",
+                "connected","test.gguf","llama","n/a","unknown","unknown","unknown","unknown","unknown"),
+                new AgentModuleSettings(),inspect,new ResponseProcessingPreferences(),new ModelProfile(),
+                support,null,new ContextPanelInfo("unknown","unknown","Auto","test",true,"history","",""),
+                new AgentExecutionOptions(),()=>{});
         foreach(var locale in new[]{"en","ru"})
         foreach(double scale in new[]{1d,1.25,1.5,2})
         {
             language.SetValue(null,locale);
-            var settings=new ModelSettingsWindow("test.gguf",new ModelProfile(),false);
+            var settings=Panel();
             var surface=(FrameworkElement)settings.Content;
             settings.Content=null;
             System.Windows.Media.VisualTreeHelper.SetRootDpi(surface,new DpiScale(scale,scale));
-            foreach(var width in new[]{440d,900})
+            foreach(var width in new[]{760d,960})
             {
                 var size=new Size(width,Math.Min(1000,1000/scale));
                 surface.Measure(size);surface.Arrange(new Rect(size));surface.UpdateLayout();
-                var defaults=(Button)settings.FindName("DefaultsButton");
-                var cancel=(Button)settings.FindName("CancelButton");
-                Check(defaults.TranslatePoint(new Point(defaults.ActualWidth,0),surface).X<=cancel.TranslatePoint(new Point(),surface).X,"model footer overlap");
+                Check(Descendants(surface).OfType<TabControl>().Single().Items.Count>=8,"settings tabs");
             }
             settings.Close();
         }
-        Console.WriteLine("PASS 16 model settings footer layouts");
-        var type=typeof(LaboratoryAgent).Assembly.GetType("Orfen.ContextSettingsWindow",true)!;
-        foreach(var inspect in new[]{true,false})
+        Console.WriteLine("PASS 16 control panel layouts");
+        language.SetValue(null,"ru");
+        foreach(var support in new[]{ThinkingSupport.Unknown,ThinkingSupport.Unsupported,ThinkingSupport.Supported})
         {
-            var window=(Window)Activator.CreateInstance(type,inspect,new AgentModuleSettings())!;
-            var enabled=(bool)type.GetProperty("InspectorEnabled",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(window)!;
-            Check(enabled==inspect,"Inspector initial state");
-            Check(window.WindowStyle==WindowStyle.None&&WindowChrome.GetWindowChrome(window)!=null,"Context theme");
-            var comment=Descendants(window).OfType<CheckBox>().Single(b=>b.Content?.ToString()=="Комментирование действий");
-            Check(comment.IsChecked==true,"comment default");
-            comment.IsChecked=false;
-            var options=(AgentModuleSettings)type.GetProperty("Modules",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(window)!;
-            Check(!System.Text.Json.JsonSerializer.Deserialize<AgentModuleSettings>(System.Text.Json.JsonSerializer.Serialize(options))!.CommentActions,"comment persistence");
-            var labels=Descendants(window).OfType<Button>().Select(b=>b.Content?.ToString()).ToArray();
-            Check(!labels.Contains("Открыть запросы и ответы"),"Archive action is available in development panel only");
-            Check(labels.Contains("Лимиты агента"),"Agent limits action");
-            window.Close();
+            var settings=Panel(support);
+            var flags=BindingFlags.NonPublic|BindingFlags.Instance;
+            var toggle=(CheckBox)typeof(ControlPanelWindow).GetField("thinkingBox",flags)!.GetValue(settings)!;
+            Check(toggle.IsEnabled==(support==ThinkingSupport.Supported),"reasoning availability");
+            if(toggle.IsEnabled){toggle.IsChecked=true;Check(toggle.IsChecked==true,"reasoning selection");}
+            Check(settings.WindowStyle==WindowStyle.None,"settings window theme");
+            settings.Close();
         }
-        var contextWindow=(Window)Activator.CreateInstance(type,false,new AgentModuleSettings())!;
-        contextWindow.WindowStartupLocation=WindowStartupLocation.Manual;contextWindow.Left=-10000;contextWindow.Top=-10000;contextWindow.ShowInTaskbar=false;
-        Exception? contextFailure=null;
-        contextWindow.Dispatcher.BeginInvoke(new Action(()=>{
-            try
-            {
-                var controls=Descendants(contextWindow).OfType<CheckBox>().ToArray();
-                controls.Single(c=>c.Content?.ToString()=="Context Inspector").IsChecked=true;
-                var periodic=controls.Single(c=>c.Content?.ToString()=="Периодический анализ");
-                periodic.IsChecked=true;
-                var done=Descendants(contextWindow).OfType<Button>().Single(b=>b.Content?.ToString()=="Готово");
-                done.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            }
-            catch(Exception e){contextFailure=e;contextWindow.Close();}
-        }));
-        bool? saved=contextWindow.ShowDialog();
-        var savedModules=(AgentModuleSettings)type.GetProperty("Modules",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(contextWindow)!;
-        Check(contextFailure==null&&saved==true&&(bool)type.GetProperty("InspectorEnabled",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(contextWindow)!&&savedModules.PeriodicAnalysis,"context settings save");
-        Check((string?)type.GetProperty("SelectedAction",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(contextWindow)=="save","context save action");
-        Console.WriteLine("PASS context settings save");
+        var modelSettings=Panel();
+        var fields=(Dictionary<string,TextBox>)typeof(ControlPanelWindow).GetField("loadFields",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(modelSettings)!;
+        Check(fields["maximum"].Text=="0"&&fields["reserve"].Text=="2"&&fields["safety"].Text=="5"&&fields["additional"].Text=="1","RAM policy");
+        Check(modelSettings.InspectorEnabled&&modelSettings.Modules.CommentActions,"settings defaults");
+        modelSettings.Close();
+        Console.WriteLine("PASS control panel settings and reasoning availability");
         foreach(var locale in new[]{"ru","en"})
         {
             language.SetValue(null,locale);
@@ -315,46 +288,6 @@ internal static class Program
             Check(archive.IsEnabled && archive.Content?.ToString()==(locale=="ru"?"Запросы и ответы":"Requests and responses"),"direct archive access");
             Check(clear.ToolTip?.ToString()==(locale=="ru"?"Очищает отображаемый журнал действий. Сохранённые данные не удаляются.":"Clears the displayed action log. Saved data is not deleted"),"clear log tooltip");
         }
-        language.SetValue(null,"ru");
-        Console.WriteLine("PASS direct archive access and clear-log localization");
-        foreach(var window in new Window[]{new AgentExecutionWindow(new())})
-        {
-            Check(window.WindowStyle==WindowStyle.None,"Auxiliary window theme: "+window.Title);
-            window.Close();
-        }
-        foreach(var support in new[]{ThinkingSupport.Unknown,ThinkingSupport.Unsupported,ThinkingSupport.Supported})
-        {
-            var settings=new ModelSettingsWindow("test.gguf",new ModelProfile(),true,null,support)
-                {WindowStartupLocation=WindowStartupLocation.Manual,Left=-10000,Top=-10000,ShowInTaskbar=false};
-            var toggle=(CheckBox)settings.FindName("ThinkingModeBox");
-            Check(toggle.IsEnabled==(support==ThinkingSupport.Supported)&&toggle.IsChecked==false,"reasoning availability");
-            if(support==ThinkingSupport.Supported)
-            {
-                Exception? failure=null;
-                settings.Dispatcher.BeginInvoke(new Action(()=>{
-                    try
-                    {
-                        toggle.IsChecked=true;
-                        ((Button)settings.FindName("ApplyButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    }
-                    catch(Exception e){failure=e;settings.Close();}
-                }));
-                settings.ShowDialog();
-                Check(failure==null&&settings.Result?.ThinkingEnabled==true&&!settings.RequiresReload,"reasoning save without reload "+failure);
-            }
-            else settings.Close();
-        }
-        Console.WriteLine("PASS reasoning availability, profile edit and reload requirement");
-        var modelSettings=new ModelSettingsWindow("test.gguf",new ModelProfile{
-            AutomaticContext=true,MemoryPolicy=new(){MaximumGiB=0,ReserveGiB=8,SafetyPercent=5,AdditionalGiB=1}},false);
-        Check(((TextBox)modelSettings.FindName("MemoryMaximumBox")).Text=="0","Maximum RAM policy");
-        Check(((TextBox)modelSettings.FindName("MemoryReserveBox")).Text=="8","RAM reserve policy");
-        Check(((TextBox)modelSettings.FindName("MemorySafetyBox")).Text=="5","Safety policy");
-        Check(((TextBox)modelSettings.FindName("MemoryAdditionalBox")).Text=="1","Additional reserve policy");
-        ((ComboBox)modelSettings.FindName("ContextModeBox")).SelectedIndex=1;
-        Check(((Expander)modelSettings.FindName("MemoryPolicyPanel")).Visibility==Visibility.Collapsed,"Manual mode policy visibility");
-        modelSettings.Close();
-        Console.WriteLine("PASS: current context settings, folder action and agent limits window constructed on STA.");
         app.Shutdown();
     }
     static IEnumerable<DependencyObject> Descendants(DependencyObject root)

@@ -61,7 +61,7 @@ public static partial class ContextPlanner
     {
         var files=GgufModelFiles.Resolve(modelPath);
         int maximum=files.ContextLimit;
-        int minimum=AlignUp(Math.Max(4096,profile.MaxTokens+257));
+        int minimum=AlignUp(4096);
         var policy=profile.MemoryPolicy??new();
         if(policy.Validate() is { } error)throw new ArgumentException(error,nameof(profile));
         var budget=GetBudget(policy);

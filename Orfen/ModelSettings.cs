@@ -7,7 +7,7 @@ namespace Orfen;
 public sealed record ContextMemoryPolicy
 {
     public int MaximumGiB { get; init; }=0;
-    public int ReserveGiB { get; init; }=8;
+    public int ReserveGiB { get; init; }=2;
     public int SafetyPercent { get; init; }=5;
     public int AdditionalGiB { get; init; }=1;
     public string? Validate()=>MaximumGiB is <0 or >1024 || ReserveGiB is <0 or >1024 ||
@@ -20,7 +20,7 @@ public sealed class ModelProfile
     public int ProfileVersion { get; set; }
     public bool AutomaticContext { get; set; } = true;
     public ContextMemoryPolicy MemoryPolicy { get; set; }=new();
-    public double Temperature { get; set; } = 0.5;
+    public double Temperature { get; set; } = 0.7;
     public double TopP { get; set; } = 0.95;
     public int TopK { get; set; } = 40;
     public double MinP { get; set; } = 0.05;
@@ -28,7 +28,8 @@ public sealed class ModelProfile
     public double FrequencyPenalty { get; set; }
     public double PresencePenalty { get; set; }
     public int Seed { get; set; } = -1;
-    public int MaxTokens { get; set; } = 5280;
+    // Zero means Auto; positive values preserve legacy manual limits.
+    public int MaxTokens { get; set; }
     public List<string> StopSequences { get; set; } = [];
     public int ContextSize { get; set; } = 32768;
     public int Threads { get; set; }
@@ -36,7 +37,8 @@ public sealed class ModelProfile
     public int BatchSize { get; set; } = 2048;
     public int MicroBatchSize { get; set; } = 512;
     public string LoadMode { get; set; } = "auto";
-    public bool ThinkingEnabled { get; set; }
+    // null leaves the model template's default unchanged; legacy bool values remain explicit.
+    public bool? ThinkingEnabled { get; set; }
 
     public ModelProfile Copy() => new()
     {
@@ -64,8 +66,7 @@ public sealed class ModelProfile
         if(PresencePenalty is <-2 or >2)return AppText.Pick("Presence Penalty должен быть от −2 до 2.","Presence Penalty must be between −2 and 2.");
         if(Seed < -1)return AppText.Pick("Seed должен быть −1 (случайный) или неотрицательным.","Seed must be −1 (random) or non-negative.");
         if(ContextSize is <512 or >1048576)return AppText.Pick("Контекст должен быть от 512 до 1 048 576 токенов.","Context must be between 512 and 1,048,576 tokens.");
-        if(MaxTokens is <1 or >8192)return AppText.Pick("Максимум ответа должен быть от 1 до 8192 токенов.","Max response tokens must be between 1 and 8192.");
-        if(MaxTokens+256>=ContextSize)return AppText.Pick("Контекст должен превышать максимум ответа минимум на 256 токенов.","Context must exceed max response tokens by at least 256.");
+        if(MaxTokens < 0)return AppText.Pick("Max Tokens: Auto или положительное число.","Max Tokens must be Auto or a positive integer.");
         var logical=Environment.ProcessorCount;
         if(Threads<0||Threads>logical)return AppText.Pick($"Потоки CPU: от 0 (авто) до {logical}.",$"CPU threads: from 0 (auto) to {logical}.");
         if(PromptThreads<0||PromptThreads>logical)return AppText.Pick($"Потоки промпта: от 0 (как CPU) до {logical}.",$"Prompt threads: from 0 (same as CPU) to {logical}.");

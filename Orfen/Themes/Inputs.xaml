@@ -44,6 +44,32 @@
   </Style>
 
 
+  <!-- Settings editors share the chat bubble surface and remain borderless. -->
+  <Style x:Key="OrfenSettingsTextBoxStyle" TargetType="TextBox" BasedOn="{StaticResource OrfenTextBoxStyle}">
+    <Setter Property="Background" Value="{StaticResource AuxiliaryBackground}"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="BorderBrush" Value="Transparent"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="TextBox">
+          <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="{x:Static local:UiLayout.ButtonCorners}" Padding="{TemplateBinding Padding}">
+            <ScrollViewer x:Name="PART_ContentHost" Background="Transparent" BorderThickness="0" HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}" VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter Property="CaretBrush" Value="{StaticResource TextBrushFFFFFF}"/>
+              <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush20202A}"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter Property="Foreground" Value="{StaticResource TextBrush707070}"/>
+              <Setter TargetName="Chrome" Property="Opacity" Value="0.55"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
   <Style x:Key="OrfenComboBoxStyle" TargetType="ComboBox">
     <Setter Property="Height" Value="{x:Static local:UiLayout.ComboBoxHeight}"/>
     <Setter Property="Foreground" Value="{StaticResource TextBrushC8C8C8}"/>
@@ -130,4 +156,71 @@
   </Style>
 
 
+
+  <!-- Horizontal sliders retain the native Track, Thumb and Slider commands. -->
+  <ControlTemplate x:Key="OrfenSliderDecreaseTemplate" TargetType="RepeatButton">
+    <Grid Background="Transparent">
+      <Border Height="4" CornerRadius="2" VerticalAlignment="Center" Background="{StaticResource AccentBrush}"/>
+    </Grid>
+  </ControlTemplate>
+  <ControlTemplate x:Key="OrfenSliderIncreaseTemplate" TargetType="RepeatButton">
+    <Grid Background="Transparent">
+      <Border Height="4" CornerRadius="2" VerticalAlignment="Center" Background="{StaticResource BorderBrush383838}"/>
+    </Grid>
+  </ControlTemplate>
+  <Style x:Key="OrfenSliderThumbStyle" TargetType="Thumb">
+    <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
+    <Setter Property="Opacity" Value="0.85"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Thumb">
+          <Grid Width="16" Height="28" Background="Transparent">
+            <Border Width="12" Height="12" CornerRadius="6" Background="{TemplateBinding Background}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Grid>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+        <Setter Property="Opacity" Value="1"/>
+      </Trigger>
+      <Trigger Property="IsDragging" Value="True">
+        <Setter Property="Opacity" Value="1"/>
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="OrfenSliderStyle" TargetType="Slider">
+    <Setter Property="MinHeight" Value="28"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Slider">
+          <Grid x:Name="Root" MinHeight="28" Background="Transparent">
+            <Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}"
+                   IsDirectionReversed="{TemplateBinding IsDirectionReversed}">
+              <Track.DecreaseRepeatButton>
+                <RepeatButton Template="{StaticResource OrfenSliderDecreaseTemplate}" Focusable="False"
+                              Command="{x:Static Slider.DecreaseLarge}"/>
+              </Track.DecreaseRepeatButton>
+              <Track.Thumb>
+                <Thumb x:Name="SliderThumb" Style="{StaticResource OrfenSliderThumbStyle}"/>
+              </Track.Thumb>
+              <Track.IncreaseRepeatButton>
+                <RepeatButton Template="{StaticResource OrfenSliderIncreaseTemplate}" Focusable="False"
+                              Command="{x:Static Slider.IncreaseLarge}"/>
+              </Track.IncreaseRepeatButton>
+            </Track>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="SliderThumb" Property="Background" Value="{StaticResource ModelLocalTextBrush}"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="Root" Property="Opacity" Value="0.4"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
 </ResourceDictionary>

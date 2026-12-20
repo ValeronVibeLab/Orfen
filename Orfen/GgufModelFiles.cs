@@ -6,6 +6,7 @@ namespace Orfen;
 
 public sealed record GgufModelFiles(string FirstPath, IReadOnlyList<string> Parts, long TotalBytes, int ContextLimit)
 {
+    public string? Architecture { get; init; }
     sealed record Header(string? Architecture, Dictionary<string,long> Integers);
     static readonly Regex SplitName=new(@"^(?<stem>.+)-(?<index>[0-9]{5})-of-(?<count>[0-9]{5})\.gguf$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
 
@@ -52,7 +53,7 @@ public sealed record GgufModelFiles(string FirstPath, IReadOnlyList<string> Part
             throw new InvalidDataException("GGUF is missing a valid model context length.");
         long bytes=0;
         foreach(string part in parts)bytes=checked(bytes+new FileInfo(part).Length);
-        return new(parts[0],parts.AsReadOnly(),bytes,(int)context);
+        return new(parts[0],parts.AsReadOnly(),bytes,(int)context){Architecture=first.Architecture};
     }
 
     static Header ReadHeader(string path)

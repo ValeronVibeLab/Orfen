@@ -20,6 +20,9 @@
     <Setter Property="BorderThickness" Value="{x:Static local:UiLayout.StandardBorderThickness}"/>
     <Setter Property="ClipToBounds" Value="True"/>
   </Style>
+  <Style x:Key="OrfenSettingsWindowFrameStyle" TargetType="Border" BasedOn="{StaticResource OrfenWindowFrameStyle}">
+    <Setter Property="BorderThickness" Value="0"/>
+  </Style>
   <Style x:Key="OrfenTitleBarStyle" TargetType="Border">
     <Setter Property="Background" Value="{StaticResource AuxiliaryHeader}"/>
     <Setter Property="BorderBrush" Value="{StaticResource DialogSeparator}"/>

@@ -31,19 +31,24 @@
     </Style.Triggers>
   </Style>
   <Style x:Key="MonitoringModeStyle" TargetType="RadioButton" BasedOn="{StaticResource OrfenToggleBaseStyle}">
-    <Setter Property="Template" Value="{StaticResource OrfenModeToggleTemplate}"/>
     <Setter Property="Height" Value="{x:Static local:UiLayout.ButtonHeight}"/>
     <Setter Property="Width" Value="112"/>
-    <Setter Property="Tag" Value="{StaticResource IndicatorFillBrush666666}"/>
-    <Setter Property="Foreground" Value="{StaticResource TextBrushBEBEBE}"/>
+    <Setter Property="Foreground" Value="{StaticResource TextBrushB8B8C0}"/>
     <Setter Property="FocusVisualStyle" Value="{StaticResource MonitoringFocusStyle}"/>
-    <Style.Triggers>
-      <Trigger Property="IsChecked" Value="True">
-        <Setter Property="Background" Value="{StaticResource SurfaceBrush352F43}"/>
-        <Setter Property="Foreground" Value="{StaticResource TextBrushE0E0E0}"/>
-        <Setter Property="Tag" Value="{StaticResource AccentBrush}"/>
-      </Trigger>
-    </Style.Triggers>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="RadioButton">
+        <Grid Margin="0,0,3,0" Background="Transparent">
+          <Border x:Name="Chrome" Margin="0,2,0,0" Background="{StaticResource SurfaceBrush20202A}" CornerRadius="6,6,0,0">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+        </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="#29292F"/></Trigger>
+          <Trigger Property="IsChecked" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush352F43}"/><Setter Property="Foreground" Value="{StaticResource TextBrushE0E0E0}"/></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{StaticResource TextBrush707070}"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
   </Style>
   <Style x:Key="MonitoringOptionsStyle" TargetType="CheckBox" BasedOn="{StaticResource OrfenToggleBaseStyle}">
     <Setter Property="Template" Value="{StaticResource OrfenModeToggleTemplate}"/>
@@ -59,39 +64,8 @@
       </Trigger>
     </Style.Triggers>
   </Style>
-  <Style x:Key="MonitoringTabStyle" TargetType="TabItem" BasedOn="{StaticResource OrfenTabItemStyle}">
-    <Setter Property="Height" Value="{x:Static local:UiLayout.ButtonHeight}"/>
-    <Setter Property="Padding" Value="12,0"/>
-    <Setter Property="FocusVisualStyle" Value="{StaticResource MonitoringFocusStyle}"/>
-    <Setter Property="Template"><Setter.Value>
-      <ControlTemplate TargetType="TabItem">
-        <Grid Background="Transparent">
-          <Border x:Name="Chrome" Background="{StaticResource SurfaceBrush20202A}" CornerRadius="5"
-                  Padding="{TemplateBinding Padding}" Margin="0,0,3,0">
-            <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center"
-                              TextElement.Foreground="{TemplateBinding Foreground}" RecognizesAccessKey="True"/>
-          </Border>
-          <Border x:Name="Accent" Height="2" Margin="4,0,7,0" VerticalAlignment="Bottom"
-                  Background="{StaticResource AccentBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
-        </Grid>
-        <ControlTemplate.Triggers>
-          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush2C2B36}"/></Trigger>
-          <Trigger Property="IsSelected" Value="True">
-            <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush352F43}"/>
-            <Setter TargetName="Accent" Property="Visibility" Value="Visible"/>
-            <Setter Property="Foreground" Value="{StaticResource TextBrushE0E0E0}"/>
-          </Trigger>
-          <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{StaticResource TextBrush909090}"/><Setter TargetName="Accent" Property="Visibility" Value="Collapsed"/></Trigger>
-        </ControlTemplate.Triggers>
-      </ControlTemplate>
-    </Setter.Value></Setter>
-  </Style>
-  <Style x:Key="MonitoringCompactTabStyle" TargetType="TabItem" BasedOn="{StaticResource MonitoringTabStyle}">
-    <Setter Property="Height" Value="{x:Static local:UiLayout.ToggleHeight}"/>
-    <Setter Property="Padding" Value="8,0"/>
-    <Setter Property="MinWidth" Value="56"/>
-    <Setter Property="FontSize" Value="{x:Static local:UiTypography.Control}"/>
-  </Style>
+  <Style x:Key="MonitoringTabStyle" TargetType="TabItem" BasedOn="{StaticResource OrfenTabItemStyle}"/>
+  <Style x:Key="MonitoringCompactTabStyle" TargetType="TabItem" BasedOn="{StaticResource OrfenTabItemStyle}"/>
   <DataTemplate x:Key="MonitoringArchiveChoiceTemplate">
     <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" VerticalAlignment="Center"/>
   </DataTemplate>
@@ -128,10 +102,84 @@
     <Setter Property="Margin" Value="{x:Static local:UiLayout.HorizontalInset}"/>
     <Setter Property="IsIndeterminate" Value="False"/>
   </Style>
+  <Style x:Key="MonitoringStaticHeader" TargetType="DataGridColumnHeader">
+    <Setter Property="Foreground" Value="{StaticResource TextBrushD0D0D0}"/>
+    <Setter Property="FontSize" Value="{x:Static local:UiTypography.Control}"/>
+    <Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/>
+    <Setter Property="Padding" Value="{StaticResource OrfenTableCellPadding}"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="DataGridColumnHeader">
+        <Border Background="Transparent" BorderBrush="Transparent" BorderThickness="0" Padding="{TemplateBinding Padding}">
+          <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Left"/>
+        </Border>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="MonitoringStaticRow" TargetType="DataGridRow">
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Foreground" Value="{StaticResource TextBrushC8C8C8}"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="DataGridRow">
+        <DataGridCellsPresenter ItemsPanel="{TemplateBinding ItemsPanel}"/>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="MonitoringStaticCell" TargetType="DataGridCell">
+    <Setter Property="Foreground" Value="{StaticResource TextBrushC8C8C8}"/>
+    <Setter Property="Padding" Value="{StaticResource OrfenTableCellPadding}"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="DataGridCell">
+        <Border Background="Transparent" BorderBrush="Transparent" BorderThickness="0" Padding="{TemplateBinding Padding}">
+          <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Stretch"/>
+        </Border>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="MonitoringStaticTable" TargetType="DataGrid" BasedOn="{StaticResource OrfenDataGridStyle}">
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="RowBackground" Value="Transparent"/>
+    <Setter Property="AlternatingRowBackground" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="ColumnHeaderStyle" Value="{StaticResource MonitoringStaticHeader}"/>
+    <Setter Property="RowStyle" Value="{StaticResource MonitoringStaticRow}"/>
+    <Setter Property="CellStyle" Value="{StaticResource MonitoringStaticCell}"/>
+    <Setter Property="IsReadOnly" Value="True"/>
+    <Setter Property="IsHitTestVisible" Value="False"/>
+    <Setter Property="Focusable" Value="False"/>
+    <Setter Property="IsTabStop" Value="False"/>
+    <Setter Property="EnableRowVirtualization" Value="False"/>
+    <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled"/>
+    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+  </Style>
+  <Style x:Key="MonitoringDiagnosticRow" TargetType="DataGridRow" BasedOn="{StaticResource OrfenTableRowStyle}">
+    <Setter Property="Background" Value="Transparent"/>
+  </Style>
+  <Style x:Key="MonitoringDiagnosticTable" TargetType="DataGrid" BasedOn="{StaticResource OrfenDataGridStyle}">
+    <Setter Property="Background" Value="{StaticResource ModelMessageBackground}"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="RowBackground" Value="Transparent"/>
+    <Setter Property="AlternatingRowBackground" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="ColumnHeaderStyle" Value="{StaticResource MonitoringStaticHeader}"/>
+    <Setter Property="RowStyle" Value="{StaticResource MonitoringDiagnosticRow}"/>
+    <Setter Property="CellStyle" Value="{StaticResource MonitoringStaticCell}"/>
+  </Style>
+  <Style x:Key="MonitoringDetailText" TargetType="TextBox">
+    <Setter Property="Background" Value="{StaticResource ModelMessageBackground}"/>
+    <Setter Property="Foreground" Value="{StaticResource TextBrushC8C8C8}"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="TextBox">
+        <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+          <ScrollViewer x:Name="PART_ContentHost" Background="Transparent" BorderThickness="0"
+                        VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"/>
+        </Border>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
   <Style x:Key="MonitoringCard" TargetType="Border">
-    <Setter Property="Background" Value="{StaticResource SurfaceBrush17171E}"/>
-    <Setter Property="CornerRadius" Value="5"/>
-    <Setter Property="Padding" Value="{x:Static local:UiLayout.AuxiliaryPanelPadding}"/>
+    <Setter Property="Background" Value="{StaticResource ModelMessageBackground}"/>
+    <Setter Property="CornerRadius" Value="{x:Static local:UiLayout.InformationCardCorners}"/>
+    <Setter Property="Padding" Value="{x:Static local:UiLayout.PanelPadding}"/>
     <Setter Property="Margin" Value="{x:Static local:UiLayout.AuxiliarySectionSpacing}"/>
   </Style>
 </ResourceDictionary>

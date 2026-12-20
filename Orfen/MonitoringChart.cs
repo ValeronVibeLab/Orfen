@@ -48,7 +48,7 @@ internal sealed class MonitorChart : FrameworkElement
     };
     void PrepareSummary()
     {
-        if(TryFindResource("OrfenDataGridStyle") is Style tableStyle)SummaryTable.Style=tableStyle;
+        if(TryFindResource("MonitoringStaticTable") is Style tableStyle)SummaryTable.Style=tableStyle;
         if(SummaryTable.Columns.Count!=0)return;
         void Column(string header,string path,bool numeric,double width)
         {

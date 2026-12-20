@@ -1,5 +1,22 @@
+using System.Text.Json;
 using System.Text;
 using Orfen;
+
+if (args.Contains("--working-context")) { await WorkingContextChecks.Run(); return 0; }
+if (args.Contains("--history-limit")) { await HistoryLimitChecks.Run(); return 0; }
+if (args.Contains("--clean-mode-live")) { CleanModeChecks.CheckLive(); return 0; }
+if (args.Contains("--clean-mode")) { await CleanModeChecks.Run(); return 0; }
+if (args.Contains("--stage-one")) { StageOneChecks.Unit(); return 0; }
+if (args.Length == 2 && args[0] == "--api-budget-replay") { ResponsesChecks.ReplayBudget(args[1]); return 0; }
+if (args.Contains("--operation-state")) { OperationStateChecks(); return 0; }
+if (args.Contains("--process-diagnostic")) { ProcessDiagnosticChecks(); return 0; }
+if (args.Length == 2 && args[0] == "--process-presentation-replay") { ProcessPresentationReplay(args[1]); return 0; }
+if (args.Contains("--process-presentation")) { ProcessPresentationChecks(); return 0; }
+if (args.Length == 2 && args[0] == "--file-presentation-replay") { FilePresentationReplay(args[1]); return 0; }
+if (args.Contains("--file-presentation")) { FilePresentationChecks(); return 0; }
+if (args.Length == 2 && args[0] == "--navigation-replay") { NavigationReplay(args[1]); return 0; }
+if (args.Contains("--navigation-presentation")) { NavigationPresentationChecks(); return 0; }
+if (args.Contains("--api-responses")) { await ResponsesChecks.Run(); return 0; }
 
 if(Environment.GetEnvironmentVariable("ORFEN_THINKING_REAL")=="1")
 {
@@ -880,4 +897,320 @@ static void EfficiencyHistory()
     var history=new[]{new ChatMessage("user","task"),new ChatMessage("activity","progress"){AgentIteration=1},new ChatMessage("assistant","done")};
     var result=InstructionComposer.FullDevelopmentHistory(history,true,"same","same");
     True(result.Count==3&&!result.Any(m=>m.role=="activity")&&result[0].content.Split("same").Length==2,"history or instruction duplication");
+}
+
+static void NavigationPresentationChecks()
+{
+    WithLaboratory((root,history)=>
+    {
+        Directory.CreateDirectory(root);
+        var workspace=new LaboratoryWorkspace(root,history);
+        JsonElement Args(object value)=>System.Text.Json.JsonSerializer.SerializeToElement(value);
+        void Check(bool condition,string message){if(!condition)throw new Exception(message);}
+        var empty=workspace.Execute("list_files",Args(new {path="."}));
+        var emptyView=System.Text.Json.Nodes.JsonNode.Parse(ToolModelPresentation.Format("list_files",empty))!;
+        Check(emptyView["base_directory"]!.GetValue<string>()=="." && emptyView["workspace_root"]==null,"empty root");
+        Directory.CreateDirectory(Path.Combine(root,"empty"));
+        var emptyFolder=workspace.Execute("list_files",Args(new {path="empty"}));
+        var emptyFolderView=System.Text.Json.Nodes.JsonNode.Parse(ToolModelPresentation.Format("list_files",emptyFolder))!;
+        Check(emptyFolderView["items"]!.AsArray().Count==0,"empty directory");
+        var nested=Path.Combine(root,"Папка с пробелами");Directory.CreateDirectory(nested);
+        File.WriteAllText(Path.Combine(nested,"файл.txt"),"alpha " + root + "\\literal\\path");
+        File.WriteAllText(Path.Combine(nested,"second.txt"),"alpha second "+root);
+        foreach(var name in new[]{"list_files","find_files","search_text"})
+        {
+            object args=name=="list_files"?(object)new {path="Папка с пробелами",limit=1}:name=="find_files"?new {path="Папка с пробелами",pattern="*.txt",limit=1}:new {path="Папка с пробелами",query="alpha",limit=1};
+            var result=workspace.Execute(name,Args(args));
+            Check(!result.IsError,name+" failed");
+            var original=System.Text.Json.Nodes.JsonNode.Parse(result.Text)!;
+            var view=System.Text.Json.Nodes.JsonNode.Parse(ToolModelPresentation.Format(name,result))!;
+            Check(original["workspace_root"]!=null && view["workspace_root"]==null,"root disclosure");
+            Check(view["base_directory"]!.GetValue<string>()=="Папка с пробелами","base directory");
+            foreach(var key in new[]{"items","offset","has_more","next_offset","scan_limited","path_basis"})
+                Check(System.Text.Json.Nodes.JsonNode.DeepEquals(original[key],view[key]),name+" changed "+key);
+            Check(view["has_more"]!.GetValue<bool>() && view["next_offset"]!.GetValue<int>()==1,"pagination");
+            if(name=="search_text")Check(view["items"]![0]!.GetValue<string>().Contains(root),"matched text was modified");
+        }
+        var outside=Path.GetFullPath(Path.Combine(root,"..","outside.txt"));
+        var outsidePage=System.Text.Json.JsonSerializer.Serialize(new {workspace_root=root,base_directory=Path.GetDirectoryName(outside),path_basis="workspace_root",items=new[]{Path.GetRelativePath(root,outside)},offset=0,has_more=false,scan_limited=false});
+        var outsideView=System.Text.Json.Nodes.JsonNode.Parse(ToolModelPresentation.Format("find_files",new LaboratoryToolResult(outsidePage,".")))!;
+        Check(outsideView["items"]![0]!.GetValue<string>()==outside && Path.IsPathFullyQualified(outsideView["base_directory"]!.GetValue<string>()),"outside path");
+        var error=new LaboratoryToolResult("ERROR: access denied",".",IsError:true);
+        Check(ToolModelPresentation.Format("search_text",error)==error.Text,"error changed");
+    });
+    Console.WriteLine("Navigation presentation checks passed.");
+}
+
+
+static void OperationStateChecks()
+{
+    WithLaboratory((root,history)=>
+    {
+        var workspace=new LaboratoryWorkspace(root,history);
+        void Check(bool value,string label){if(!value)throw new Exception(label);}
+        LaboratoryToolResult Call(string name,object args)=>workspace.Execute(name,JsonSerializer.SerializeToElement(args));
+        void Verify(string name,LaboratoryToolResult result,bool? changed,bool error,string detail)
+        {
+            string view=ToolModelPresentation.Format(name,result,root);
+            Check(result.StateChanged==changed&&result.IsError==error&&view.Contains(detail),name+" state or detail");
+            if(error&&changed is null)Check(view.Contains("STATE_CHANGED: unknown"),"unknown state missing");
+            if(error&&changed==false)Check(view.Contains("STATE_CHANGED: false")||view.Contains("file unchanged"),"unchanged state missing");
+            workspace.RecordOperation(new LaboratoryOperation{Actor="Orfen",Tool=name,Status=result.Status??result.Outcome.ToString(),
+                Outcome=result.Outcome.ToString(),StateChanged=result.StateChanged,Result=result.Text,IsError=result.IsError,ExitCode=result.ExitCode});
+            Check(workspace.Operations.Last().StateChanged==changed,"log state");
+            Console.WriteLine($"{name}: outcome={result.Outcome}, changed={changed?.ToString()??"unknown"}, error={error}");
+        }
+        Verify("write_file",Call("write_file",new{path="a.txt",content="alpha\nrepeat\nrepeat\n"}),true,false,"OK: file created");
+        var overwrite=Call("write_file",new{path="a.txt",content="different"});
+        Verify("write_file",overwrite,false,true,"use replace_text or replace_file");
+        Check(overwrite.Outcome==LaboratoryToolOutcome.AlreadyExists,"overwrite status");
+        Verify("replace_text",Call("replace_text",new{path="a.txt",old_text="missing",new_text="x"}),false,true,"count=0");
+        var multiple=Call("replace_text",new{path="a.txt",old_text="repeat",new_text="x"});
+        Verify("replace_text",multiple,false,true,"Match lines: 2, 3");
+        var range=Call("replace_text",new{path="a.txt",start_line=1,end_line=1,expected_text="wrong",new_text="x"});
+        Verify("replace_text",range,false,true,"Actual range:\nalpha");
+        Verify("replace_file",Call("replace_file",new{path="a.txt",content="alpha\nrepeat\nrepeat\n"}),false,false,"no changes made");
+        Verify("replace_text",Call("replace_text",new{path="a.txt",old_text="alpha",new_text="beta"}),true,false,"OK: one fragment replaced");
+        var runner=new LaboratoryProcessRunner(root);
+        var denied=runner.RunAsync(JsonSerializer.SerializeToElement(new{executable="python",arguments=new[]{"-c","print('never')"}}),
+            (_,_)=>Task.FromResult(false),CancellationToken.None).GetAwaiter().GetResult();
+        Verify("run_process",denied,false,true,"EXECUTION_DENIED");
+        var process=runner.RunAsync(JsonSerializer.SerializeToElement(new{executable="python",arguments=new[]{"-c",
+            "from pathlib import Path; Path('changed.txt').write_text('changed'); raise SystemExit(7)"}}),
+            null,CancellationToken.None,true).GetAwaiter().GetResult();
+        Check(File.Exists(Path.Combine(root,"changed.txt"))&&process.ExitCode==7,"synthetic process did not change file");
+        Verify("run_process",process,null,true,"EXIT_CODE: 7");
+        var confirmed=process with{StateChanged=true};
+        Verify("run_process",confirmed,true,true,"STATE_CHANGED: true");
+        var taskObserver=new LaboratoryTaskObserver();taskObserver.Observe(confirmed);
+        var evidence=new AgentEvidenceObserver();evidence.Observe(Guid.NewGuid(),"run_process",confirmed);
+        Check(taskObserver.ConfirmedChanges==1&&evidence.Facts.Any(f=>f.Type=="state_change"),"failed operation with confirmed change");
+        Check(File.ReadAllText(Path.Combine(root,"a.txt")).StartsWith("beta"),"file content");
+        runner.StopAll();
+    });
+    Console.WriteLine("Operation state checks passed.");
+}
+
+static void ProcessDiagnosticChecks()
+{
+    string root=Path.GetFullPath(Path.Combine(Path.GetTempPath(),"Orfen workspace"));
+    string exe=Path.Combine(Path.GetPathRoot(root)!,"external","python.exe");
+    void Check(bool value,string label){if(!value)throw new Exception(label);}
+    LaboratoryToolResult Make(string status,int? code,string stdout,string stderr,string? prefix=null)
+    {
+        string raw=(prefix is null?"":prefix+"\r\n")+"COMMAND: python test\r\nRESOLVED_EXECUTABLE: "+exe+
+            "\r\nWORKING_DIRECTORY: "+root+"\r\nSTATUS: "+status+"\r\nEXIT_CODE: "+(code?.ToString()??"not available")+
+            "\r\nDURATION_MS: 1012\r\nSTDOUT:\r\n"+stdout+"\r\nSTDERR:\r\n"+stderr;
+        return new(raw,"python test",IsError:status!="Succeeded",Status:status)
+        {ResolvedPath=exe,WorkingDirectory=root,ExitCode=code,StandardOutput=stdout,StandardError=stderr,ExecutionDurationMilliseconds=1012};
+    }
+    string View(LaboratoryToolResult result)
+    {
+        string text=ToolModelPresentation.Format("run_process",result,root);
+        return ToolModelPresentation.AddProcessDiagnostic(text,new(text,text.Length,false),result);
+    }
+    string trace="Traceback (most recent call last):\n  File \"test.py\", line 2\nValueError: bad input\n";
+    var failed=Make("Failed",1,"",trace);
+    string view=View(failed);
+    Check(view.Contains(trace)&&!view.Contains("[Process diagnostic:")&&!view.Contains("\nERROR: Failed"),"traceback duplicates");
+    Check(view.Contains("STATUS: Failed")&&view.Contains("EXIT_CODE: 1"),"failure status");
+    string noStderr=View(Make("Failed",7,"",""));
+    Check(noStderr.Contains("STATUS: Failed")&&noStderr.Contains("EXIT_CODE: 7"),"exit without stderr");
+    var launch=Make("NotFound",null,"","","LAUNCH_ERROR: Win32Exception: missing executable");
+    Check(View(launch).Contains("LAUNCH_ERROR: Win32Exception: missing executable"),"launch cause");
+    string timeout=View(Make("TimedOut",null,"","","TIMEOUT: процесс остановлен через 1 с."));
+    Check(timeout.Contains("STATUS: TimedOut")&&timeout.Contains("TIMEOUT_SECONDS: 1")&&
+        timeout.Contains("DURATION_MS: 1012")&&timeout.Contains("PROCESS_STATE: stopped")&&!timeout.Contains("TIMEOUT:"),"timeout");
+    string full=ToolModelPresentation.Format("run_process",failed,root);
+    int cut=full.IndexOf("STDERR:\n",StringComparison.Ordinal)+"STDERR:\n".Length+8;
+    var partial=new ToolResultDelivery.Delivery("[Неполный результат]\n"+full[..cut],full.Length,true);
+    string partialView=ToolModelPresentation.AddProcessDiagnostic(full,partial,failed);
+    Check(partialView.Contains("[Process diagnostic: ValueError: bad input]"),"partial stderr evidence");
+    string warning="Warning: deprecated option\n";
+    string success=View(Make("Succeeded",0,"ok\n",warning));
+    Check(success.Contains(warning)&&success.Contains("ok\n"),"warning");
+    string contradictory=View(Make("Succeeded",0,"","ValueError: bad input\n"));
+    Check(contradictory.Contains("Process returned 0 but stderr reports an error")&&contradictory.Contains("ValueError"),"additional diagnostic");
+    Console.WriteLine("Process diagnostic checks passed.");
+    Console.WriteLine("Traceback: diagnostic + STDERR + ERROR: Failed -> STDERR (unchanged traceback), STATUS, EXIT_CODE.");
+    Console.WriteLine("Timeout: TIMEOUT prefix -> STATUS, TIMEOUT_SECONDS, DURATION_MS, PROCESS_STATE.");
+    Console.WriteLine("Partial STDERR: diagnostic retained. Launch cause and warnings retained.");
+}
+
+static void ProcessPresentationChecks()
+{
+    string root=Path.GetFullPath(Path.Combine(Path.GetTempPath(),"Orfen workspace"));
+    string cwd=Path.Combine(root,"папка"), exe=Path.Combine(Path.GetPathRoot(root)!,"external","python.exe");
+    string stdout="STDOUT:\nCWD: "+root+"\n", stderr="Traceback:\nValueError: "+root+"\n";
+    string raw="TIMEOUT: stopped\r\nCOMMAND: python test\r\nRESOLVED_EXECUTABLE: "+exe+
+        "\r\nWORKING_DIRECTORY: "+cwd+"\r\nSTATUS: TimedOut\r\nSTDOUT:\r\n"+stdout+"\r\nSTDERR:\r\n"+stderr;
+    var result=new LaboratoryToolResult(raw,"python test",IsError:true,Status:"TimedOut")
+        {ResolvedPath=exe,WorkingDirectory=cwd,StandardOutput=stdout,StandardError=stderr};
+    void Check(bool value,string label){if(!value)throw new Exception(label);}
+    string view=ToolModelPresentation.Format("run_process",result,root);
+    Check(view.Contains("TIMEOUT: stopped")&&view.Contains("STATUS: TimedOut")&&view.Contains("CWD: папка"),"timeout or cwd");
+    Check(view.Contains("EXECUTABLE: "+exe)&&view.Contains(stdout)&&view.Contains(stderr),"external path or streams");
+    Check(result.Text==raw,"raw changed");
+    Check(ToolModelPresentation.Format("run_process",result with{WorkingDirectory=root},root).Contains("CWD: ."),"root");
+    Check(ToolModelPresentation.Format("run_process",result with{WorkingDirectory=Path.GetDirectoryName(root)},root)
+        .Contains("CWD: "+Path.GetDirectoryName(root)),"external cwd");
+    string python="PROJECT: "+root+"\nENVIRONMENT: "+Path.Combine(root,".venv")+
+        "\nINTERPRETER: "+Path.Combine(root,".venv","Scripts","python.exe")+"\n"+raw;
+    string pyView=ToolModelPresentation.Format("python_environment",result with{Text=python,WorkingDirectory=root},root);
+    Check(pyView.Contains("ENVIRONMENT: .venv")&&pyView.Contains("INTERPRETER: .venv")&&!pyView.Contains("PROJECT:"),"python metadata");
+    string discovery="ENV_FOUND: "+Path.Combine(root,".venv")+"; declared_version=3.12; interpreter="+
+        Path.Combine(root,".venv","Scripts","python.exe")+"; interpreter_exists=True\n"+python;
+    Check(ToolModelPresentation.Format("python_environment",result with{Text=discovery,WorkingDirectory=root},root)
+        .Contains("ENV_FOUND: .venv; declared_version=3.12; interpreter="),"discovery");
+    string help=ToolModelPresentation.Format("tool_help",result with{Text="HELP_FOR: python\n"+raw},root);
+    Check(help.Contains("HELP_FOR: python")&&help.Contains(stderr),"help");
+    foreach(string tool in new[]{"process_status","process_output","process_stdin","stop_process","run_process"})
+    {
+        var compact=new LaboratoryToolResult("PID: 123\nSTATUS: Exited\nEXIT_CODE: 7","123");
+        Check(ToolModelPresentation.Format(tool,compact,root)==compact.Text,tool);
+    }
+    var denied=new LaboratoryToolResult("EXECUTION_DENIED: user declined","python",IsError:true);
+    Check(ToolModelPresentation.Format("run_process",denied,root).EndsWith(denied.Text),"denial");
+    Console.WriteLine("Process presentation checks passed.");
+}
+
+static void ProcessPresentationReplay(string path)
+{
+    var names=new HashSet<string>{"run_process","process_status","process_output","process_stdin","stop_process","tool_help","python_environment"};
+    int totalBefore=0,totalAfter=0,count=0;
+    foreach(var line in File.ReadLines(path))
+    {
+        using var doc=JsonDocument.Parse(line);var row=doc.RootElement;
+        if(row.GetProperty("kind").GetString()!="tool-result")continue;
+        var data=row.GetProperty("data");string name=data.GetProperty("Name").GetString()!;
+        if(!names.Contains(name))continue;
+        var result=JsonSerializer.Deserialize<LaboratoryToolResult>(data.GetProperty("result").GetRawText())!;
+        string? cwd=result.WorkingDirectory,root=null;
+        if(cwd is not null)
+        {
+            string marker=Path.DirectorySeparatorChar+"Projects"+Path.DirectorySeparatorChar+"Default";
+            int i=cwd.IndexOf(marker,StringComparison.OrdinalIgnoreCase);
+            if(i>=0)root=cwd[..(i+marker.Length)];
+        }
+        // Reproduce the previous model formatter for the same recorded result.
+        string before=result.Text;
+        if(name=="python_environment")
+        {
+            var oldLines=before.Split('\n');int output=Array.FindIndex(oldLines,l=>l.TrimEnd('\r')=="STDOUT:");
+            if(output>=0)before=string.Join("\n",oldLines.Take(output).Where(l=>!l.StartsWith("STDOUT_FILE:",StringComparison.Ordinal)&&!l.StartsWith("STDERR_FILE:",StringComparison.Ordinal)&&!l.StartsWith("COMMAND:",StringComparison.Ordinal)&&!l.StartsWith("DURATION_MS:",StringComparison.Ordinal)).Concat(oldLines.Skip(output)));
+        }
+        else if(name=="run_process"&&(result.StandardOutput!=null||result.StandardError!=null))
+        {
+            var lines=new List<string>{"STATUS: "+(result.Status??result.Outcome.ToString())};
+            if(result.StateChanged is { } changed)lines.Add("STATE_CHANGED: "+changed.ToString().ToLowerInvariant());
+            if(result.ResolvedPath is { } exe)lines.Add("EXECUTABLE: "+exe);
+            if(result.WorkingDirectory is { } dir)lines.Add("CWD: "+dir);
+            if(result.ExitCode is { } code)lines.Add("EXIT_CODE: "+code);
+            if(result.TestSummary is { Status: not TestRunStatus.Unknown } tests)
+                lines.Add($"TESTS: {tests.Status}; total={tests.Total}; passed={tests.Passed}; failed={tests.Failed}"+(result.ExitCode==0&&tests.Status==TestRunStatus.Failed?"; WARNING: exit code 0 contradicts failed tests":""));
+            if(!string.IsNullOrEmpty(result.StandardOutput))lines.Add("STDOUT:\n"+result.StandardOutput);
+            if(!string.IsNullOrEmpty(result.StandardError))lines.Add("STDERR:\n"+result.StandardError);
+            if(result.IsError)lines.Add("ERROR: "+result.Status);
+            before=string.Join("\n",lines);
+        }
+        string after=ToolModelPresentation.Format(name,result,root);
+        int b=Encoding.UTF8.GetByteCount(before),a=Encoding.UTF8.GetByteCount(after);
+        totalBefore+=b;totalAfter+=a;count++;
+        Console.WriteLine($"{name}: UTF8 {b} -> {a}");
+    }
+    Console.WriteLine($"Total {count}: UTF8 {totalBefore} -> {totalAfter}");
+}
+
+static void FilePresentationChecks()
+{
+    WithLaboratory((root,history)=>
+    {
+        var ws=new LaboratoryWorkspace(root,history);
+        LaboratoryToolResult Call(string name,object args)=>ws.Execute(name,JsonSerializer.SerializeToElement(args));
+        string View(string name,LaboratoryToolResult result)=>ToolModelPresentation.Format(name,result,root);
+        void Check(bool value,string label){if(!value)throw new Exception(label);}
+        string folder="Папка с пробелами", file=folder+"/заметки.txt";
+        var dir=Call("create_directory",new{path=folder});
+        Check(View("create_directory",dir).EndsWith("PATH: "+folder),"directory path");
+        var write=Call("write_file",new{path=file,content="alpha "+root});
+        Check(View("write_file",write).EndsWith("PATH: "+Path.Combine(folder,"заметки.txt")) && write.Text.Contains(root),"write path or raw result");
+        var unchanged=Call("replace_file",new{path=file,content="alpha "+root});
+        Check(View("replace_file",unchanged).Contains("no changes made"),"unchanged");
+        var mismatch=Call("replace_text",new{path=file,start_line=1,end_line=1,expected_text="wrong",new_text=""});
+        Check(View("replace_text",mismatch)==mismatch.Text && mismatch.Text.Contains("Actual range:") && mismatch.Text.Contains(root),"diagnostic content");
+        var replace=Call("replace_text",new{path=file,old_text="alpha",new_text="beta"});
+        Check(View("replace_text",replace).StartsWith("OK: one fragment replaced\nPATH: "),"replace");
+        var copied=Call("copy_path",new{source_path=file,destination_path="copy.txt"});
+        Check(View("copy_path",copied).Contains("SOURCE: "+Path.Combine(folder,"заметки.txt")+"\nDESTINATION: copy.txt"),"copy paths");
+        var moved=Call("move_path",new{source_path="copy.txt",destination_path="moved.txt"});
+        Check(View("move_path",moved).EndsWith("SOURCE: copy.txt\nDESTINATION: moved.txt"),"move paths");
+        var deleted=Call("delete_file",new{path="moved.txt"});
+        Check(View("delete_file",deleted).EndsWith("PATH: moved.txt"),"delete file");
+        var removed=Call("delete_directory",new{path=folder});
+        Check(View("delete_directory",removed).EndsWith("PATH: "+folder),"delete directory");
+        string outside=Path.GetFullPath(Path.Combine(root,"..","external.txt"));
+        var external=new LaboratoryToolResult("OK: file created\nPATH: "+outside,"external"){ResolvedPath=outside};
+        Check(View("write_file",external).EndsWith("PATH: "+outside),"external absolute");
+        var content=new LaboratoryToolResult("ERROR: Actual range:\nPATH: "+root,".",IsError:true){ResolvedPath=root};
+        Check(View("replace_text",content).EndsWith(content.Text),"error content");
+    });
+    Console.WriteLine("File presentation checks passed.");
+}
+
+static void FilePresentationReplay(string path)
+{
+    var names=new HashSet<string>{"write_file","replace_text","replace_file","create_directory","delete_file","delete_directory","copy_path","move_path"};
+    int totalBefore=0,totalAfter=0,count=0;
+    foreach(var line in File.ReadLines(path))
+    {
+        using var doc=JsonDocument.Parse(line);
+        var row=doc.RootElement;
+        if(row.GetProperty("kind").GetString()!="tool-result")continue;
+        var data=row.GetProperty("data"); string name=data.GetProperty("Name").GetString()!;
+        if(!names.Contains(name))continue;
+        var raw=data.GetProperty("result");string text=raw.GetProperty("Text").GetString()!;
+        string target=raw.TryGetProperty("Target",out var t)?t.GetString()??".":".";
+        string? resolved=raw.TryGetProperty("ResolvedPath",out var r)&&r.ValueKind==JsonValueKind.String?r.GetString():null;
+        bool error=raw.TryGetProperty("IsError",out var e)&&e.ValueKind==JsonValueKind.True;
+        string root=Path.GetDirectoryName(Path.GetFullPath(path))!;
+        // Historical suffixes identify the workspace via the recorded target.
+        if(resolved is not null && Path.IsPathFullyQualified(resolved) && !Path.IsPathRooted(target))
+        {
+            string[] parts=target.Replace('\\','/').Split('/',StringSplitOptions.RemoveEmptyEntries);
+            root=resolved;
+            foreach(var part in parts)if(part!=".")root=Path.GetDirectoryName(root)??root;
+        }
+        var result=new LaboratoryToolResult(text,target,IsError:error){ResolvedPath=resolved};
+        string view=ToolModelPresentation.Format(name,result,root);
+        int before=Encoding.UTF8.GetByteCount(text),after=Encoding.UTF8.GetByteCount(view);
+        totalBefore+=before;totalAfter+=after;count++;
+        Console.WriteLine($"{name}: UTF8 {before} -> {after}");
+    }
+    Console.WriteLine($"Total {count}: UTF8 {totalBefore} -> {totalAfter}");
+}
+
+static void NavigationReplay(string path)
+{
+    foreach(var line in File.ReadLines(path))
+    {
+        using var doc=JsonDocument.Parse(line);
+        var row=doc.RootElement;
+        if(row.GetProperty("kind").GetString()!="tool-result")continue;
+        var data=row.GetProperty("data");
+        string name=data.GetProperty("Name").GetString()!;
+        if(name is not ("list_files" or "find_files" or "search_text"))continue;
+        string raw=data.GetProperty("result").GetProperty("Text").GetString()!;
+        var old=System.Text.Json.Nodes.JsonNode.Parse(raw);
+        if(old is not System.Text.Json.Nodes.JsonObject page || page["workspace_root"] is null)continue;
+        string root=page["workspace_root"]!.GetValue<string>();
+        page.Remove("inspected");page.Remove("excluded");page.Remove("returned");
+        if(page["note"] is null)page.Remove("note");
+        if(page["next_offset"] is null)page.Remove("next_offset");
+        string before=page.ToJsonString(ToolResultDelivery.TextJson);
+        string after=ToolModelPresentation.Format(name,new LaboratoryToolResult(raw,"."));
+        string Redact(string value)=>value.Replace(root.Replace("\\","\\\\"),"<workspace>").Replace(root,"<workspace>");
+        Console.WriteLine($"{name}: chars {before.Length} -> {after.Length}; UTF8 {Encoding.UTF8.GetByteCount(before)} -> {Encoding.UTF8.GetByteCount(after)}");
+        Console.WriteLine("BEFORE "+Redact(before));
+        Console.WriteLine("AFTER  "+Redact(after));
+    }
 }

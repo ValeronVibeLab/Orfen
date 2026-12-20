@@ -13,7 +13,7 @@ public sealed class ReflectivePlan
         if(Modules?.WorkingMemory!=true)return "ERROR: working memory is disabled";
         string? section=args.TryGetProperty("section",out var sec)?sec.GetString():null;
         string? id=args.TryGetProperty("id",out var key)?key.GetString():null;
-        if(section==null)return EncodeRead(Document)??"{}";
+        if(section==null)return EncodeRead(ModelDocument())??"{}";
         if(!Modules.Sections.GetValueOrDefault(section))return "ERROR: section is disabled";
         string storage=section.ToLowerInvariant().Replace(' ','_');
         if(storage=="next_action")return EncodeRead(Document?[storage])??"null";
@@ -54,6 +54,10 @@ public sealed class ReflectivePlan
         id=string.IsNullOrWhiteSpace(id)?Guid.NewGuid().ToString("N"):id;
         string storage=section.ToLowerInvariant().Replace(' ','_');
         var copy=Document?.DeepClone().AsObject()??new JsonObject();
+        // Enabled structured sections must exist when Accept validates the document.
+        foreach (var required in new[] { "Progress", "Completion Criteria" })
+            if (Modules.Sections.GetValueOrDefault(required))
+                copy[required.ToLowerInvariant().Replace(' ','_')] ??= new JsonArray();
         if(storage=="next_action")
         {
             if(!hasText)return "ERROR: Next Action requires text";
@@ -82,10 +86,17 @@ public sealed class ReflectivePlan
         return Encode(new{status=created?"created":"updated",id,section});
     }
     public static IReadOnlyList<object> MemoryTools()=>new object[]{
-        new{type="function",function=new{name="memory_read",description="Читает индекс, раздел или запись общей памяти.",parameters=new{type="object",properties=new{section=new{type="string"},id=new{type="string"}},additionalProperties=false}}},
-        new{type="function",function=new{name="memory_write",description="Создаёт или обновляет запись общей памяти. Укажи section (Project или Tools, по умолчанию Project), необязательный id, затем text или field и value.",parameters=new{type="object",properties=new{section=new{type="string"},id=new{type="string"},text=new{type="string"},field=new{type="string"},value=new{}},additionalProperties=false}}}
+        new{type="function",function=new{name="memory_read",description="Читает рабочую память активной задачи или указанной задачи этого чата, целиком, по разделу или записи.",parameters=new{type="object",properties=new{section=new{type="string",description="Project, Tools, Progress или Completion Criteria."},id=new{type="string"},task_id=new{type="string",description="Optional task ID in the current chat."}},additionalProperties=false}}},
+        new{type="function",function=new{name="memory_write",description="По необходимости создаёт или обновляет запись активной задачи в разделе рабочей памяти: Project, Tools, Progress или Completion Criteria. Укажи section, необязательный id, затем text или field и value. По умолчанию Project.",parameters=new{type="object",properties=new{section=new{type="string",description="Project — существенные сведения о проекте; Tools — полезные особенности применения инструментов, не журнал вызовов; Progress — актуальное состояние задачи (status: Pending, InProgress, Completed, Failed, Blocked); Completion Criteria — требования и условия завершения (status: Pending, Verified, Blocked; для Blocked нужен reason)."},id=new{type="string"},text=new{type="string"},field=new{type="string"},value=new{}},additionalProperties=false}}}
     };
     public string Plan {get;private set;}="";
+    JsonObject ModelDocument()
+    {
+        var copy=Document?.DeepClone().AsObject()??new JsonObject();
+        copy.Remove("operational");
+        return copy;
+    }
+    internal string ModelPlan=>string.IsNullOrEmpty(Plan)?"":ModelDocument().ToJsonString(Relaxed);
     public int Version {get;private set;}
     public int WorkOperations {get;set;}
     public int Iterations {get;set;}
@@ -125,11 +136,28 @@ public sealed class ReflectivePlan
     public object Evidence()=>evidence.Select(x=>new{id=x.Key,success=x.Value}).ToArray();
     public int RecordOperation(bool success){int id=evidence.Count+1;evidence[id]=success;return id;}
     public void RecordMessage(object message)=>messages.Add(JsonSerializer.SerializeToElement(message));
+    static JsonElement MessageForModel(JsonElement message)
+    {
+        // Keep the stored transport message intact. History search returns a readable view.
+        var copy=JsonNode.Parse(message.GetRawText());
+        void RemoveTransportFields(JsonNode? node)
+        {
+            if(node is JsonObject obj)
+            {
+                obj.Remove("_responses_output");
+                obj.Remove("encrypted_content");
+                foreach(var child in obj.ToArray())RemoveTransportFields(child.Value);
+            }
+            else if(node is JsonArray array)foreach(var child in array)RemoveTransportFields(child);
+        }
+        RemoveTransportFields(copy);
+        return JsonSerializer.SerializeToElement(copy);
+    }
     public string ReadMessages(JsonElement args)
     {
         int start=args.TryGetProperty("message_start",out var a)&&a.TryGetInt32(out int n)?Math.Clamp(n,1,messages.Count+1):1;
         int limit=args.TryGetProperty("limit",out var b)&&b.TryGetInt32(out int l)?Math.Clamp(l,1,20):5;
-        var page=messages.Skip(start-1).Take(limit).Select((m,i)=>new{number=start+i,message=m}).ToArray();
+        var page=messages.Skip(start-1).Take(limit).Select((m,i)=>new{number=start+i,message=MessageForModel(m)}).ToArray();
         return Encode(new{messages=page,total=messages.Count,next_start=start+page.Length<=messages.Count?(int?)(start+page.Length):null});
     }
     public void Accept(string plan)
@@ -184,7 +212,6 @@ public sealed class ReflectivePlan
                 }
                 if(section=="completion_criteria"&&status=="Blocked"&&string.IsNullOrWhiteSpace(entry?["reason"]?.GetValue<string>()))throw new FormatException("Blocked criterion requires reason.");
             }
-            if(section=="completion_criteria"&&Modules?.CompletionCriteria!=false&&entries.Count==0)throw new FormatException("At least one completion criterion is required.");
             if(Document?[section] is JsonArray old)
                 foreach(var prior in old)
                 {
@@ -201,6 +228,9 @@ public sealed class ReflectivePlan
         if(Modules!=null)
             foreach(var key in next.Select(x=>x.Key).ToArray())
                 if(!Modules.Sections.GetValueOrDefault(key.Replace('_',' ')))next.Remove(key);
+        // Keep legacy data opaque in existing documents without exposing it to the model.
+        next.Remove("operational");
+        if(Document?["operational"] is { } legacy)next["operational"]=legacy.DeepClone();
         Document=next;Plan=next.ToJsonString(new JsonSerializerOptions{Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping});Version++;Pending=false;
     }
     public static object Changes(string previous,string current)
@@ -219,6 +249,25 @@ public sealed class ReflectivePlan
             }
         }
         return changes;
+    }
+    // Replace only the document; message history and operation evidence belong to the running dialogue.
+    internal void RestoreDocument(string? document,int version=0)
+    {
+        var validated=new ReflectivePlan{Modules=Modules};
+        if(!string.IsNullOrEmpty(document))
+        {
+            validated.Accept(document);
+            var original=JsonNode.Parse(document) as JsonObject;
+            if(original?["operational"] is { } legacy && validated.Document!=null)
+            {
+                validated.Document["operational"]=legacy.DeepClone();
+                validated.Plan=validated.Document.ToJsonString(Relaxed);
+            }
+        }
+        Document=validated.Document;
+        Plan=validated.Plan;
+        Version=document==null?0:Math.Max(1,version);
+        Pending=Document==null;
     }
     public static string Encode(object? value)=>JsonSerializer.Serialize(value,new JsonSerializerOptions{Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping});
     public const string WorkInstruction="Выполняй задачу пользователя по рабочему плану. Выбери следующее действие инструментом или дай итоговый ответ после проверки результата. История доступна через history_search. Учитывай ошибки и отличай подтверждённые сведения от предположений.";

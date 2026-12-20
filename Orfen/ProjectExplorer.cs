@@ -39,7 +39,7 @@ internal sealed class ProjectExplorer(string root,Func<string,string?> exclusion
         bool more=items.Length>limit;
         return new{base_directory=root,workspace_root=workspaceRoot,path_basis="workspace_root",
             items=items.Take(limit),offset,returned=Math.Min(items.Length,limit),
-            has_more=more||ScanLimited,next_offset=more?offset+limit:(int?)null,
+            has_more=more,next_offset=more?offset+limit:(int?)null,
             scan_limited=ScanLimited,inspected=Inspected,excluded=Excluded,
             note=ScanLimited?"Scan limit reached; narrow the directory or filter.":null};
     }

@@ -5,7 +5,7 @@ public enum MemoryWriteMode { Off, OnRequest, Automatic }
 public sealed class AgentModuleSettings
 {
     public bool MemoryRead {get;set;}=true;
-    public MemoryWriteMode MemoryWrite {get;set;}=MemoryWriteMode.OnRequest;
+    public MemoryWriteMode MemoryWrite {get;set;}=MemoryWriteMode.Automatic;
     public static bool IsExplicitMemoryRequest(string? text)
     {
         if(string.IsNullOrWhiteSpace(text))return false;
@@ -16,7 +16,7 @@ public sealed class AgentModuleSettings
     }
     public bool CanWrite(bool authorized)=>MemoryWrite==MemoryWriteMode.Automatic||(MemoryWrite==MemoryWriteMode.OnRequest&&authorized);
     public bool CommentActions {get;set;}=true;
-    public bool InitialAnalysis {get;set;}=true;
+    public bool InitialAnalysis {get;set;}=false;
     public bool PeriodicAnalysis {get;set;}
     public int AnalysisInterval {get;set;}=10;
     public bool TaskObservation {get;set;}=true;
@@ -39,7 +39,7 @@ public sealed class AgentEvidenceObserver
         void Add(string type,string value,string confirmation,string[]? contradictions=null)
             =>facts.Add(new(type,value,tool,id,confirmation,contradictions??[]));
         Add("operation",tool,result.IsError?"Failed":"Observed");
-        if(result.StateChanged==true&&!result.IsError)
+        if(result.StateChanged==true)
             Add("state_change",result.ResolvedPath??result.Target,"Confirmed");
         if(result.ExitCode is int code)
             Add("exit_code",code.ToString(),"Observed",
@@ -58,7 +58,7 @@ public sealed class LaboratoryTaskObserver
     public void Observe(LaboratoryToolResult result)
     {
         Operations++;
-        if(!result.IsError&&result.StateChanged==true)ConfirmedChanges++;
+        if(result.StateChanged==true)ConfirmedChanges++;
         if(result.TestSummary is {Status: not TestRunStatus.Unknown and not TestRunStatus.NotApplicable})TestRuns++;
         if(result.IsError||result.TestSummary?.Status==TestRunStatus.Failed)Errors++;
     }
