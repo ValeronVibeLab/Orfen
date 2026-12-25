@@ -12,25 +12,18 @@ public partial class LaboratoryPanel : System.Windows.Controls.UserControl
     LaboratoryAgent? agent;LaboratoryWorkspace? workspace;int observedOperationCount;bool synchronizingModes;
     public string ModelTitle { get; set; }="Не загружена";
     public event Action<bool>? ToolsModeChanged;
-    public event Action<bool>? CleanModeChanged;
     bool cleanModeActive;
     public void SetCleanModeState(bool clean, bool busy)
     {
-        synchronizingModes=true;
         cleanModeActive=clean;
-        CleanModeToggle.IsChecked=clean;
-        CleanModeToggle.IsEnabled=!busy;
         ToolsModeToggle.IsEnabled=!clean&&!busy;
-        synchronizingModes=false;
-    }
-    void CleanModeToggle_Changed(object sender,RoutedEventArgs e)
-    {
-        if(!synchronizingModes)CleanModeChanged?.Invoke(CleanModeToggle.IsChecked==true);
     }
     public event Action<bool>? FullAccessChanged;
 
     public event Action<string>? WorkspacePathChanged;
     public event Action<bool>? WorkspaceRestrictionChanged;
+    public event Action? MonitoringRequested;
+    public event Action? LogsRequested;
 
     internal void RefreshEnvironment()
     {
@@ -63,12 +56,12 @@ public partial class LaboratoryPanel : System.Windows.Controls.UserControl
     public void ApplyLanguage()
     {
         MonitoringButton.Content=AppText.Pick("Мониторинг","Monitoring");
+        LogsButton.Content=AppText.Pick("Логи","Logs");
         ContextModeLabel.Text=AppText.Pick("Контекст","Context");
 
         OpenContextFolderButton.Content=AppText.Pick("Запросы и ответы","Requests and responses");
         OpenContextFolderButton.ToolTip=AppText.Pick("Открыть архив запросов и ответов модели","Open the model request and response archive");
         DevelopmentTitle.Text=AppText.Pick("Разработка","Development");
-        CleanModeToggle.Content=AppText.Pick("Чистый режим","Clean Mode");
         AgentModeCaption.Text=AppText.Pick("Модульный агент","Modular agent");
         WorkspaceLabel.Text=AppText.Pick("Рабочая папка","Workspace folder");
         ChooseWorkspaceButton.Content=AppText.Pick("Обзор…","Browse…");
@@ -81,7 +74,7 @@ public partial class LaboratoryPanel : System.Windows.Controls.UserControl
         OpenProjectFolderButton.ToolTip=AppText.Pick("Открыть рабочую папку проекта разработки","Open development workspace folder");
         System.Windows.Automation.AutomationProperties.SetName(OpenProjectFolderButton,AppText.Pick("Открыть папку","Open folder"));
         ClearHistoryButton.Content=AppText.Pick("Очистить журнал","Clear log");
-        ClearHistoryButton.ToolTip=AppText.Pick("Очищает отображаемый журнал действий. Сохранённые данные не удаляются.","Clears the displayed action log. Saved data is not deleted");
+        ClearHistoryButton.ToolTip=AppText.Pick("Скрывает текущие записи журнала, в том числе после перезапуска. Архив операций сохраняется.","Hides current log entries across restarts. The operation archive is retained.");
         CopyMenuButton.Content=AppText.Pick("⧉  Копировать  ▾","⧉  Copy  ▾");
         CopySelectedMenuItem.Header=AppText.Pick("Копировать выбранное действие","Copy selected action");
         CopyLatestMenuItem.Header=AppText.Pick("Копировать действия последнего запроса","Copy latest request actions");
@@ -110,8 +103,11 @@ public partial class LaboratoryPanel : System.Windows.Controls.UserControl
     }
     void Monitoring_Click(object sender,RoutedEventArgs e)
     {
-        var window=new MonitoringWindow(agent?.LastMetrics,()=>agent?.LastMetrics){Owner=Window.GetWindow(this)};
-        window.Show();
+        MonitoringRequested?.Invoke();
+    }
+    void Logs_Click(object sender,RoutedEventArgs e)
+    {
+        LogsRequested?.Invoke();
     }
     public void ApplyStartupContext(string? mode,bool inspector)=>ContextInspector.Enabled=inspector;
     public string CurrentContextMode=>"ModularFullHistory";
@@ -132,7 +128,7 @@ public partial class LaboratoryPanel : System.Windows.Controls.UserControl
     public void SetToolsActive(bool active)
     {
         TaskTitle.Foreground=OrfenPalette.Get(active?"TextBrushFFFFFF":"TextBrush8C8C8C");
-        if(currentMetrics==null)IdlePhase();DevelopmentTitle.Foreground=OrfenPalette.Get(active?"DevelopmentHighlightBrush":"TextBrush8C8C8C");
+        if(currentMetrics==null)IdlePhase();DevelopmentTitle.Foreground=OrfenPalette.Get("DevelopmentHighlightBrush");
     }
     void ToolsModeToggle_Changed(object sender,RoutedEventArgs e){if(synchronizingModes)return;SetToolsActive(ToolsModeToggle.IsChecked==true);ToolsModeChanged?.Invoke(ToolsModeToggle.IsChecked==true);}
     void FullAccessToggle_Changed(object sender,RoutedEventArgs e){if(synchronizingModes)return;FullAccessChanged?.Invoke(FullAccessToggle.IsChecked==true);}
@@ -156,11 +152,12 @@ public partial class LaboratoryPanel : System.Windows.Controls.UserControl
         if(workspace==null)return;
         if(!OrfenDialog.Confirm(Window.GetWindow(this),AppText.Pick("Журнал разработки","Development log"),
             AppText.Pick("Очистить журнал?","Clear log?"),
-            AppText.Pick("Отображаемые события будут убраны из текущего журнала. Сохранённая история и файлы проекта останутся.","Displayed events will be removed from the current log. Saved history and project files will be kept."),
+            AppText.Pick("Текущие записи исчезнут из панели и после перезапуска. Архив операций и файлы проекта останутся.","Current entries will stay hidden after restart. The operation archive and project files will be kept."),
             AppText.Pick("Очистить","Clear"),AppText.Pick("Отмена","Cancel")))return;
-        workspace.ClearDisplayedOperations();
+        try{workspace.ClearDisplayedOperations();}
+        catch(Exception error){OrfenDialog.Show(Window.GetWindow(this),AppText.Pick("Журнал разработки","Development log"),AppText.Pick("Не удалось очистить журнал","Could not clear the log"),error.Message,OrfenDialogKind.Error);return;}
         JournalList.SelectedItem=null;
-        OperationDetails.Text=AppText.Pick("Список очищен только в текущем окне. Сохранённая история и файлы проекта не удалены.","List cleared in this window only. Saved history and project files are kept.");
+        OperationDetails.Text=AppText.Pick("Панель очищена. Архив операций и файлы проекта сохранены.","The panel is clear. The operation archive and project files are retained.");
     }
     void Refresh(bool followLatest=false)
     {

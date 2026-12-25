@@ -2,6 +2,7 @@ using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -14,8 +15,52 @@ public static class ContextInspector
     public static bool Enabled { get; set; }
     internal static string? TestDirectory { get; set; }
     public static string DirectoryPath => TestDirectory??Path.Combine(OrfenData.ProfileRoot,"Diagnostics","ContextInspector");
+    internal static ContextComponent ReadLatestRequest()
+    {
+        try
+        {
+            if(!Directory.Exists(DirectoryPath))return new("snapshot",null,"No diagnostic snapshot");
+            var file=Directory.EnumerateFiles(DirectoryPath,"request.json",SearchOption.AllDirectories)
+                .OrderByDescending(File.GetLastWriteTimeUtc).ThenByDescending(p=>p,StringComparer.Ordinal).FirstOrDefault();
+            if(file==null)return new("snapshot",null,"No diagnostic snapshot");
+            using var json=JsonDocument.Parse(File.ReadAllText(file));
+            var data=json.RootElement.GetProperty("data");
+            if(data.TryGetProperty("utf8_body",out var body)&&body.ValueKind==JsonValueKind.String)
+                return new("snapshot",body.GetString());
+            if(data.TryGetProperty("json",out var redacted)&&redacted.ValueKind is not JsonValueKind.Null)
+                return new("snapshot",redacted.GetRawText());
+            return new("snapshot",null,"Snapshot body unavailable");
+        }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException)
+        {return new("snapshot",null,"Diagnostic snapshot unavailable");}
+    }
     public static void Clear() { if(Directory.Exists(DirectoryPath)) Directory.Delete(DirectoryPath,true); TaskMonitor.ResetSnapshotQuota(); }
-    internal static readonly JsonSerializerOptions Options=new(){WriteIndented=true};
+    // Keep diagnostic JSON readable in the log while still serializing valid JSON.
+    // Sanitize() is applied before the same options are used for persisted/live events.
+    internal static readonly JsonSerializerOptions Options=new(){WriteIndented=true,Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
+    internal static string SerializeReadableJson(JsonNode? node)
+    {
+        using var document=JsonDocument.Parse(node?.ToJsonString()??"null");
+        static object? Convert(JsonElement item)=>item.ValueKind switch
+        {
+            JsonValueKind.Object=>item.EnumerateObject().ToDictionary(p=>p.Name,p=>Convert(p.Value)),
+            JsonValueKind.Array=>item.EnumerateArray().Select(Convert).ToArray(),
+            JsonValueKind.String=>item.GetString(),
+            JsonValueKind.Number=>item.TryGetInt64(out long integer)?integer:item.TryGetDecimal(out decimal number)?number:item.GetDouble(),
+            JsonValueKind.True=>true,
+            JsonValueKind.False=>false,
+            _=>null
+        };
+        string json=JsonSerializer.Serialize(Convert(document.RootElement),Options);
+        // System.Text.Json intentionally escapes supplementary-plane characters even
+        // with UnsafeRelaxedJsonEscaping. Decode only genuine JSON surrogate-pair escapes.
+        return Regex.Replace(json,@"(?<!\\)\\u([dD][89aAbB][0-9a-fA-F]{2})\\u([dD][cCdDeEfF][0-9a-fA-F]{2})",match=>
+        {
+            char high=(char)System.Convert.ToInt32(match.Groups[1].Value,16);
+            char low=(char)System.Convert.ToInt32(match.Groups[2].Value,16);
+            return char.ConvertFromUtf32(char.ConvertToUtf32(high,low));
+        });
+    }
     static readonly Regex Credentials=new(@"(?i)\b(?:sk-[a-z0-9_-]{12,}|Bearer\s+[a-z0-9._~+/-]{8,}=*)",RegexOptions.Compiled);
     static readonly Regex Assignments=new(@"(?i)(\b(?:OPENAI_API_KEY|API_KEY|ACCESS_TOKEN|PASSWORD|SECRET)\s*[=:]\s*[""']?)[^\s""',;]+",RegexOptions.Compiled);
     internal static (JsonNode? Node,bool Masked) Sanitize(object? value)
@@ -44,7 +89,7 @@ public static class ContextInspector
         // Tool arguments are frequently JSON encoded inside a JSON string.
         if(s.TrimStart().StartsWith('{'))
         {
-            try { var parsed=JsonNode.Parse(s);if(parsed is JsonObject){var (clean,masked)=Sanitize(parsed);if(masked)return clean!.ToJsonString();} } catch(JsonException){}
+            try { var parsed=JsonNode.Parse(s);if(parsed is JsonObject){var (clean,masked)=Sanitize(parsed);if(masked)return SerializeReadableJson(clean);} } catch(JsonException){}
         }
         return Assignments.Replace(Credentials.Replace(s,"[REDACTED]"),"$1[REDACTED]");
     }

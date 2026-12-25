@@ -13,6 +13,7 @@ internal static class AppText
         string.Equals(title, "New chat", StringComparison.Ordinal);
 
     public static string UserSender => Pick("Вы:", "You:");
+    public static string UserLabel => Pick("Вы", "You");
     public static string ModelSender => Pick("Модель:", "Model:");
     public static string DefaultModelLabel => Pick("Модель", "Model");
     public static string NotLoaded => Pick("Не загружена", "Not loaded");

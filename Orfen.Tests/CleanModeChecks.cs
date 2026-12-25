@@ -36,7 +36,7 @@ static class CleanModeChecks
             ("temperature",0,2,0.05),("topP",0,1,0.01),("minP",0,1,0.01),
             ("repeat",0,2,0.01),("frequency",-2,2,0.1),("presence",-2,2,0.1) })
         {
-            var range=ControlPanelWindow.GenerationSliderRange(key);
+            var range=ControlPanelView.GenerationSliderRange(key);
             if(range!=(min,max,step))throw new InvalidOperationException("Slider range: "+key);
         }
         var precise=new ModelProfile { Temperature=0.733, TopP=0.923 };

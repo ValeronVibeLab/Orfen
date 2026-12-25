@@ -8,7 +8,7 @@
           <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" TextElement.Foreground="{TemplateBinding Foreground}"/>
          </Border>
          <ControlTemplate.Triggers>
-          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush25232F}"/><Setter Property="Foreground" Value="{StaticResource TextBrushD0D0D0}"/></Trigger>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush29292F}"/><Setter Property="Foreground" Value="{StaticResource NeutralHeadingBrush}"/></Trigger>
           <Trigger Property="IsSelected" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource ModelMessageBackground}"/><Setter Property="Foreground" Value="{StaticResource TextBrushE0E0E0}"/></Trigger>
           <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{StaticResource TextBrush707070}"/></Trigger>
          </ControlTemplate.Triggers>
@@ -42,8 +42,8 @@
   <Grid x:Name="TitleGrid" SizeChanged="FitHeader">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-<ToggleButton Grid.Column="1" x:Name="CleanModeToggle" Content="Чистый режим" Style="{StaticResource CleanModeControlStyle}" Checked="CleanModeToggle_Changed" Unchecked="CleanModeToggle_Changed"/>
-<TextBlock  x:Name="DevelopmentTitle" VerticalAlignment="Center" Text="Разработка" FontSize="{x:Static local:UiTypography.DevelopmentTitle}" FontWeight="{x:Static local:UiTypography.Strong}" Foreground="{StaticResource TextBrush8C8C8C}"/>
+
+<TextBlock  x:Name="DevelopmentTitle" VerticalAlignment="Center" Text="Разработка" FontSize="{x:Static local:UiTypography.DevelopmentTitle}" FontWeight="{x:Static local:UiTypography.Strong}" Foreground="{StaticResource DevelopmentHighlightBrush}"/>
   </Grid>
   <DockPanel Margin="0,6,0,6">
 <TextBlock Visibility="Collapsed" x:Name="WorkspaceLabel" Text="Рабочая папка" Margin="0,8,0,3" Foreground="{StaticResource TextBrushC8C8C8}"/><Button x:Name="OpenProjectFolderButton" DockPanel.Dock="Left" Width="32" Height="32" MinWidth="0" Padding="0" Margin="0,0,8,0" Click="OpenProjectFolder_Click" ToolTip="Открыть папку" AutomationProperties.Name="Открыть папку"><Path Width="18" Height="18" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M 2,5 L 8,5 L 10,7 L 17,7 L 17,15 L 2,15 Z"/></Button><Button Width="88" MinWidth="0" Margin="8,0,0,0" DockPanel.Dock="Right" x:Name="ChooseWorkspaceButton" Content="Обзор…" Click="ChooseWorkspace_Click"/><Border Height="32" Background="{StaticResource SurfaceBrush171720}" Padding="8,0" VerticalAlignment="Center"><TextBlock x:Name="WorkspacePathBox" Style="{StaticResource OrfenPathTextStyle}" Foreground="{StaticResource TextBrushD0D0D0}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/></Border>
@@ -58,21 +58,22 @@
   </StackPanel>
 
  </StackPanel>
- <Border x:Name="DetailsBorder" Grid.Row="1" BorderThickness="0" CornerRadius="5" Padding="8,6" Height="{x:Static local:UiLayout.TaskSummaryHeight}" Margin="0,0,0,8" Background="{StaticResource InputBrush}" SizeChanged="TaskSummarySizeChanged">
+ <Border x:Name="DetailsBorder" Grid.Row="1" BorderThickness="0" CornerRadius="5" Padding="8,6" Margin="0,0,0,8" Background="{StaticResource InputBrush}">
   <Grid>
-   <Grid.RowDefinitions><RowDefinition x:Name="SummaryTitleRow" Height="20"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-   <Grid x:Name="SummaryTop" Grid.ColumnSpan="2">
+   <Grid.RowDefinitions><RowDefinition x:Name="SummaryTitleRow" Height="20"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <Grid x:Name="SummaryTop">
     <TextBlock Name="TaskTitle" Text="ЗАДАЧА" TextAlignment="Center" Margin="88,0" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource TextBrush8C8C8C}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
     <TextBlock x:Name="Clock" Width="88" HorizontalAlignment="Right" TextAlignment="Right" Typography.NumeralAlignment="Tabular"/>
    </Grid>
-   <StackPanel Grid.Row="1" VerticalAlignment="Center" Margin="0,0,8,0">
-    <TextBlock x:Name="Phase" FontSize="16" Foreground="{StaticResource TextBrush8C8C8C}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
-    <TextBlock x:Name="LiveMetricsText" Margin="0,2,0,0" FontSize="11" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+   <StackPanel Grid.Row="1">
+    <Border Background="{StaticResource SurfaceBrush1D1D26}" CornerRadius="3" Padding="6,1">
+     <TextBlock x:Name="Phase" FontFamily="{StaticResource OrfenFont}" FontSize="{x:Static local:UiTypography.Body}" FontWeight="Normal" Foreground="{StaticResource TextBrush8C8C8C}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+    </Border>
+    <TextBlock x:Name="LiveMetricsText" Margin="0,1,0,0" FontSize="{x:Static local:UiTypography.Technical}" FontWeight="Normal" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
    </StackPanel>
-   <StackPanel x:Name="SummaryActions" Grid.Row="1" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+   <StackPanel x:Name="SummaryActions" Grid.Row="2" Margin="0,4,0,0" Orientation="Horizontal" HorizontalAlignment="Right">
     <Button x:Name="Events" Width="88" Height="26" Margin="0" Click="ToggleEvents"/>
-    <Button Style="{StaticResource ClearJournalButtonStyle}" Width="146" Height="26" MinWidth="0" x:Name="ClearHistoryButton" Content="Очистить журнал" Margin="{x:Static local:UiLayout.HorizontalActionGap}" Click="ClearDisplayedHistory_Click"/>
+    <Button Style="{StaticResource ClearJournalButtonStyle}" Foreground="{StaticResource TextBrushC79B68}" Width="146" Height="26" MinWidth="0" x:Name="ClearHistoryButton" Content="Очистить журнал" Margin="{x:Static local:UiLayout.HorizontalActionGap}" Click="ClearDisplayedHistory_Click"/>
    </StackPanel>
   </Grid>
  </Border>
@@ -85,22 +86,22 @@
    </TabControl>
    <ListBox Name="Feed" Background="Transparent" IsSynchronizedWithCurrentItem="False" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.CanContentScroll="True" ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
 
-    <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem" BasedOn="{StaticResource OrfenListItemStyle}"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="0"/>
+    <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem" BasedOn="{StaticResource OrfenListItemStyle}"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="8,0"/><Setter Property="Margin" Value="0,0,0,3"/><Setter Property="Background" Value="{StaticResource SurfaceBrush1D1D26}"/>
        <Setter Property="Template" Value="{StaticResource JournalItemTemplate}"/>
       </Style></ListBox.ItemContainerStyle>
     <ListBox.ItemTemplate><DataTemplate>
      <StackPanel>
-      <Grid Height="{x:Static local:UiLayout.OperationRowHeight}" Margin="6,0">
+      <Grid Height="{x:Static local:UiLayout.OperationRowHeight}">
        <Grid.ColumnDefinitions><ColumnDefinition Width="17"/><ColumnDefinition Width="*"/><ColumnDefinition Width="72"/><ColumnDefinition Width="24"/></Grid.ColumnDefinitions>
        <Ellipse Width="9" Height="9" Fill="{Binding Ink}" HorizontalAlignment="Left"/>
        <StackPanel Grid.Column="1" VerticalAlignment="Center">
-        <TextBlock Text="{Binding Heading}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" ToolTip="{Binding Heading}"/>
-        <TextBlock Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextBrushAFAFAF}" FontSize="11"/>
+        <TextBlock Text="{Binding Heading}" TextTrimming="CharacterEllipsis" FontSize="{x:Static local:UiTypography.Label}" FontWeight="Medium" ToolTip="{Binding Heading}"/>
+        <TextBlock Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextBrushAFAFAF}" FontSize="{x:Static local:UiTypography.Technical}" FontWeight="Normal"/>
        </StackPanel>
-       <TextBlock Grid.Column="2" Text="{Binding Elapsed}" TextAlignment="Right" VerticalAlignment="Center"/>
+       <TextBlock Grid.Column="2" Text="{Binding Elapsed}" TextAlignment="Right" VerticalAlignment="Center" FontSize="{x:Static local:UiTypography.Technical}" FontWeight="Normal"/>
        <TextBlock Grid.Column="3" Text="⌄" HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Grid>
-      <StackPanel Margin="23,0,0,6">
+      <StackPanel Margin="17,0,0,6">
        <StackPanel.Style><Style TargetType="StackPanel"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers>
         <DataTrigger Binding="{Binding IsSelected,RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
        </Style.Triggers></Style></StackPanel.Style>
@@ -121,7 +122,7 @@
   <Grid><TextBlock Visibility="Collapsed" x:Name="ContextModeLabel" Text="Контекст" Foreground="{StaticResource TextBrushC8C8C8}" VerticalAlignment="Center" Margin="{x:Static local:UiLayout.ControlMargin}"/><Border x:Name="AgentModeCaptionFrame" Height="{x:Static local:UiLayout.ButtonHeight}" Margin="0,0,8,0" Background="{StaticResource SurfaceBrush101016}" CornerRadius="{x:Static local:UiLayout.ButtonCorners}" Padding="8,0">
   <TextBlock x:Name="AgentModeCaption" Text="Модульный агент" Foreground="{StaticResource TextBrushBEBEBE}" FontSize="{x:Static local:UiTypography.Control}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" HorizontalAlignment="Center" VerticalAlignment="Center" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
  </Border></Grid>
-  <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"><Button Width="104" MinWidth="0" Margin="0,0,8,0" Style="{StaticResource WorkspaceActionButton}"  x:Name="MonitoringButton" Content="Мониторинг" Click="Monitoring_Click"/><Button Width="176" MinWidth="0" Margin="0" Style="{StaticResource WorkspaceActionButton}" x:Name="OpenContextFolderButton" Content="Запросы и ответы" ToolTip="Открыть архив запросов и ответов модели" Click="OpenContextFolder_Click"/>
+  <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"><Button Width="104" MinWidth="0" Margin="0,0,8,0" Style="{StaticResource WorkspaceActionButton}"  x:Name="MonitoringButton" Content="Мониторинг" Click="Monitoring_Click"/><Button Width="72" MinWidth="0" Margin="0,0,8,0" Style="{StaticResource WorkspaceActionButton}" x:Name="LogsButton" Content="Логи" Click="Logs_Click"/><Button Width="176" MinWidth="0" Margin="0" Style="{StaticResource WorkspaceActionButton}" x:Name="OpenContextFolderButton" Content="Запросы и ответы" ToolTip="Открыть архив запросов и ответов модели" Click="OpenContextFolder_Click"/>
  </StackPanel>
  </Grid>
  <Grid x:Name="Raw" SizeChanged="FitRaw" PreviewKeyDown="RawKey" Grid.RowSpan="4" Background="{StaticResource PanelBrush}" Visibility="Collapsed">

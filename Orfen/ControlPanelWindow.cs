@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.IO;
+using System.Windows.Documents;
 using Button = System.Windows.Controls.Button;
 using Orientation = System.Windows.Controls.Orientation;
 using HorizontalAlignment = System.Windows.HorizontalAlignment;
@@ -8,6 +9,7 @@ using TabControl = System.Windows.Controls.TabControl;
 using CheckBox = System.Windows.Controls.CheckBox;
 using TextBox = System.Windows.Controls.TextBox;
 using ComboBox = System.Windows.Controls.ComboBox;
+using ListBox = System.Windows.Controls.ListBox;
 
 namespace Orfen;
 
@@ -87,8 +89,9 @@ internal sealed record ModelPanelInfo(
 
 internal sealed record ContextPanelInfo(string Maximum, string Configured, string Generation,
     string Source, bool HistoryEnabled, string HistoryDescription, string GlobalInstructions, string ChatInstructions);
+internal sealed record MemoryPanelInfo(ChatSession? Chat,string ArchiveRoot);
 
-internal sealed class ControlPanelWindow : Window
+internal sealed class ControlPanelView : System.Windows.Controls.UserControl
 {
     internal int ApiWorkingContextLimit {get;private set;}=8192;
     internal int GgufWorkingContextLimit {get;private set;}=32768;
@@ -101,9 +104,12 @@ internal sealed class ControlPanelWindow : Window
     internal AgentModuleSettings Modules { get; }
     internal bool InspectorEnabled { get; private set; }
     internal bool ApplyAgentSettings { get; private set; }
+    internal bool CleanMode { get; private set; }
     internal AgentExecutionOptions ExecutionOptions { get; private set; }
-    readonly AgentExecutionOptions executionOriginal;
+    AgentExecutionOptions executionOriginal;
+    AgentModuleSettings moduleOriginal=new();
     readonly Action refreshEnvironment;
+    readonly Func<IReadOnlyDictionary<string,ContextComponent>>? contextComponents;
     TextBox? iterationBox, secondsBox, preparationBox;
     TabItem? agentTab;
     internal ModelProfile? LoadProfile { get; private set; }
@@ -118,11 +124,11 @@ internal sealed class ControlPanelWindow : Window
          !LoadProfile.StopSequences.SequenceEqual(loadOriginal.StopSequences));
     internal int CloudMaxTokens { get; private set; }
     internal bool CloudMaxChanged => CloudMaxTokens != initialCloudMaxTokens;
-    readonly int initialCloudMaxTokens;
+    int initialCloudMaxTokens;
     internal string? CloudEffort { get; private set; }
     internal bool CloudEffortChanged => CloudEffort != initialCloudEffort;
-    readonly string? initialCloudEffort;
-    readonly ModelProfile? loadOriginal;
+    string? initialCloudEffort;
+    ModelProfile? loadOriginal;
     readonly Dictionary<string, TextBox> generationFields = new();
     CheckBox? thinkingBox;
     ComboBox? effortBox;
@@ -132,16 +138,81 @@ internal sealed class ControlPanelWindow : Window
     internal string GlobalInstructions => globalInstructionsBox?.Text ?? "";
     internal string ChatInstructions => chatInstructionsBox?.Text ?? "";
     TextBox? globalInstructionsBox, chatInstructionsBox;
+    ListBox? contextComponentList;
+    ListBox? memoryComponentList;
+    ListBox? experimentalComponentList;
+    TextBox? workingMemoryBox;
+    Guid? workingMemoryTaskId;
+    string originalWorkingMemory="";
+    Guid? originalWorkingMemoryTaskId;
+    internal bool WorkingMemoryChanged=>workingMemoryBox!=null&&
+        (workingMemoryBox.Text!=originalWorkingMemory||workingMemoryTaskId!=originalWorkingMemoryTaskId);
+    internal Guid? WorkingMemoryTaskId=>workingMemoryTaskId;
+    internal string WorkingMemoryDocument=>workingMemoryBox?.Text??"";
+    readonly Dictionary<string,string> instructionDrafts;
+    Dictionary<string,string> originalInstructionDrafts;
+    string originalGlobalInstructions,originalChatInstructions;
+    bool originalCleanMode,originalInspectorEnabled,originalRemoveMarkdown,originalRemoveEmoji;
+    bool originalLocalFullHistory;
+    int originalHistoryTokenLimit,originalApiWorkingContextLimit,originalGgufWorkingContextLimit;
+    internal IReadOnlyDictionary<string,string> InstructionTemplates=>instructionDrafts;
+    internal bool InstructionsDirty=>GlobalInstructions!=originalGlobalInstructions||ChatInstructions!=originalChatInstructions||
+        instructionDrafts.Count!=originalInstructionDrafts.Count||instructionDrafts.Any(x=>!originalInstructionDrafts.TryGetValue(x.Key,out var value)||value!=x.Value);
+    internal bool HasUnsavedChanges=>InstructionsDirty||ProfileChanged||CloudMaxChanged||CloudEffortChanged||CleanMode!=originalCleanMode||
+        InspectorEnabled!=originalInspectorEnabled||RemoveMarkdown!=originalRemoveMarkdown||RemoveEmoji!=originalRemoveEmoji||
+        LocalFullHistory!=originalLocalFullHistory||HistoryTokenLimit!=originalHistoryTokenLimit||
+        ApiWorkingContextLimit!=originalApiWorkingContextLimit||GgufWorkingContextLimit!=originalGgufWorkingContextLimit||
+        ExecutionOptions!=executionOriginal||!SameModules(Modules,moduleOriginal)||WorkingMemoryChanged;
+    internal Func<bool>? ConfirmDiscardInstructions {get;set;}
+    internal event Action<string>? ActionRequested;
+    internal TabControl Tabs=>tabs;
+    internal TextBlock LoadError=>loadError!;
     internal bool RemoveMarkdown { get; private set; }
     internal bool RemoveEmoji { get; private set; }
     internal Action? SaveVoiceSettings { get; set; }
+    internal bool ConfirmClose()
+    {
+        if(!HasUnsavedChanges)return true;
+        if(ConfirmDiscardInstructions!=null)return ConfirmDiscardInstructions();
+        var owner=Window.GetWindow(this)??System.Windows.Application.Current.MainWindow;
+        return OrfenDialog.Confirm(owner,AppText.Pick("Несохранённые изменения","Unsaved changes"),
+            AppText.Pick("Закрыть настройки без сохранения?","Close settings without applying changes?"),
+            AppText.Pick("Изменения не применены. Закрыть настройки?","Some changes have not been applied. Close settings?"),
+            AppText.Pick("Закрыть без сохранения","Discard and close"),AppText.Pick("Продолжить редактирование","Keep editing"));
+    }
+    internal void AcceptChanges()
+    {
+        originalGlobalInstructions=GlobalInstructions;originalChatInstructions=ChatInstructions;
+        originalInstructionDrafts=new(instructionDrafts);loadOriginal=LoadProfile?.Copy();
+        originalWorkingMemory=WorkingMemoryDocument;originalWorkingMemoryTaskId=workingMemoryTaskId;
+        initialCloudMaxTokens=CloudMaxTokens;initialCloudEffort=CloudEffort;
+        originalCleanMode=CleanMode;originalInspectorEnabled=InspectorEnabled;originalRemoveMarkdown=RemoveMarkdown;originalRemoveEmoji=RemoveEmoji;
+        originalLocalFullHistory=LocalFullHistory;originalHistoryTokenLimit=HistoryTokenLimit;
+        originalApiWorkingContextLimit=ApiWorkingContextLimit;originalGgufWorkingContextLimit=GgufWorkingContextLimit;
+        executionOriginal=ExecutionOptions;moduleOriginal=CopyModules(Modules);
+    }
+    internal void DetachSections()
+    {
+        if(Content is DockPanel root){root.Children.Remove(loadError);root.Children.Remove(tabs);}
+    }
+    static AgentModuleSettings CopyModules(AgentModuleSettings source)=>new(){MemoryRead=source.MemoryRead,MemoryWrite=source.MemoryWrite,
+        CommentActions=source.CommentActions,InitialAnalysis=source.InitialAnalysis,PeriodicAnalysis=source.PeriodicAnalysis,
+        AnalysisInterval=source.AnalysisInterval,TaskObservation=source.TaskObservation,ToolRecovery=source.ToolRecovery,EvidenceObservation=source.EvidenceObservation};
+    static bool SameModules(AgentModuleSettings a,AgentModuleSettings b)=>a.MemoryRead==b.MemoryRead&&a.MemoryWrite==b.MemoryWrite&&
+        a.CommentActions==b.CommentActions&&a.InitialAnalysis==b.InitialAnalysis&&a.PeriodicAnalysis==b.PeriodicAnalysis&&
+        a.AnalysisInterval==b.AnalysisInterval&&a.TaskObservation==b.TaskObservation&&a.ToolRecovery==b.ToolRecovery&&a.EvidenceObservation==b.EvidenceObservation;
     readonly TabControl tabs = new() { Style = OrfenAuxiliaryTheme.ResourceStyle("OrfenTabControlStyle") };
 
-    internal ControlPanelWindow(bool local, bool loaded, bool canEdit, bool canReason, ModelPanelInfo model,
+    internal ControlPanelView(bool local, bool loaded, bool canEdit, bool canReason, ModelPanelInfo model,
         AgentModuleSettings modules, bool inspector, ResponseProcessingPreferences display, ModelProfile? loadProfile, ThinkingSupport thinkingSupport, string? cloudEffort, ContextPanelInfo contextInfo,
         AgentExecutionOptions executionOptions, Action refreshEnvironment, int cloudMaxTokens=0, bool cleanMode=false, bool developmentMode=false, bool localFullHistory=false, int historyTokenLimit=8192,
-        int apiWorkingContextLimit=8192, int ggufWorkingContextLimit=32768)
+        int apiWorkingContextLimit=8192, int ggufWorkingContextLimit=32768, Func<IReadOnlyDictionary<string,ContextComponent>>? contextComponents=null,
+        IReadOnlyDictionary<string,string>? instructionTemplates=null,MemoryPanelInfo? memoryInfo=null)
     {
+        instructionDrafts=instructionTemplates==null?new():new(instructionTemplates);
+        originalInstructionDrafts=new(instructionDrafts);
+        originalGlobalInstructions=contextInfo.GlobalInstructions;originalChatInstructions=contextInfo.ChatInstructions;
+        CleanMode=cleanMode;
         Modules = new AgentModuleSettings
         {
             MemoryRead = modules.MemoryRead, MemoryWrite = modules.MemoryWrite,
@@ -150,43 +221,26 @@ internal sealed class ControlPanelWindow : Window
             TaskObservation = modules.TaskObservation, ToolRecovery = modules.ToolRecovery,
             EvidenceObservation = modules.EvidenceObservation
         };
+        moduleOriginal=CopyModules(Modules);
         ApiWorkingContextLimit=Math.Max(1,apiWorkingContextLimit);
         GgufWorkingContextLimit=Math.Max(1,ggufWorkingContextLimit);
         LocalFullHistory=localFullHistory;
         HistoryTokenLimit=Math.Max(1,historyTokenLimit);
         executionOriginal = ExecutionOptions = executionOptions;
         this.refreshEnvironment = refreshEnvironment;
+        this.contextComponents=contextComponents;
         loadOriginal = loadProfile?.Copy();
         initialCloudEffort = CloudEffort = cloudEffort;
         initialCloudMaxTokens=CloudMaxTokens=cloudMaxTokens;
         InspectorEnabled = inspector;
         RemoveMarkdown = display.RemoveMarkdown;
         RemoveEmoji = display.RemoveEmoji;
-        Title = AppText.Pick("Orfen — Настройки", "Orfen — Settings");
-        Width = 960;
-        Height = 720;
-        MinWidth = 760;
-        MinHeight = 560;
-        ResizeMode = ResizeMode.CanResize;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        originalCleanMode=CleanMode;originalInspectorEnabled=InspectorEnabled;originalRemoveMarkdown=RemoveMarkdown;originalRemoveEmoji=RemoveEmoji;
+        originalLocalFullHistory=LocalFullHistory;originalHistoryTokenLimit=HistoryTokenLimit;
+        originalApiWorkingContextLimit=ApiWorkingContextLimit;originalGgufWorkingContextLimit=GgufWorkingContextLimit;
 
         var root = new DockPanel { Margin = UiLayout.AuxiliaryContentPadding };
         Content = root;
-        var footer = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = UiLayout.AuxiliarySectionTopSpacing
-        };
-        var close = new Button { Content = AppText.Pick("Закрыть", "Close"), Padding = UiLayout.ButtonPadding, MinHeight = UiLayout.ButtonHeight };
-        close.Click += (_, _) => Close();
-        footer.Children.Add(close);
-        var save = new Button { Content = AppText.Pick("Применить", "Apply"), Padding = UiLayout.ButtonPadding,
-            MinHeight = UiLayout.ButtonHeight, Margin = UiLayout.TrailingActionGap };
-        save.Click += (_, _) => RequestAgentAction("save");
-        footer.Children.Insert(0, save);
-        DockPanel.SetDock(footer, Dock.Bottom);
-        root.Children.Add(footer);
         loadError = new TextBlock { Foreground = OrfenPalette.Get("TextBrushD28E93"), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
         DockPanel.SetDock(loadError, Dock.Bottom);
         root.Children.Add(loadError);
@@ -198,16 +252,27 @@ internal sealed class ControlPanelWindow : Window
             ("Контекст", "Context"), ("Память", "Memory"), ("Агент", "Agent"),
             ("Экспериментальные", "Experimental"), ("Отображение", "Display")
         };
+        var modeHints=new List<TextBlock>();
+        void RefreshModeHints()
+        {
+            foreach(var hint in modeHints)
+            {
+                hint.Visibility=CleanMode||!developmentMode?Visibility.Visible:Visibility.Collapsed;
+                hint.Text=CleanMode?AppText.Pick("Чистый режим отключает агентские механизмы. Настройки можно подготовить заранее.", "Clean Mode disables agent mechanisms. Settings can be configured in advance."):
+                    AppText.Pick("Механизмы применяются в режиме разработки. Настройки можно изменить заранее.", "These mechanisms apply in development mode. Settings can be configured in advance.");
+            }
+        }
         foreach (var (ru, en) in pages)
         {
             var body = new StackPanel { Margin = UiLayout.PanelPadding };
-            if (ru == "Модель") AddModelBlocks(body, model);
+            if (ru == "Модель") AddModelBlocks(body, model, local);
             else if (ru == "Контекст") AddContextSettings(body, contextInfo, local);
+            else if (ru == "Память") AddMemorySettings(body,memoryInfo);
             else if (ru == "Загрузка") AddLoadSettings(body);
             else if (ru == "Генерация") AddGenerationSettings(body, local, canReason, thinkingSupport);
             else if (ru == "Отображение")
             {
-                var markdown = new CheckBox { Content = AppText.Pick("Убирать Markdown", "Strip Markdown"), IsChecked = RemoveMarkdown, Margin = UiLayout.SectionGapMargin };
+                var markdown = new CheckBox { Content = AppText.Pick("Форматировать Markdown в чате", "Format Markdown in chat"), IsChecked = RemoveMarkdown, Margin = UiLayout.SectionGapMargin };
                 var emoji = new CheckBox { Content = AppText.Pick("Убирать эмодзи", "Strip emoji"), IsChecked = RemoveEmoji, Margin = UiLayout.SectionGapMargin };
                 markdown.Checked += (_, _) => RemoveMarkdown = true;
                 markdown.Unchecked += (_, _) => RemoveMarkdown = false;
@@ -235,20 +300,32 @@ internal sealed class ControlPanelWindow : Window
                 });
             }
 
-            if (ru is "Память" or "Агент" or "Экспериментальные")
+            if (ru is "Агент" or "Экспериментальные")
             {
-                if(cleanMode || !developmentMode)
-                    body.Children.Add(new TextBlock {
-                        Text = cleanMode ? AppText.Pick("Чистый режим отключает агентские механизмы. Настройки можно подготовить заранее.", "Clean Mode disables agent mechanisms. Settings can be configured in advance.") :
-                            AppText.Pick("Механизмы применяются в режиме разработки. Настройки можно изменить заранее.", "These mechanisms apply in development mode. Settings can be configured in advance."),
-                        TextWrapping=TextWrapping.Wrap, Foreground=OrfenPalette.Get("TextBrushBEBEBE"), Margin=UiLayout.SectionGapMargin
-                    });
+                if(ru=="Агент")
+                {
+                    var cleanToggle=new System.Windows.Controls.Primitives.ToggleButton {
+                        Content=AppText.Pick("Чистый режим","Clean Mode"), IsChecked=CleanMode,
+                        Style=(Style)FindResource("CleanModeControlStyle"), Height=UiLayout.ToggleHeight,
+                        HorizontalAlignment=HorizontalAlignment.Left, Margin=UiLayout.SectionGapMargin
+                    };
+                    cleanToggle.Checked+=(_,_)=>{CleanMode=true;RefreshModeHints();};
+                    cleanToggle.Unchecked+=(_,_)=>{CleanMode=false;RefreshModeHints();};
+                    body.Children.Add(cleanToggle);
+                }
+                var modeHint=new TextBlock {
+                    TextWrapping=TextWrapping.Wrap, Foreground=OrfenPalette.Get("TextBrushBEBEBE"), Margin=UiLayout.SectionGapMargin
+                };
+                modeHints.Add(modeHint);
+                RefreshModeHints();
+                body.Children.Add(modeHint);
                 AddAgentSettings(body, ru);
             }
 
             var tab = new TabItem
             {
                 Header = AppText.Pick(ru, en),
+                Tag=ru,
                 Style = OrfenAuxiliaryTheme.ResourceStyle("OrfenTabItemStyle"),
                 Content = new ScrollViewer
                 {
@@ -261,7 +338,7 @@ internal sealed class ControlPanelWindow : Window
             if (ru == "Агент") agentTab = tab;
         }
         tabs.SelectedIndex = 0;
-        OrfenAuxiliaryTheme.Apply(this, true, settingsAppearance: true);
+        OrfenAuxiliaryTheme.ApplySettingsResources(this);
     }
 
     internal static (double Min,double Max,double Step) GenerationSliderRange(string key) => key switch
@@ -309,14 +386,181 @@ internal sealed class ControlPanelWindow : Window
         return row;
     }
 
+    static void SetSettingsValueAccent(TextBox box, string brushKey)
+    {
+        var style = new Style(typeof(TextBox), OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsTextBoxStyle"));
+        style.Setters.Add(new Setter(TextBox.ForegroundProperty, OrfenPalette.Get(brushKey)));
+        var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+        disabled.Setters.Add(new Setter(TextBox.ForegroundProperty, OrfenPalette.Get("TextBrush707070")));
+        style.Triggers.Add(disabled);
+        box.Style = style;
+    }
+
+    static bool IsNumericContextValue(string value) => decimal.TryParse(value,
+        System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.CurrentCulture, out _);
+
+    void AddMemorySettings(StackPanel body,MemoryPanelInfo? info)
+    {
+        string T(string ru,string en)=>AppText.Pick(ru,en);
+        var chat=info?.Chat;
+        var tasks=new TaskMemorySession(info?.ArchiveRoot??string.Empty,chat?.Id,
+            new ReflectivePlan{Modules=new MemoryModuleOptions()});
+        var snapshots=tasks.ReadSnapshots();
+        workingMemoryTaskId=tasks.ActiveTaskId;
+        originalWorkingMemoryTaskId=workingMemoryTaskId;
+        originalWorkingMemory=tasks.ActiveDocument??"";
+        var operations=chat==null?Array.Empty<AgentHistoryArchive.ArchivedOperation>():
+            AgentHistoryArchive.ReadDialogueOperations(info!.ArchiveRoot,chat.Id,chat.Messages).ToArray();
+
+        var grid=new Grid{Height=500,Margin=UiLayout.SectionGapMargin};
+        grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(220)});
+        grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+        body.Children.Add(grid);
+        var list=memoryComponentList=new ListBox{Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenContextComponentListStyle"),
+            ItemContainerStyle=OrfenAuxiliaryTheme.ResourceStyle("OrfenContextComponentListItemStyle"),
+            Height=500,Margin=new Thickness(0,0,8,0),HorizontalContentAlignment=HorizontalAlignment.Stretch};
+        grid.Children.Add(list);
+
+        var detail=new Grid();
+        detail.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        detail.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        detail.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
+        Grid.SetColumn(detail,1);grid.Children.Add(detail);
+        var title=new TextBlock{Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsCaptionStyle"),TextWrapping=TextWrapping.Wrap};detail.Children.Add(title);
+        var status=new TextBlock{Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsHintStyle"),TextWrapping=TextWrapping.Wrap,Margin=UiLayout.SectionTopMargin};
+        Grid.SetRow(status,1);detail.Children.Add(status);
+        var pages=new Grid();Grid.SetRow(pages,2);detail.Children.Add(pages);
+        var pageByKey=new Dictionary<string,UIElement>(StringComparer.Ordinal);
+        void Page(string key,UIElement element){pageByKey[key]=element;pages.Children.Add(element);}
+
+        var memorySettings=new StackPanel{Margin=UiLayout.SectionGapMargin};
+        AddAgentSettings(memorySettings,"Память");
+        Page("settings",new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Content=memorySettings});
+
+        TextBox Viewer(string text)=>new(){Text=text,IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,
+            VerticalContentAlignment=VerticalAlignment.Top,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,Margin=UiLayout.SectionGapMargin};
+        var historyViewer=new System.Windows.Controls.RichTextBox{IsReadOnly=true,IsDocumentEnabled=false,AcceptsReturn=true,
+            VerticalContentAlignment=VerticalAlignment.Top,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,Margin=UiLayout.SectionGapMargin,
+            Background=System.Windows.Media.Brushes.Transparent,BorderThickness=new Thickness(0),Padding=new Thickness(0),
+            Foreground=OrfenPalette.Get("TextBrushC8C8C8"),FontFamily=(System.Windows.Media.FontFamily)FindResource("ChatFont"),
+            FontSize=UiTypography.AuxiliaryTitle};
+        if(chat==null)
+            historyViewer.Document.Blocks.Add(new Paragraph(new Run(T("Чат недоступен.","Chat is unavailable."))));
+        else if(chat.Messages.Count==0)
+            historyViewer.Document.Blocks.Add(new Paragraph(new Run(T("В истории этого чата пока нет сообщений.","This chat has no saved messages yet."))));
+        else
+        {
+            foreach(var message in chat.Messages)
+            {
+                string author=message.role switch
+                {
+                    "user"=>AppText.UserSender,
+                    "assistant"=>ChatAttribution.Label(message),
+                    "activity"=>ChatAttribution.Label(message),
+                    _=>message.role
+                };
+                var authorBrush=OrfenPalette.Get(ChatAttribution.SenderColorResourceKey(message));
+                var authorParagraph=new Paragraph{Margin=new Thickness(0,0,0,2)};
+                if(message.role=="activity")
+                {
+                    var name=ChatAttribution.ModelName(message);
+                    authorParagraph.Inlines.Add(new Run(string.IsNullOrWhiteSpace(name)?AppText.ModelSender:$"{AppText.ModelSender} · {name}")
+                        {Foreground=authorBrush,FontWeight=UiTypography.Emphasis});
+                    authorParagraph.Inlines.Add(new Run($" · {AppText.Pick("итерация","iteration")} {message.AgentIteration?.ToString()??"—"}")
+                        {Foreground=OrfenPalette.Get("NeutralSecondaryBrush"),FontWeight=UiTypography.Emphasis});
+                }
+                else authorParagraph.Inlines.Add(new Run(author){Foreground=authorBrush,FontWeight=UiTypography.Emphasis});
+                historyViewer.Document.Blocks.Add(authorParagraph);
+                historyViewer.Document.Blocks.Add(new Paragraph(new Run(message.content){Foreground=OrfenPalette.Get("NeutralTextBrush")})
+                    {Margin=new Thickness(0,0,0,UiLayout.SectionGap)});
+            }
+        }
+        Page("history",historyViewer);
+
+        workingMemoryBox=new TextBox{Text=tasks.ActiveDocument??"",IsReadOnly=!tasks.HasActive,AcceptsReturn=true,AcceptsTab=true,
+            TextWrapping=TextWrapping.Wrap,VerticalContentAlignment=VerticalAlignment.Top,
+            VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,
+            Margin=UiLayout.SectionGapMargin};
+        Page("working",workingMemoryBox);
+
+        var taskPage=new Grid{Margin=UiLayout.SectionGapMargin};
+        taskPage.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});taskPage.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
+        var taskSelector=new ComboBox{Margin=new Thickness(0,0,0,8),MinHeight=UiLayout.ButtonHeight};
+        foreach(var item in snapshots)
+        {
+            string taskStatus=item.Task.Status switch{"InProgress"=>T("Выполняется","In progress"),"Completed"=>T("Завершена","Completed"),"Blocked"=>T("Заблокирована","Blocked"),_=>item.Task.Status};
+            string taskKind=item.Task.Archived?T("архив","archived"):T("текущая","current");
+            taskSelector.Items.Add(new ComboBoxItem{Content=$"{item.Task.Title} · {taskStatus} · {taskKind}",Tag=item});
+        }
+        var taskDocument=Viewer("");
+        Grid.SetRow(taskDocument,1);taskPage.Children.Add(taskSelector);taskPage.Children.Add(taskDocument);
+        taskSelector.SelectionChanged+=(_,_)=>
+        {
+            if(taskSelector.SelectedItem is ComboBoxItem{Tag:TaskMemorySession.TaskSnapshot snapshot})
+                taskDocument.Text=snapshot.Error==null?snapshot.Document??"":T("Не удалось прочитать память задачи: ","Could not read task memory: ")+snapshot.Error;
+            else taskDocument.Text=tasks.RestoreError!=null?T("Не удалось прочитать архив задач: ","Could not read task archive: ")+tasks.RestoreError:
+                T("В этом чате нет сохранённых задач.","This chat has no archived tasks.");
+        };
+        if(taskSelector.Items.Count>0)taskSelector.SelectedIndex=0;
+        else taskDocument.Text=tasks.RestoreError!=null?T("Не удалось прочитать архив задач: ","Could not read task archive: ")+tasks.RestoreError:
+            T("В этом чате нет сохранённых задач.","This chat has no archived tasks.");
+        Page("tasks",taskPage);
+
+        string operationText=operations.Length==0?T("Архивированных вызовов инструментов для этого чата нет.","There are no archived tool calls for this chat."):
+            string.Join(Environment.NewLine+Environment.NewLine,operations.Select(op=>
+                $"{T("Модель","Model")}: {chat?.Messages.FirstOrDefault(message=>message.role=="assistant"&&message.ModelKey==op.ModelKey)?.ModelName??op.ModelKey??T("неизвестно","unknown")} · {op.Tool} · {T("событие","event")} {op.Sequence}{Environment.NewLine}"+
+                $"{T("Аргументы","Arguments")}: {op.Arguments}{Environment.NewLine}"+
+                $"{T("Результат","Result")} ({(op.Success?T("успех","success"):T("ошибка","error"))}):{Environment.NewLine}{op.Result}"));
+        Page("operations",Viewer(operationText));
+
+        void Group(string text)=>list.Items.Add(new ListBoxItem{Content=text,IsEnabled=false,FontWeight=UiTypography.Emphasis,
+            Foreground=OrfenPalette.Get("TextBrushC8C8C8")});
+        void Item(string key,string text)=>list.Items.Add(new ListBoxItem{Content=text,Tag=key,ToolTip=text});
+        Group(T("Память","Memory"));
+        Item("settings",T("Настройки памяти","Memory settings"));
+        Item("history",T("История диалога","Dialogue history"));
+        Item("working",T("Рабочая память","Working memory"));
+        Group(T("Архив","Archive"));
+        Item("tasks",T("Архив задач","Task archive"));
+        Item("operations",T("Архив операций","Operation archive"));
+        void SelectPage()
+        {
+            if(list.SelectedItem is not ListBoxItem{Tag:string key}||!pageByKey.TryGetValue(key,out var selected))return;
+            title.Text=key switch
+            {
+                "settings"=>T("Настройки памяти","Memory settings"),"history"=>T("История диалога","Dialogue history"),
+                "working"=>T("Рабочая память","Working memory"),"tasks"=>T("Архив задач","Task archive"),
+                _=>T("Архив операций","Operation archive")
+            };
+            status.Text=key switch
+            {
+                "settings"=>T("Параметры применяются существующим механизмом настроек.","These options use the existing settings mechanism."),
+                "history"=>chat==null?T("Данные чата недоступны.","Chat data is unavailable."):T("Сохранённые сообщения выбранного чата · только просмотр","Saved messages from the selected chat · read only"),
+                "working"=>tasks.RestoreError!=null?T("Не удалось восстановить рабочую память: ","Could not restore working memory: ")+tasks.RestoreError:
+                    tasks.HasActive?T("Активная задача · изменения сохраняются кнопкой «Применить».","Active task · changes are saved with Apply."):
+                    T("В этом чате нет активной задачи. Архивная память доступна для просмотра.","This chat has no active task. Archived memory is available for viewing."),
+                "tasks"=>tasks.RestoreError!=null?T("Ошибка чтения архива задач: ","Task archive read error: ")+tasks.RestoreError:
+                    T("Задачи и связанная рабочая память выбранного чата · только просмотр","Tasks and their working memory for the selected chat · read only"),
+                _=>T("Сохранённые вызовы инструментов и результаты выбранного чата · только просмотр","Saved tool calls and results for the selected chat · read only")
+            };
+            foreach(var page in pageByKey.Values)page.Visibility=ReferenceEquals(page,selected)?Visibility.Visible:Visibility.Collapsed;
+            workingMemoryTaskId=tasks.ActiveTaskId;
+        }
+        list.SelectionChanged+=(_,_)=>SelectPage();
+        list.SelectedIndex=1;
+    }
+
     void AddContextSettings(StackPanel body, ContextPanelInfo info, bool local)
     {
         string T(string ru, string en) => AppText.Pick(ru, en);
-        StackPanel Section(string title)
+        StackPanel Section(string title, string? headingBrush = null)
         {
             var content = new StackPanel();
             content.Children.Add(new TextBlock { Text = title,
-                Style = OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsCaptionStyle") });
+                Style = OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsCaptionStyle"),
+                Foreground = headingBrush == null ? null : OrfenPalette.Get(headingBrush) });
             body.Children.Add(new Border { Style = OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsSectionStyle"), Child = content });
             return content;
         }
@@ -324,19 +568,20 @@ internal sealed class ControlPanelWindow : Window
         {
             Text = text, Style = OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsHintStyle")
         });
-        void Row(StackPanel parent, string label, string value)
+        void Row(StackPanel parent, string label, string value, string? valueBrush = null)
         {
             var row = new Grid { Margin = UiLayout.SectionGapMargin };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.Children.Add(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap,
                 Foreground = OrfenPalette.Get("TextBrushBEBEBE") });
-            var valueText = new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap };
+            var valueText = new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap,
+                Foreground = valueBrush != null && IsNumericContextValue(value) ? OrfenPalette.Get(valueBrush) : null };
             Grid.SetColumn(valueText, 1); row.Children.Add(valueText); parent.Children.Add(row);
         }
-        var context = Section(T("Контекстное окно", "Context window"));
-        Row(context, T("Максимум модели", "Model maximum"), info.Maximum);
-        Row(context, T("Настроенный контекст", "Configured context"), info.Configured);
+        var context = Section(T("Контекстное окно", "Context window"), "MonitoringContextBrush");
+        Row(context, T("Максимум модели", "Model maximum"), info.Maximum, "MonitoringContextBrush");
+        Row(context, T("Настроенный контекст", "Configured context"), info.Configured, "MonitoringContextBrush");
         Row(context, T("Лимит генерации", "Generation limit"), info.Generation);
         Hint(context, info.Source);
         Hint(context, T("Размер и лимит изменяются во вкладках «Загрузка» и «Генерация».",
@@ -353,28 +598,62 @@ internal sealed class ControlPanelWindow : Window
         }
         historyLimitBox=new TextBox {Text=HistoryTokenLimit.ToString(System.Globalization.CultureInfo.InvariantCulture),
             IsEnabled=!local||!LocalFullHistory};
+        SetSettingsValueAccent(historyLimitBox, "MonitoringContextBrush");
         AttachIntegerStep(historyLimitBox,1);
         history.Children.Add(SettingRow(T("Лимит истории, токены","History limit, tokens"),
             T("История выбирается с конца; пересекающее лимит сообщение включается целиком.",
               "History is selected from the end; the message crossing the limit is included in full."),historyLimitBox));
         Hint(history, info.HistoryDescription);
         Hint(history, T("Переключатель истории находится в главном окне.", "The history switch is in the main window."));
-        var instructions = Section(T("Инструкции", "Instructions"));
-        TextBox Editor(string label, string description, string value)
+        var section=Section(T("Компоненты контекста", "Context components"));
+        var grid=new Grid { Height=500,Margin=UiLayout.SectionGapMargin };
+        grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(220)});
+        grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+        section.Children.Add(grid);
+        var list=contextComponentList=new ListBox { Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenContextComponentListStyle"),
+            ItemContainerStyle=OrfenAuxiliaryTheme.ResourceStyle("OrfenContextComponentListItemStyle"),
+            Height=500,Margin=new Thickness(0,0,8,0),HorizontalContentAlignment=HorizontalAlignment.Stretch };
+        grid.Children.Add(list);
+        var detail=new Grid();detail.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});detail.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});detail.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});detail.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});Grid.SetColumn(detail,1);grid.Children.Add(detail);
+        var title=new TextBlock{Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsCaptionStyle"),TextWrapping=TextWrapping.Wrap};detail.Children.Add(title);
+        var status=new TextBlock{Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsHintStyle"),TextWrapping=TextWrapping.Wrap};Grid.SetRow(status,1);detail.Children.Add(status);
+        var editors=new Grid();Grid.SetRow(editors,2);detail.Children.Add(editors);
+        TextBox Editor(string value,bool readOnly)=>new(){Text=value,IsReadOnly=readOnly,AcceptsReturn=true,AcceptsTab=!readOnly,TextWrapping=TextWrapping.Wrap,VerticalContentAlignment=VerticalAlignment.Top,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Margin=UiLayout.SectionGapMargin};
+        globalInstructionsBox=Editor(info.GlobalInstructions,false);chatInstructionsBox=Editor(info.ChatInstructions,false);var viewer=Editor("",true);
+        editors.Children.Add(globalInstructionsBox);editors.Children.Add(chatInstructionsBox);editors.Children.Add(viewer);
+        var templateEditors=new Dictionary<string,TextBox>();
+        foreach(var key in new[]{"hybrid","laboratory","agent_work","comment_actions","handoff","initial_analysis","periodic_analysis","tool_recovery"})
         {
-            instructions.Children.Add(new TextBlock { Text = label, Margin = UiLayout.SectionTopMargin });
-            Hint(instructions, description);
-            var box = new TextBox { Text = value, AcceptsReturn = true, AcceptsTab = true, Height = 140,
-                TextWrapping = TextWrapping.Wrap, VerticalContentAlignment = VerticalAlignment.Top,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                Margin = UiLayout.SectionGapMargin };
-            instructions.Children.Add(box);
-            return box;
+            string value=instructionDrafts.TryGetValue(key,out var custom)?custom:EditableInstructions.Factory(key)!;
+            var editor=Editor(value,false);editor.TextChanged+=(_,_)=>instructionDrafts[key]=editor.Text;
+            templateEditors.Add(key,editor);editors.Children.Add(editor);
         }
-        globalInstructionsBox = Editor(T("Общие инструкции", "Global instructions"),
-            T("Применяются ко всем чатам.", "Apply to all chats."), info.GlobalInstructions);
-        chatInstructionsBox = Editor(T("Инструкции текущего чата", "Current chat instructions"),
-            T("Дополняют общие инструкции только в этом чате.", "Supplement global instructions in this chat only."), info.ChatInstructions);
+        var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};Grid.SetRow(actions,3);detail.Children.Add(actions);
+        var clear=new Button{Content=T("Очистить","Clear"),Style=OrfenAuxiliaryTheme.ResourceStyle("QuietButton"),Padding=UiLayout.ButtonPadding,MinHeight=UiLayout.ButtonHeight};
+        var reset=new Button{Content=T("По умолчанию","Default"),Style=OrfenAuxiliaryTheme.ResourceStyle("QuietButton"),Padding=UiLayout.ButtonPadding,MinHeight=UiLayout.ButtonHeight,Margin=UiLayout.TrailingActionGap};actions.Children.Add(clear);actions.Children.Add(reset);
+        TextBox? ActiveEditor()=>list.SelectedItem is ListBoxItem selected&&selected.Tag is string k?k=="global"?globalInstructionsBox:k=="chat"?chatInstructionsBox:templateEditors.GetValueOrDefault(k):null;
+        clear.Click+=(_,_)=>{if(ActiveEditor() is { } editor){editor.Text="";if(list.SelectedItem is ListBoxItem selected&&selected.Tag is string k&&templateEditors.ContainsKey(k))instructionDrafts[k]="";}};
+        reset.Click+=(_,_)=>{if(list.SelectedItem is not ListBoxItem selected||selected.Tag is not string key)return;if(key=="global")globalInstructionsBox.Text="";else if(key=="chat")chatInstructionsBox.Text="";else if(templateEditors.TryGetValue(key,out var editor)){editor.Text=EditableInstructions.Factory(key)!;instructionDrafts.Remove(key);}};
+        void Group(string name)=>list.Items.Add(new ListBoxItem{Content=name,IsEnabled=false,FontWeight=UiTypography.Emphasis});
+        void Item(string key,string name)=>list.Items.Add(new ListBoxItem{Content=name,Tag=key,ToolTip=name});
+        Group(T("Инструкции","Instructions"));
+        Item("global",T("Общие инструкции","Global instructions"));Item("chat",T("Инструкции текущего чата","Current chat instructions"));
+        Item("hybrid",T("Совместный диалог","Hybrid dialogue"));Item("laboratory",T("Лаборатория","Laboratory"));Item("agent_work",T("Рабочий режим агента","Agent work"));
+        Item("comment_actions",T("Комментирование действий","Action comments"));Item("handoff",T("Передача задачи","Task handoff"));Item("initial_analysis",T("Первичный анализ","Initial analysis"));Item("periodic_analysis",T("Периодический анализ","Periodic analysis"));Item("tool_recovery",T("Восстановление инструментов","Tool recovery"));
+        Group(T("Служебные данные","Operational data"));Item("environment",T("Окружение","Environment"));Item("tools",T("Инструменты","Tools"));Item("task_state",T("Состояние задачи","Task state"));Item("operation_registry",T("Реестр операций","Operation registry"));
+        Group(T("Диагностика","Diagnostics"));Item("last_request",T("Итоговый контекст","Final context"));
+        list.SelectionChanged+=(_,_)=>{
+            if(list.SelectedItem is not ListBoxItem item||item.Tag is not string key)return;
+            title.Text=item.Content?.ToString()??"";bool global=key=="global",chat=key=="chat";
+            bool editable=global||chat||templateEditors.ContainsKey(key);actions.Visibility=editable?Visibility.Visible:Visibility.Collapsed;
+            globalInstructionsBox.Visibility=global?Visibility.Visible:Visibility.Collapsed;chatInstructionsBox.Visibility=chat?Visibility.Visible:Visibility.Collapsed;viewer.Visibility=editable?Visibility.Collapsed:Visibility.Visible;
+            foreach(var pair in templateEditors)pair.Value.Visibility=pair.Key==key?Visibility.Visible:Visibility.Collapsed;
+            if(editable){status.Text=global||chat?T("Редактируется пользователем","User editable"):T("Редактируемый текст; технические данные добавляются автоматически","Editable text; technical data is added automatically");return;}
+            var data=contextComponents?.Invoke();
+            if(data==null||!data.TryGetValue(key,out var component)||!component.Available){status.Text=T("Данные недоступны","Data unavailable");viewer.Text="";return;}
+            status.Text=component.Kind=="snapshot"?T("Последний сохранённый снимок","Last saved snapshot"):component.Kind=="current"?T("Текущее состояние","Current state"):component.Kind=="template"?T("Постоянная инструкция","Static instruction"):T("Сформировано по текущим параметрам","Generated from current parameters");viewer.Text=component.Text??"";
+        };
+        list.SelectedIndex=1;
     }
 
     void AddGenerationSettings(StackPanel body, bool local, bool canReason, ThinkingSupport thinkingSupport)
@@ -559,6 +838,14 @@ internal sealed class ControlPanelWindow : Window
             hint += T(" По умолчанию: ", " Default: ")+factory+T(". Шаг: ", ". Step: ")+(key=="context"?"256":"1")+".";
             loadFields.Add(key, box);
             AttachIntegerStep(box,key=="context"?256:1);
+            string? accent = key switch
+            {
+                "context" => "MonitoringContextBrush",
+                "threads" or "prompt" => "MonitoringCpuBrush",
+                "maximum" or "reserve" => "MonitoringRamBrush",
+                _ => null
+            };
+            if (accent != null) SetSettingsValueAccent(box, accent);
             parent.Children.Add(SettingRow(label, hint, box));
             return box;
         }
@@ -676,6 +963,7 @@ internal sealed class ControlPanelWindow : Window
         var tab = new TabItem
         {
             Header = AppText.Pick("Озвучивание", "Speech"),
+            Tag="Озвучивание",
             IsEnabled = enabled,
             Style = OrfenAuxiliaryTheme.ResourceStyle("OrfenTabItemStyle"),
             Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -695,12 +983,17 @@ internal sealed class ControlPanelWindow : Window
 
     void RequestAgentAction(string action)
     {
-        if (!TryReadLoadSettings() || !TryReadExecutionOptions()) return;
+        if(!PrepareAction(action))return;
+        ActionRequested?.Invoke(action);
+    }
+    internal bool PrepareAction(string action)
+    {
+        if (!TryReadLoadSettings() || !TryReadExecutionOptions()) return false;
         if(historyLimitBox!=null && (!int.TryParse(historyLimitBox.Text,System.Globalization.NumberStyles.Integer,
             System.Globalization.CultureInfo.InvariantCulture,out int limit)||limit<1))
         {
             loadError!.Text=AppText.Pick("Лимит истории должен быть положительным целым числом.","History limit must be a positive integer.");
-            loadError.Visibility=Visibility.Visible;return;
+            loadError.Visibility=Visibility.Visible;return false;
         }
         if(apiWorkLimitBox!=null && ggufWorkLimitBox!=null)
         {
@@ -708,14 +1001,14 @@ internal sealed class ControlPanelWindow : Window
             {
                 if(loadError!=null){loadError.Text=AppText.Pick("Лимиты рабочего контекста должны быть положительными целыми числами.",
                     "Working context limits must be positive integers.");loadError.Visibility=Visibility.Visible;}
-                return;
+                return false;
             }
             ApiWorkingContextLimit=api;GgufWorkingContextLimit=gguf;
         }
         if(historyLimitBox!=null)HistoryTokenLimit=int.Parse(historyLimitBox.Text,System.Globalization.CultureInfo.InvariantCulture);
         ApplyAgentSettings = true;
         RequestedEditor = action;
-        DialogResult = true;
+        return true;
     }
 
     bool TryReadExecutionOptions()
@@ -760,13 +1053,6 @@ internal sealed class ControlPanelWindow : Window
             Text = text, TextWrapping = TextWrapping.Wrap, Foreground = OrfenPalette.Get("TextBrushBEBEBE"),
             Margin = UiLayout.SectionGapMargin
         });
-        void ActionButton(string label, string action)
-        {
-            var button = new Button { Content = label, Padding = UiLayout.ButtonPadding,
-                HorizontalAlignment = HorizontalAlignment.Left, Margin = UiLayout.SectionTopMargin };
-            button.Click += (_, _) => RequestAgentAction(action);
-            target.Children.Add(button);
-        }
         if (section == "Память")
         {
             Section(T("Чтение памяти", "Memory Read"));
@@ -800,9 +1086,10 @@ internal sealed class ControlPanelWindow : Window
         }
         else if (section == "Агент")
         {
-            TextBox Field(string label, int value, string hint)
+            TextBox Field(string label, int value, string hint, string? accent = null)
             {
                 var box = new TextBox { Text = value.ToString() };
+                if (accent != null) SetSettingsValueAccent(box, accent);
                 AttachIntegerStep(box,1);
                 target.Children.Add(SettingRow(label, hint, box));
                 return box;
@@ -816,9 +1103,9 @@ internal sealed class ControlPanelWindow : Window
                 T("Тайм-аут подготовки и подсчёта контекста локальным движком, 1–600 с.", "Local engine context preparation and counting timeout, 1–600 s."));
             Section(T("Рабочий контекст", "Working context"));
             apiWorkLimitBox=Field(T("Лимит API, токены","API limit, tokens"),ApiWorkingContextLimit,
-                T("Мягкий лимит последних блоков операций для API.","Soft limit for recent operation blocks on API."));
+                T("Мягкий лимит последних блоков операций для API.","Soft limit for recent operation blocks on API."), "MonitoringContextBrush");
             ggufWorkLimitBox=Field(T("Лимит GGUF, токены","GGUF limit, tokens"),GgufWorkingContextLimit,
-                T("Мягкий лимит последних блоков операций для GGUF.","Soft limit for recent operation blocks on GGUF."));
+                T("Мягкий лимит последних блоков операций для GGUF.","Soft limit for recent operation blocks on GGUF."), "MonitoringContextBrush");
             Section(T("Взаимодействие", "Interaction"));
             Option(T("Комментирование действий", "Comment on actions"), Modules.CommentActions, v => Modules.CommentActions = v);
             Hint(T("Добавляет агенту инструкцию комментировать свои действия.", "Instructs the agent to comment on its actions."));
@@ -832,62 +1119,102 @@ internal sealed class ControlPanelWindow : Window
         }
         else
         {
-            void ExperimentalOption(string title, bool value, Action<bool> set, string hint)
+            var grid=new Grid{Height=500,Margin=UiLayout.SectionGapMargin};
+            grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(220)});
+            grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+            body.Children.Add(grid);
+            var list=experimentalComponentList=new ListBox{Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenContextComponentListStyle"),
+                ItemContainerStyle=OrfenAuxiliaryTheme.ResourceStyle("OrfenContextComponentListItemStyle"),
+                Height=500,Margin=new Thickness(0,0,8,0),HorizontalContentAlignment=HorizontalAlignment.Stretch};
+            grid.Children.Add(list);
+            var detail=new Grid();
+            detail.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+            detail.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+            detail.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
+            Grid.SetColumn(detail,1);grid.Children.Add(detail);
+            var title=new TextBlock{Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsCaptionStyle"),TextWrapping=TextWrapping.Wrap};
+            detail.Children.Add(title);
+            var status=new TextBlock{Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsHintStyle"),TextWrapping=TextWrapping.Wrap,Margin=UiLayout.SectionTopMargin};
+            Grid.SetRow(status,1);detail.Children.Add(status);
+            var pages=new Grid();Grid.SetRow(pages,2);detail.Children.Add(pages);
+            var pageByKey=new Dictionary<string,UIElement>(StringComparer.Ordinal);
+            void Page(string key,UIElement element){pageByKey[key]=element;pages.Children.Add(element);}
+            StackPanel Block(string heading, string? headingBrush = null)
             {
-                var block = new StackPanel();
-                var box = new CheckBox { Content = title, IsChecked = value, Margin = UiLayout.SectionGapMargin };
-                box.Checked += (_, _) => set(true);
-                box.Unchecked += (_, _) => set(false);
-                block.Children.Add(box);
-                block.Children.Add(new TextBlock { Text = hint, TextWrapping = TextWrapping.Wrap,
-                    Foreground = OrfenPalette.Get("TextBrushBEBEBE"), Margin = UiLayout.SectionGapMargin });
-                body.Children.Add(new Border { Style = OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsSectionStyle"), Child = block });
+                var content=new StackPanel();
+                content.Children.Add(new TextBlock{Text=heading,Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsCaptionStyle"),
+                    Foreground=headingBrush==null?null:OrfenPalette.Get(headingBrush)});
+                return content;
             }
-            ExperimentalOption(T("Наблюдение за задачей · Task Observation", "Task Observation"), Modules.TaskObservation,
-                v => Modules.TaskObservation = v,
-                T("Учитывает результаты операций и записывает кандидаты завершения задачи в архив.",
-                    "Tracks operation results and records completion candidates in the archive."));
-            ExperimentalOption(T("Наблюдение за фактами · Evidence Observation", "Evidence Observation"), Modules.EvidenceObservation,
-                v => Modules.EvidenceObservation = v,
-                T("Записывает наблюдаемые операции, изменения и противоречия; данные доступны в диагностике.",
-                    "Records observed operations, changes and contradictions for diagnostics."));
-            ExperimentalOption(T("Восстановление инструментальных вызовов · Tool Recovery", "Tool Recovery"), Modules.ToolRecovery,
-                v => Modules.ToolRecovery = v,
-                T("При обрыве вызова по лимиту длины допускает одну попытку повторного формирования при наличии бюджета.",
-                    "Allows one retry for an interrupted tool call at the length limit when budget remains."));
-            Section("Context Inspector");
-            Option("Context Inspector", InspectorEnabled, v => InspectorEnabled = v);
-            Hint(T("Сохраняет запросы и ответы модели для диагностики контекста.", "Saves model requests and responses for context diagnostics."));
-            ActionButton(T("Очистить снимки", "Clear snapshots"), "clear");
-            var analysis = new StackPanel();
-            analysis.Children.Add(new TextBlock { Text = T("Анализ памяти", "Memory analysis"),
-                Style = OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsCaptionStyle") });
-            var initial = new CheckBox { Content = T("Первоначальный анализ", "Initial analysis"),
-                IsChecked = Modules.InitialAnalysis, Margin = UiLayout.SectionGapMargin };
-            initial.Checked += (_, _) => Modules.InitialAnalysis = true;
-            initial.Unchecked += (_, _) => Modules.InitialAnalysis = false;
-            analysis.Children.Add(initial);
-            var periodic = new CheckBox { Content = T("Периодический анализ", "Periodic analysis"),
-                IsChecked = Modules.PeriodicAnalysis, Margin = UiLayout.SectionGapMargin };
-            analysis.Children.Add(periodic);
-            var interval = new TextBox { Text = Modules.AnalysisInterval.ToString(), IsEnabled = Modules.PeriodicAnalysis,
-                Margin = UiLayout.SectionGapMargin };
-            AttachIntegerStep(interval,1);
-            periodic.Checked += (_, _) => { Modules.PeriodicAnalysis = true; interval.IsEnabled = true; };
-            periodic.Unchecked += (_, _) => { Modules.PeriodicAnalysis = false; interval.IsEnabled = false; };
-            interval.TextChanged += (_, _) => { if (int.TryParse(interval.Text, out int n) && n is >= 1 and <= 1000) Modules.AnalysisInterval = n; };
-            analysis.Children.Add(SettingRow(T("Интервал групп вызовов", "Interval in tool groups"), null, interval));
-            analysis.Children.Add(new TextBlock
+            void ExperimentalOption(string key,string heading,string label,bool value,Action<bool> set,string hint)
             {
-                Text = T("Начальный и периодический анализ отдельными запросами формируют и пересматривают рабочую память. Требуется разрешение записи. Интервал — 1–1000 групп рабочих вызовов.",
-                    "Initial and periodic analysis use separate model requests to create and revise working memory. Writing must be authorized. Interval: 1–1000 groups of work calls."),
-                TextWrapping = TextWrapping.Wrap, Foreground = OrfenPalette.Get("TextBrushBEBEBE"), Margin = UiLayout.SectionGapMargin
-            });
-            body.Children.Add(new Border { Style = OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsSectionStyle"), Child = analysis });
+                var content=Block(heading);
+                var box=new CheckBox{Content=label,IsChecked=value,Margin=UiLayout.SectionGapMargin};
+                box.Checked+=(_,_)=>set(true);box.Unchecked+=(_,_)=>set(false);
+                content.Children.Add(box);
+                content.Children.Add(new TextBlock{Text=hint,TextWrapping=TextWrapping.Wrap,Foreground=OrfenPalette.Get("TextBrushBEBEBE"),Margin=UiLayout.SectionGapMargin});
+                Page(key,new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
+                    Content=new Border{Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsSectionStyle"),Child=content}});
+            }
+            ExperimentalOption("task_observation",T("Наблюдение за задачей","Task observation"),
+                T("Наблюдение за задачей · Task Observation","Task Observation"),Modules.TaskObservation,v=>Modules.TaskObservation=v,
+                T("Учитывает результаты операций и записывает кандидаты завершения задачи в архив.","Tracks operation results and records completion candidates in the archive."));
+            ExperimentalOption("evidence_observation",T("Наблюдение за фактами","Evidence observation"),
+                T("Наблюдение за фактами · Evidence Observation","Evidence Observation"),Modules.EvidenceObservation,v=>Modules.EvidenceObservation=v,
+                T("Записывает наблюдаемые операции, изменения и противоречия; данные доступны в диагностике.","Records observed operations, changes and contradictions for diagnostics."));
+            ExperimentalOption("tool_recovery",T("Восстановление инструментальных вызовов","Tool recovery"),
+                T("Восстановление инструментальных вызовов · Tool Recovery","Tool Recovery"),Modules.ToolRecovery,v=>Modules.ToolRecovery=v,
+                T("При обрыве вызова по лимиту длины допускает одну попытку повторного формирования при наличии бюджета.","Allows one retry for an interrupted tool call at the length limit when budget remains."));
+            var inspector=Block("Context Inspector", "MonitoringContextBrush");
+            var inspectorToggle=new CheckBox{Content="Context Inspector",IsChecked=InspectorEnabled,Margin=UiLayout.SectionGapMargin};
+            inspectorToggle.Checked+=(_,_)=>InspectorEnabled=true;inspectorToggle.Unchecked+=(_,_)=>InspectorEnabled=false;
+            inspector.Children.Add(inspectorToggle);
+            inspector.Children.Add(new TextBlock{Text=T("Сохраняет запросы и ответы модели для диагностики контекста.","Saves model requests and responses for context diagnostics."),
+                TextWrapping=TextWrapping.Wrap,Foreground=OrfenPalette.Get("TextBrushBEBEBE"),Margin=UiLayout.SectionGapMargin});
+            var clearSnapshots=new Button{Content=T("Очистить снимки","Clear snapshots"),Padding=UiLayout.ButtonPadding,
+                HorizontalAlignment=HorizontalAlignment.Left,Margin=UiLayout.SectionTopMargin};
+            clearSnapshots.Click+=(_,_)=>RequestAgentAction("clear");inspector.Children.Add(clearSnapshots);
+            Page("context_inspector",new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
+                Content=new Border{Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsSectionStyle"),Child=inspector}});
+            var analysis=Block(T("Анализ памяти","Memory analysis"));
+            var initial=new CheckBox{Content=T("Первоначальный анализ","Initial analysis"),IsChecked=Modules.InitialAnalysis,Margin=UiLayout.SectionGapMargin};
+            initial.Checked+=(_,_)=>Modules.InitialAnalysis=true;initial.Unchecked+=(_,_)=>Modules.InitialAnalysis=false;analysis.Children.Add(initial);
+            var periodic=new CheckBox{Content=T("Периодический анализ","Periodic analysis"),IsChecked=Modules.PeriodicAnalysis,Margin=UiLayout.SectionGapMargin};
+            var interval=new TextBox{Text=Modules.AnalysisInterval.ToString(),IsEnabled=Modules.PeriodicAnalysis,Margin=UiLayout.SectionGapMargin};
+            AttachIntegerStep(interval,1);
+            periodic.Checked+=(_,_)=>{Modules.PeriodicAnalysis=true;interval.IsEnabled=true;};
+            periodic.Unchecked+=(_,_)=>{Modules.PeriodicAnalysis=false;interval.IsEnabled=false;};
+            interval.TextChanged+=(_,_)=>{if(int.TryParse(interval.Text,out int n)&&n is >=1 and <=1000)Modules.AnalysisInterval=n;};
+            analysis.Children.Add(periodic);analysis.Children.Add(SettingRow(T("Интервал групп вызовов","Interval in tool groups"),null,interval));
+            analysis.Children.Add(new TextBlock{Text=T("Начальный и периодический анализ отдельными запросами формируют и пересматривают рабочую память. Требуется разрешение записи. Интервал — 1–1000 групп рабочих вызовов.",
+                "Initial and periodic analysis use separate model requests to create and revise working memory. Writing must be authorized. Interval: 1–1000 groups of work calls."),
+                TextWrapping=TextWrapping.Wrap,Foreground=OrfenPalette.Get("TextBrushBEBEBE"),Margin=UiLayout.SectionGapMargin});
+            Page("memory_analysis",new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
+                Content=new Border{Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsSectionStyle"),Child=analysis}});
+            foreach(var (key,label) in new[]{("task_observation",T("Наблюдение за задачей","Task observation")),
+                ("evidence_observation",T("Наблюдение за фактами","Evidence observation")),
+                ("tool_recovery",T("Восстановление инструментальных вызовов","Tool recovery")),
+                ("context_inspector","Context Inspector"),("memory_analysis",T("Анализ памяти","Memory analysis"))})
+                list.Items.Add(new ListBoxItem{Content=label,Tag=key,ToolTip=label});
+            void SelectExperimental()
+            {
+                if(list.SelectedItem is not ListBoxItem{Tag:string key}||!pageByKey.TryGetValue(key,out var selected))return;
+                title.Text=key switch
+                {
+                    "task_observation"=>T("Наблюдение за задачей","Task observation"),
+                    "evidence_observation"=>T("Наблюдение за фактами","Evidence observation"),
+                    "tool_recovery"=>T("Восстановление инструментальных вызовов","Tool recovery"),
+                    "context_inspector"=>"Context Inspector",
+                    _=>T("Анализ памяти","Memory analysis")
+                };
+                status.Text=T("Существующие экспериментальные параметры","Existing experimental settings");
+                foreach(var page in pageByKey.Values)page.Visibility=ReferenceEquals(page,selected)?Visibility.Visible:Visibility.Collapsed;
+            }
+            list.SelectionChanged+=(_,_)=>SelectExperimental();list.SelectedIndex=0;
         }
     }
 
-    static void AddModelBlocks(StackPanel body, ModelPanelInfo model)
+    static void AddModelBlocks(StackPanel body, ModelPanelInfo model, bool local)
     {
         string T(string ru, string en) => AppText.Pick(ru, en);
         void Group(string title, string? hint, params (string Label, string Value)[] rows)
@@ -912,7 +1239,10 @@ internal sealed class ControlPanelWindow : Window
                 {
                     Text = value, TextWrapping = TextWrapping.Wrap,
                     Foreground = OrfenPalette.Get(value == T("Не определено", "Unknown") ||
-                        value == T("Не применимо", "Not applicable") ? "TextBrush8C8C8C" : "TextBrushD0D0D0")
+                        value == T("Не применимо", "Not applicable") ? "TextBrush8C8C8C" :
+                        title == T("Модель", "Model") && label == T("Название", "Name")
+                            ? local ? "ModelLocalTextBrush" : "ModelApiTextBrush"
+                            : "TextBrushD0D0D0")
                 };
                 Grid.SetColumn(field, 1);
                 row.Children.Add(field);

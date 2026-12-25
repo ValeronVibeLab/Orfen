@@ -1,5 +1,6 @@
 # Orfen Core — Public edition notices
 
+- Markdig 0.41.3 — BSD-2-Clause, see licenses/Markdig-BSD-2-Clause.txt.
 - Orfen Core — Apache License 2.0, see LICENSE.
 - llama.cpp and ggml — MIT, see licenses/llama.cpp-MIT.txt.
 - LLVM OpenMP runtime — see LICENSE-LLVM-OpenMP.
@@ -14,3 +15,6 @@
 No speech runtime, speech model or speech-specific license materials are
 included in this edition. The Microsoft Visual C++ Redistributable is
 installed separately under Microsoft's terms.
+
+- TextMateSharp 3.0.2 and TextMateSharp.Grammars 3.0.2 — MIT, see licenses/TextMateSharp-MIT.txt and licenses/TextMateSharp-Grammars-Notices.txt.
+- GregsEx 0.7.2 — MIT, see licenses/GregsEx-MIT.txt.

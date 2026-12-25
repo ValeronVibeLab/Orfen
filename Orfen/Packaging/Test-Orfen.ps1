@@ -15,10 +15,12 @@ if($BuildPath){
         New-Item -ItemType File -Path $marker | Out-Null
         $process=$null
         try {
+            # Seed the empty Public destination so startup verification never imports the user's legacy LocalAppData profile.
+            New-Item -ItemType Directory -Path (Join-Path $profile 'Orfen.Public') -Force | Out-Null
             $process=Start-Process -FilePath (Join-Path $build 'Orfen.exe') -WindowStyle Hidden -PassThru
-            $ready=Join-Path $profile 'Orfen\startup-verification.json'
+            $ready=Join-Path $profile 'Orfen.Public\startup-verification.json'
             for($i=0;$i -lt 60 -and !(Test-Path $ready) -and !$process.HasExited;$i++){Start-Sleep -Milliseconds 500;$process.Refresh()}
-            if(!(Test-Path $ready)){throw 'Startup verification failed.'}
+            if(!(Test-Path $ready)){$process.Refresh();$state=if($process.HasExited){"process exited with code $($process.ExitCode)"}else{'process remained running'};throw "Startup verification failed: $state; isolated profile marker was not written."}
             Write-Host 'Public startup passed.'
         } finally {
             if($process -and !$process.HasExited){Stop-Process -Id $process.Id;$process.WaitForExit()}

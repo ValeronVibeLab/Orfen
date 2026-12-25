@@ -20,7 +20,7 @@
   <Style x:Key="MonitoringFocusStyle" TargetType="Control">
     <Setter Property="Template"><Setter.Value>
       <ControlTemplate TargetType="Control">
-        <Border BorderBrush="{StaticResource AccentBrush}" BorderThickness="1" CornerRadius="4" IsHitTestVisible="False"/>
+        <Border BorderBrush="{StaticResource NeutralFocusBrush}" BorderThickness="1" CornerRadius="4" IsHitTestVisible="False"/>
       </ControlTemplate>
     </Setter.Value></Setter>
   </Style>
@@ -33,7 +33,7 @@
   <Style x:Key="MonitoringModeStyle" TargetType="RadioButton" BasedOn="{StaticResource OrfenToggleBaseStyle}">
     <Setter Property="Height" Value="{x:Static local:UiLayout.ButtonHeight}"/>
     <Setter Property="Width" Value="112"/>
-    <Setter Property="Foreground" Value="{StaticResource TextBrushB8B8C0}"/>
+    <Setter Property="Foreground" Value="{StaticResource NeutralSecondaryBrush}"/>
     <Setter Property="FocusVisualStyle" Value="{StaticResource MonitoringFocusStyle}"/>
     <Setter Property="Template"><Setter.Value>
       <ControlTemplate TargetType="RadioButton">
@@ -43,8 +43,8 @@
           </Border>
         </Grid>
         <ControlTemplate.Triggers>
-          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="#29292F"/></Trigger>
-          <Trigger Property="IsChecked" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush352F43}"/><Setter Property="Foreground" Value="{StaticResource TextBrushE0E0E0}"/></Trigger>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush29292F}"/></Trigger>
+          <Trigger Property="IsChecked" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush29292F}"/><Setter Property="Foreground" Value="{StaticResource NeutralHeadingBrush}"/></Trigger>
           <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{StaticResource TextBrush707070}"/></Trigger>
         </ControlTemplate.Triggers>
       </ControlTemplate>
@@ -53,14 +53,12 @@
   <Style x:Key="MonitoringOptionsStyle" TargetType="CheckBox" BasedOn="{StaticResource OrfenToggleBaseStyle}">
     <Setter Property="Template" Value="{StaticResource OrfenModeToggleTemplate}"/>
     <Setter Property="Height" Value="{x:Static local:UiLayout.ButtonHeight}"/>
-    <Setter Property="Tag" Value="{StaticResource IndicatorFillBrush666666}"/>
-    <Setter Property="Foreground" Value="{StaticResource TextBrushBEBEBE}"/>
+    <Setter Property="Tag" Value="{StaticResource NeutralActiveBrush}"/>
+    <Setter Property="Foreground" Value="{StaticResource NeutralSecondaryBrush}"/>
     <Setter Property="FocusVisualStyle" Value="{StaticResource MonitoringFocusStyle}"/>
     <Style.Triggers>
       <Trigger Property="IsChecked" Value="True">
-        <Setter Property="Background" Value="{StaticResource SurfaceBrush352F43}"/>
-        <Setter Property="Foreground" Value="{StaticResource TextBrushE0E0E0}"/>
-        <Setter Property="Tag" Value="{StaticResource AccentBrush}"/>
+        <Setter Property="Foreground" Value="{StaticResource NeutralActiveBrush}"/>
       </Trigger>
     </Style.Triggers>
   </Style>

@@ -3,11 +3,22 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OrfenPackaging.ps1')
 
 function Assert-OrfenPublicSource([string]$Directory) {
+    $files=@(Get-OrfenFiles $Directory)
+    if($files | Where-Object { $_.Name -eq 'ButtonsGallery.cs' -or $_.FullName -match '(?i)Orfen-UI-Gallery' }){throw 'Internal UI Gallery source is forbidden in Public export.'}
+    $uiSmokeProgram=Join-Path $Directory 'Orfen.UiSmoke.Tests/Program.cs'
+    if(Test-Path -LiteralPath $uiSmokeProgram){
+        $text=[IO.File]::ReadAllText($uiSmokeProgram)
+        if($text -match 'ButtonsGallery|--buttons-gallery'){throw 'Internal UI Gallery entry point is forbidden in Public export.'}
+    }
+    $uiSmokeProject=Join-Path $Directory 'Orfen.UiSmoke.Tests/Orfen.UiSmoke.Tests.csproj'
+    if((Test-Path -LiteralPath $uiSmokeProject) -and [IO.File]::ReadAllText($uiSmokeProject) -match 'ORFEN_UI_GALLERY'){
+        throw 'Internal UI Gallery compilation is forbidden in Public export.'
+    }
     foreach($dir in Get-ChildItem -LiteralPath $Directory -Recurse -Directory -Force){
         if($dir.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Source directory reparse point rejected.'}
         if($dir.Name -match '^(?i:\.git|VoiceRuntime|WhisperRuntime|VoiceExtras|Experiments|obj|bin|Profile|__pycache__)$'){throw "Forbidden source directory: $($dir.Name)"}
     }
-    foreach($file in Get-OrfenFiles $Directory){
+    foreach($file in $files){
         if($file.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Source reparse point rejected.'}
         $relative=[IO.Path]::GetRelativePath($Directory,$file.FullName).Replace('\','/')
         if($relative -match '(?i)(^|/)(\.git|VoiceRuntime|WhisperRuntime|VoiceExtras|Experiments|obj|bin|Profile|__pycache__)(/|$)' -or

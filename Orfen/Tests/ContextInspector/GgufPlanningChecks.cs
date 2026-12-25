@@ -29,7 +29,7 @@ internal static class GgufPlanningChecks
         Check(plan.FileBytes==split.TotalBytes&&plan.WeightMiB>=plan.FileMiB&&plan.ContextSize==16000&&plan.FitsBudget,"Plan accounting");
         var legacyPolicy=new ContextMemoryPolicy{MaximumGiB=48,ReserveGiB=16,SafetyPercent=15};
         var large=ContextPlanner.BuildPlan(split with{TotalBytes=45L*1024*1024*1024},16000,100,453,332,70000,legacyPolicy);
-        Check(!large.FitsBudget&&large.BudgetMiB==ContextPlanner.AbsoluteBudgetMiB&&large.ReserveMiB>0,"Over budget");
+        Check(!large.FitsBudget&&large.BudgetMiB==48*1024&&large.EstimatedMarginMiB>0,"Over budget");
         var experiment=new ContextMemoryPolicy{MaximumGiB=0,ReserveGiB=8,SafetyPercent=5,AdditionalGiB=1};
         var custom=ContextPlanner.BuildPlan(split,16000,100,100,10,20000,experiment);
         Check(custom.BudgetMiB==20000-8192&&custom.RequiredMiB==1245&&custom.Policy==experiment,"Custom memory policy");
@@ -38,6 +38,35 @@ internal static class GgufPlanningChecks
         Check(ContextPlanner.CalculateBudget(100*1024,new())==98*1024,"Default budget");
         Check(ContextPlanner.CalculateBudget(100*1024,legacyPolicy)==48*1024,"Configured cap");
         Check(ContextPlanner.CalculateBudget(4*1024,experiment)==0,"Reserve floor");
+        var impossiblePolicy=new ContextMemoryPolicy{MaximumGiB=1,ReserveGiB=0,SafetyPercent=0,AdditionalGiB=0};
+        Task<ContextPlan> ImpossibleEstimate(int context)=>Task.FromResult(ContextPlanner.BuildPlan(one,context,1200,context/32,100,2048,impossiblePolicy));
+        var automaticFallback=await ContextPlanner.SelectAutomaticAsync(32768,4096,32768,ImpossibleEstimate);
+        Check(automaticFallback.AutomaticContext&&automaticFallback.Selection==ContextSelection.MinimumDoesNotFit&&
+            automaticFallback.ContextSize==32768&&automaticFallback.ExceedsBudget&&!automaticFallback.BudgetOverrideConfirmed,
+            "Automatic selection must surface an over-budget proposal without confirming it.");
+        var acceptedFallback=automaticFallback with{BudgetOverrideConfirmed=true};
+        Check(acceptedFallback.AutomaticContext&&acceptedFallback.ExceedsBudget&&acceptedFallback.BudgetOverrideConfirmed,
+            "A user-confirmed automatic fallback must retain distinct mode and budget state.");
+        Task<ContextPlan> MinimumAndMaximumDoNotFitButRequestedDoes(int context)
+        {
+            long weights=context==512?100:1200;
+            return Task.FromResult(ContextPlanner.BuildPlan(one,context,weights,context/32,100,2048,impossiblePolicy));
+        }
+        var fallbackWithinBudget=await ContextPlanner.SelectAutomaticAsync(8192,4096,512,MinimumAndMaximumDoNotFitButRequestedDoes);
+        Check(fallbackWithinBudget.AutomaticContext&&fallbackWithinBudget.Selection==ContextSelection.MinimumDoesNotFit&&
+            fallbackWithinBudget.FitsBudget&&fallbackWithinBudget.RequiresExplicitConfirmation&&!fallbackWithinBudget.AutomaticFallbackConfirmed,
+            "An in-budget configured size must still require confirmation when automatic selection cannot fit its minimum.");
+        var confirmedFallbackWithinBudget=fallbackWithinBudget with{AutomaticFallbackConfirmed=true};
+        Check(confirmedFallbackWithinBudget.FitsBudget&&confirmedFallbackWithinBudget.AutomaticFallbackConfirmed&&
+            !confirmedFallbackWithinBudget.BudgetOverrideConfirmed,"Automatic fallback confirmation must remain distinct from budget override.");
+        var manualOverBudget=ContextPlanner.BuildPlan(one,32768,1200,1024,100,2048,impossiblePolicy) with{Selection=ContextSelection.Manual};
+        Check(!manualOverBudget.AutomaticContext&&manualOverBudget.Selection==ContextSelection.Manual&&manualOverBudget.ExceedsBudget&&
+            !manualOverBudget.BudgetOverrideConfirmed,"Manual over-budget plan state.");
+        var fittingPolicy=new ContextMemoryPolicy{MaximumGiB=0,ReserveGiB=0,SafetyPercent=0,AdditionalGiB=0};
+        Task<ContextPlan> FittingEstimate(int context)=>Task.FromResult(ContextPlanner.BuildPlan(one,context,100,context/32,10,4096,fittingPolicy));
+        var automaticFit=await ContextPlanner.SelectAutomaticAsync(32768,4096,8192,FittingEstimate);
+        Check(automaticFit.AutomaticContext&&automaticFit.Selection==ContextSelection.ModelMaximum&&automaticFit.FitsBudget&&
+            !automaticFit.BudgetOverrideConfirmed,"Automatic selection should use the largest context that fits.");
         var profile=new ModelProfile{AutomaticContext=true,MemoryPolicy=experiment};
         Check(profile.Copy().MemoryPolicy==experiment&&profile.SameLoadSettings(profile.Copy()),"Policy copy");
         var changed=profile.Copy();changed.MemoryPolicy=changed.MemoryPolicy with{ReserveGiB=9};

@@ -44,8 +44,9 @@ public sealed class LlamaServer
     internal AgentResourceSample ResourceSample()=>AgentResourceSample.Capture(process);
     static string StatePath => Path.Combine(OrfenData.ProfileRoot,"llama-process.json");
     public LlamaServer(string? runtimeDirectory=null)=>this.runtimeDirectory=runtimeDirectory??AppContext.BaseDirectory;
+    bool diagnosticClient;
     internal void UseDiagnosticClient(HttpClient client,int diagnosticContextSize=131072)
-    { http=client;SupportsTools=true;SupportsSystemRole=true;contextSize=diagnosticContextSize; }
+    { diagnosticClient=true;http=client;SupportsTools=true;SupportsSystemRole=true;contextSize=diagnosticContextSize; }
 
     public async Task StartAsync(string model,ModelProfile? profile=null)
     {
@@ -153,10 +154,10 @@ public sealed class LlamaServer
     bool? preparedChatThinking;
 
     public async Task<IReadOnlyList<ChatMessage>> BuildContextAsync(IReadOnlyList<ChatMessage> savedMessages,bool includeHistory,string commonInstructions,string chatInstructions,CancellationToken cancellationToken,
-        int? historyLimit=null,Action<long,int>? historyStats=null)
+        int? historyLimit=null,Action<long,int>? historyStats=null,string? participantInstructions=null)
     {
         if(http==null)throw new InvalidOperationException(AppText.Pick("Движок не загружен.","Engine is not loaded."));
-        var text=InstructionComposer.Compose(commonInstructions,chatInstructions);
+        var text=InstructionComposer.Compose(commonInstructions,chatInstructions,participantInstructions);
         var instructions=new List<ChatMessage>();
         if(!string.IsNullOrWhiteSpace(text))
             instructions.Add(new ChatMessage("system",text));
@@ -188,7 +189,7 @@ public sealed class LlamaServer
         response.EnsureSuccessStatusCode();
         await using var stream=await response.Content.ReadAsStreamAsync(cancellationToken);
         using var reader=new StreamReader(stream);
-        var hasContent=false;var hadReasoning=false;string? finishReason=null;int? promptTokens=null;int? completionTokens=null;ServerTiming? timing=null;
+        var hasContent=false;var hadReasoning=false;var reasoningText=new LiveApplicationEvents.TextStream("Reasoning");string? finishReason=null;int? promptTokens=null;int? completionTokens=null;ServerTiming? timing=null;
         while(await reader.ReadLineAsync(cancellationToken) is{ } line)
         {
             if(!line.StartsWith("data: "))continue;
@@ -209,6 +210,7 @@ public sealed class LlamaServer
                 firstTokenAt??=clock.Elapsed;
                 if(!hadReasoning)reasoningState?.Invoke(true);
                 hadReasoning=true;
+                reasoningText.Append(reasoning.GetString());
             }
             if(delta.TryGetProperty("content",out var content)&&content.ValueKind==JsonValueKind.String)
             {
@@ -221,6 +223,7 @@ public sealed class LlamaServer
                 }
             }
         }
+        reasoningText.Flush();
         TimeSpan? generationDuration=firstTokenAt is { } first ? clock.Elapsed-first : null;
         if(timing!=null)timing=timing with{Input=timing.Input??promptTokens,Output=timing.Output??completionTokens};
         return new ChatResult(hasContent,hadReasoning,finishReason,promptTokens,completionTokens,firstTokenAt,generationDuration){Timing=timing,PreparedInput=prepared};
@@ -382,7 +385,7 @@ public sealed class LlamaServer
     public async Task StopAsync()
     {
         if(process!=null){try{if(!process.HasExited){process.Kill(true);await process.WaitForExitAsync();}}catch{}process.Dispose();process=null;}
-        http?.Dispose();http=null;ThinkingSupport=ThinkingSupport.Unknown;SupportsSystemRole=false;SupportsTools=false;ReportedSystemRole=null;ReportedTools=null;DeleteState();
+        http?.Dispose();http=null;ThinkingSupport=ThinkingSupport.Unknown;SupportsSystemRole=false;SupportsTools=false;ReportedSystemRole=null;ReportedTools=null;if(!diagnosticClient)DeleteState();diagnosticClient=false;
         StatusChanged?.Invoke(this,AppText.EngineNotLoaded);
     }
 

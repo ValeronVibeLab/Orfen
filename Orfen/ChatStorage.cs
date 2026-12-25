@@ -43,6 +43,18 @@ public static class ChatStorage
     static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     public static string DataPath => Path.Combine(OrfenData.ProfileRoot, "chats.json");
 
+    internal static void RestoreLegacy(ChatSession chat)
+    {
+        for(int i=0;i<chat.Messages.Count;i++)
+        {
+            var message=chat.Messages[i];
+            if(message.role!="assistant"||!string.IsNullOrEmpty(message.ModelKey))continue;
+            var measurement=chat.Measurements.LastOrDefault(x=>x.MessageId==message.Id);
+            if(measurement!=null&&!string.IsNullOrEmpty(measurement.ModelKey))
+                chat.Messages[i]=message with {ModelKey=measurement.ModelKey,ModelName=measurement.ModelName};
+        }
+    }
+
     public static ChatStore Load()
     {
         try
@@ -50,7 +62,7 @@ public static class ChatStorage
             if(!File.Exists(DataPath))return new();
             var store=JsonSerializer.Deserialize<ChatStore>(File.ReadAllText(DataPath),JsonOptions)??new();
             store.SystemInstructions??=string.Empty;
-            foreach(var chat in store.Chats){chat.Instructions??=string.Empty;chat.Messages??=[];chat.Measurements??=[];}
+            foreach(var chat in store.Chats){chat.Instructions??=string.Empty;chat.Messages??=[];chat.Measurements??=[];RestoreLegacy(chat);}
             return store;
         }
         catch(Exception ex)

@@ -34,7 +34,7 @@
           </Border>
         </Grid>
         <ControlTemplate.Triggers>
-          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="#29292F"/></Trigger>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush29292F}"/></Trigger>
           <Trigger Property="IsSelected" Value="True">
             <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush17171E}"/>
             
@@ -69,6 +69,23 @@
       </ControlTemplate>
     </Setter.Value></Setter>
   </Style>
+  <Style x:Key="OrfenContextComponentListStyle" TargetType="ListBox" BasedOn="{StaticResource OrfenListStyle}">
+    <Setter Property="Background" Value="{StaticResource SurfaceBrush181820}"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="Padding" Value="4"/>
+    <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="ListBox">
+        <Border Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}" ClipToBounds="True">
+          <ScrollViewer Focusable="False" CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}"
+                        VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
+                        HorizontalScrollBarVisibility="Disabled">
+            <ItemsPresenter/>
+          </ScrollViewer>
+        </Border>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
   <Style x:Key="OrfenListItemStyle" TargetType="ListBoxItem">
     <Setter Property="Foreground" Value="{StaticResource TextBrushBEBEBE}"/>
     <Setter Property="Background" Value="Transparent"/>
@@ -85,13 +102,16 @@
           <Border x:Name="FocusRing" BorderBrush="White" BorderThickness="1" CornerRadius="4" Visibility="Collapsed" IsHitTestVisible="False"/>
         </Grid>
         <ControlTemplate.Triggers>
-          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush25232F}"/><Setter Property="Foreground" Value="{StaticResource TextBrushD0D0D0}"/></Trigger>
-          <Trigger Property="IsSelected" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush352F43}"/><Setter Property="Foreground" Value="{StaticResource TextBrushE0E0E0}"/></Trigger>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush29292F}"/><Setter Property="Foreground" Value="{StaticResource NeutralHeadingBrush}"/></Trigger>
+          <Trigger Property="IsSelected" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush29292F}"/><Setter Property="Foreground" Value="{StaticResource NeutralHeadingBrush}"/></Trigger>
           <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="FocusRing" Property="Visibility" Value="Collapsed"/></Trigger>
           <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{StaticResource TextBrush707070}"/></Trigger>
         </ControlTemplate.Triggers>
       </ControlTemplate>
     </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="OrfenContextComponentListItemStyle" TargetType="ListBoxItem" BasedOn="{StaticResource OrfenListItemStyle}">
+    <Setter Property="Padding" Value="8,4"/>
   </Style>
   <Style x:Key="OrfenMenuStyle" TargetType="ContextMenu">
     <Setter Property="Background" Value="{StaticResource SurfaceBrush1E1E27}"/>
@@ -138,8 +158,8 @@
         <ControlTemplate.Triggers>
           <Trigger Property="HasItems" Value="True"><Setter TargetName="Arrow" Property="Visibility" Value="Visible"/></Trigger>
           <Trigger Property="IsChecked" Value="True"><Setter TargetName="CheckMark" Property="Visibility" Value="Visible"/><Setter TargetName="IconHost" Property="Visibility" Value="Collapsed"/></Trigger>
-          <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush2D2B39}"/></Trigger>
-          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="Background" Value="#29292F"/></Trigger>
+          <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush29292F}"/></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush29292F}"/></Trigger>
           <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{StaticResource TextBrush707070}"/></Trigger>
         </ControlTemplate.Triggers>
       </ControlTemplate>

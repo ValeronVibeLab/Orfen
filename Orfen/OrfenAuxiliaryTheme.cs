@@ -19,6 +19,25 @@ internal static class OrfenAuxiliaryTheme
     };
     internal static Style ResourceStyle(string key)=>(Style)System.Windows.Application.Current.FindResource(key);
     internal static Brush Color(string value)=>(Brush)new BrushConverter().ConvertFromString(value)!;
+    internal static UIElement DetachHostedBody(Window window)
+    {
+        if(window.Content is Border {Child:Grid layout}&&layout.RowDefinitions.Count>1)
+        {
+            var body=layout.Children.Cast<UIElement>().FirstOrDefault(x=>Grid.GetRow(x)==1);
+            if(body!=null){layout.Children.Remove(body);window.Content=null;return body;}
+        }
+        if(window.Content is not UIElement content)throw new InvalidOperationException("Window content is unavailable.");
+        window.Content=null;return content;
+    }
+    internal static void ApplySettingsResources(FrameworkElement element)
+    {
+        var resources=new ResourceDictionary();
+        resources.MergedDictionaries.Add(CreateInputResources());
+        resources[typeof(Button)]=ResourceStyle("OrfenAuxButtonStyle");
+        resources[typeof(System.Windows.Controls.CheckBox)]=ResourceStyle("OrfenSettingsOptionCheckStyle");
+        resources[typeof(System.Windows.Controls.TextBox)]=ResourceStyle("OrfenSettingsTextBoxStyle");
+        element.Resources.MergedDictionaries.Add(resources);
+    }
     internal static void Apply(Window window,bool resizable=false,bool settingsAppearance=false)
     {
         if(window.Content is not UIElement content)return;

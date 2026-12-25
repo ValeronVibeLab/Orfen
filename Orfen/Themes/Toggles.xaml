@@ -6,38 +6,38 @@
     <Setter Property="IsHitTestVisible" Value="False"/>
   </Style>
   <Style x:Key="OrfenCheckBoxStyle" TargetType="CheckBox">
-    <Setter Property="Foreground" Value="{StaticResource TextBrushD8D8D8}"/>
+    <Setter Property="Foreground" Value="{StaticResource NeutralSecondaryBrush}"/>
     <Setter Property="FontSize" Value="{x:Static local:UiTypography.Control}"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
       <Grid Background="Transparent">
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
         <Border x:Name="Box" Width="18" Height="18" VerticalAlignment="Top" Background="{StaticResource SurfaceBrush1B1B23}" BorderBrush="{StaticResource BorderBrush595365}" BorderThickness="1" CornerRadius="3">
-          <TextBlock x:Name="Mark" Text="вњ“" Foreground="{StaticResource TextBrushA8DFC0}" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <TextBlock x:Name="Mark" Text="&#x2713;" Foreground="{StaticResource NeutralActiveBrush}" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Border>
         <ContentPresenter Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True"/>
       </Grid>
       <ControlTemplate.Triggers>
-        <Trigger Property="IsChecked" Value="True"><Setter TargetName="Mark" Property="Visibility" Value="Visible"/><Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource SuccessBrush}"/></Trigger>
-        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#62626A"/></Trigger>
-        <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{StaticResource TextBrush686868}"/><Setter TargetName="Box" Property="Opacity" Value="0.55"/></Trigger>
+        <Trigger Property="IsChecked" Value="True"><Setter TargetName="Mark" Property="Visibility" Value="Visible"/><Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource NeutralActiveBrush}"/></Trigger>
+        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource NeutralFocusBrush}"/></Trigger>
+        <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{StaticResource NeutralDisabledBrush}"/><Setter TargetName="Box" Property="Opacity" Value="0.55"/></Trigger>
       </ControlTemplate.Triggers>
     </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key="OrfenRadioButtonStyle" TargetType="RadioButton">
-    <Setter Property="Foreground" Value="{StaticResource TextBrushD8D8D8}"/>
+    <Setter Property="Foreground" Value="{StaticResource NeutralSecondaryBrush}"/>
     <Setter Property="FontSize" Value="{x:Static local:UiTypography.Control}"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
       <Grid Background="Transparent">
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
         <Border x:Name="Ring" Width="18" Height="18" VerticalAlignment="Center" CornerRadius="9" Background="{StaticResource SurfaceBrush1B1B23}" BorderBrush="{StaticResource BorderBrush595365}" BorderThickness="1">
-          <Ellipse x:Name="Mark" Width="8" Height="8" Fill="{StaticResource SuccessBrush}" Visibility="Collapsed"/>
+          <Ellipse x:Name="Mark" Width="8" Height="8" Fill="{StaticResource NeutralActiveBrush}" Visibility="Collapsed"/>
         </Border>
         <ContentPresenter Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True"/>
       </Grid>
       <ControlTemplate.Triggers>
         <Trigger Property="IsChecked" Value="True"><Setter TargetName="Mark" Property="Visibility" Value="Visible"/></Trigger>
-        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Ring" Property="BorderBrush" Value="#62626A"/></Trigger>
-        <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{StaticResource TextBrush686868}"/><Setter TargetName="Ring" Property="Opacity" Value="0.55"/></Trigger>
+        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Ring" Property="BorderBrush" Value="{StaticResource NeutralFocusBrush}"/></Trigger>
+        <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{StaticResource NeutralDisabledBrush}"/><Setter TargetName="Ring" Property="Opacity" Value="0.55"/></Trigger>
       </ControlTemplate.Triggers>
     </ControlTemplate></Setter.Value></Setter>
   </Style>
@@ -45,33 +45,35 @@
     <Grid>
       <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="{x:Static local:UiLayout.ToggleCorners}" Padding="{x:Static local:UiLayout.TogglePadding}">
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-          <Ellipse x:Name="HistoryDot" Width="{x:Static local:UiLayout.DotSize}" Height="{x:Static local:UiLayout.DotSize}" Fill="{Binding Tag,RelativeSource={RelativeSource TemplatedParent}}" Margin="{x:Static local:UiLayout.DotGap}"/>
+          <Ellipse x:Name="HistoryDot" Width="{x:Static local:UiLayout.DotSize}" Height="{x:Static local:UiLayout.DotSize}" Fill="{StaticResource NeutralDisabledBrush}" Margin="{x:Static local:UiLayout.DotGap}"/>
           <ContentPresenter VerticalAlignment="Center"/>
         </StackPanel>
       </Border>
       <Border x:Name="StateOverlay" Background="Transparent" CornerRadius="{x:Static local:UiLayout.ToggleCorners}" IsHitTestVisible="False"/>
     </Grid>
     <ControlTemplate.Triggers>
+      <Trigger Property="IsChecked" Value="True"><Setter TargetName="HistoryDot" Property="Fill" Value="{Binding Tag,RelativeSource={RelativeSource TemplatedParent}}"/></Trigger>
       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="StateOverlay" Property="Background" Value="#18FFFFFF"/></Trigger>
       <Trigger Property="IsPressed" Value="True"><Setter TargetName="StateOverlay" Property="Background" Value="#22000000"/></Trigger>
-      <Trigger Property="IsEnabled" Value="False"><Setter TargetName="StateOverlay" Property="Background" Value="Transparent"/><Setter TargetName="Chrome" Property="Opacity" Value="0.55"/><Setter Property="Foreground" Value="{StaticResource TextBrush686868}"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter TargetName="StateOverlay" Property="Background" Value="Transparent"/><Setter TargetName="Chrome" Property="Opacity" Value="0.55"/><Setter Property="Foreground" Value="{StaticResource NeutralDisabledBrush}"/></Trigger>
     </ControlTemplate.Triggers>
   </ControlTemplate>
   <ControlTemplate x:Key="OrfenModeToggleTemplate" TargetType="ToggleButton">
     <Grid>
       <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{x:Static local:UiLayout.ButtonCorners}" Padding="{x:Static local:UiLayout.TogglePadding}">
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-          <Ellipse Width="{x:Static local:UiLayout.DotSize}" Height="{x:Static local:UiLayout.DotSize}" Fill="{Binding Tag,RelativeSource={RelativeSource TemplatedParent}}" Margin="{x:Static local:UiLayout.DotGap}"/>
+          <Ellipse x:Name="ModeDot" Width="{x:Static local:UiLayout.DotSize}" Height="{x:Static local:UiLayout.DotSize}" Fill="{StaticResource NeutralDisabledBrush}" Margin="{x:Static local:UiLayout.DotGap}"/>
           <ContentPresenter VerticalAlignment="Center"/>
         </StackPanel>
       </Border>
       <Border x:Name="StateOverlay" Background="Transparent" CornerRadius="{x:Static local:UiLayout.ButtonCorners}" IsHitTestVisible="False"/>
     </Grid>
     <ControlTemplate.Triggers>
-      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="StateOverlay" Property="Background" Value="#18FFFFFF"/></Trigger>
+      <Trigger Property="IsChecked" Value="True"><Setter TargetName="ModeDot" Property="Fill" Value="{Binding Tag,RelativeSource={RelativeSource TemplatedParent}}"/><Setter Property="Foreground" Value="{StaticResource NeutralActiveBrush}"/></Trigger>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="StateOverlay" Property="Background" Value="#18FFFFFF"/><Setter Property="Foreground" Value="{StaticResource NeutralActiveBrush}"/></Trigger>
       <Trigger Property="IsPressed" Value="True"><Setter TargetName="StateOverlay" Property="Background" Value="#22000000"/></Trigger>
-      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource TextBrushD0D0D0}"/></Trigger>
-      <Trigger Property="IsEnabled" Value="False"><Setter TargetName="StateOverlay" Property="Background" Value="Transparent"/><Setter TargetName="Chrome" Property="Opacity" Value="0.55"/><Setter Property="Foreground" Value="{StaticResource TextBrush686868}"/></Trigger>
+      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource NeutralFocusBrush}"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter TargetName="StateOverlay" Property="Background" Value="Transparent"/><Setter TargetName="Chrome" Property="Opacity" Value="0.55"/><Setter Property="Foreground" Value="{StaticResource NeutralDisabledBrush}"/></Trigger>
     </ControlTemplate.Triggers>
   </ControlTemplate>
   <ControlTemplate x:Key="WorkspaceSegmentTemplate" TargetType="ToggleButton">
@@ -92,7 +94,7 @@
         <Setter Property="Foreground" Value="{Binding Tag,RelativeSource={RelativeSource Self}}"/>
       </Trigger>
       <Trigger Property="IsEnabled" Value="False">
-        <Setter TargetName="Dot" Property="Fill" Value="{StaticResource IndicatorFillBrush666666}"/>
+        <Setter TargetName="Dot" Property="Fill" Value="{StaticResource NeutralDisabledBrush}"/>
         <Setter TargetName="Chrome" Property="Opacity" Value="0.55"/>
         <Setter Property="Foreground" Value="{StaticResource TextBrush686868}"/>
       </Trigger>
@@ -116,7 +118,7 @@
         <Setter Property="Foreground" Value="{Binding Tag,RelativeSource={RelativeSource Self}}"/>
       </Trigger>
       <Trigger Property="IsEnabled" Value="False">
-        <Setter TargetName="Dot" Property="Fill" Value="{StaticResource IndicatorFillBrush666666}"/>
+        <Setter TargetName="Dot" Property="Fill" Value="{StaticResource NeutralDisabledBrush}"/>
         <Setter TargetName="Chrome" Property="Opacity" Value="0.55"/>
         <Setter Property="Foreground" Value="{StaticResource TextBrush686868}"/>
       </Trigger>
@@ -183,34 +185,35 @@
     <Setter Property="Cursor" Value="Hand"/>
     <Setter Property="Template" Value="{StaticResource OrfenToggleTemplate}"/>
   </Style>
-<Style x:Key="PillModeToggleStyle" TargetType="ToggleButton" BasedOn="{StaticResource OrfenToggleBaseStyle}"><Setter Property="Height" Value="{x:Static local:UiLayout.ToggleHeight}"/><Setter Property="MinWidth" Value="96"/><Setter Property="Foreground" Value="{StaticResource TextBrush909090}"/><Setter Property="Background" Value="{StaticResource SurfaceBrush1B1B23}"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/><Setter Property="Tag" Value="{StaticResource SuccessBrush}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush2C2B36}"/><Setter Property="Foreground" Value="{StaticResource TextBrushC8C8C8}"/></Trigger><Trigger Property="IsChecked" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush29342F}"/><Setter Property="Foreground" Value="{StaticResource TextBrushA8DFC0}"/></Trigger></Style.Triggers></Style>
+<Style x:Key="PillModeToggleStyle" TargetType="ToggleButton" BasedOn="{StaticResource OrfenToggleBaseStyle}"><Setter Property="Height" Value="{x:Static local:UiLayout.ToggleHeight}"/><Setter Property="MinWidth" Value="96"/><Setter Property="Foreground" Value="{StaticResource NeutralSecondaryBrush}"/><Setter Property="Background" Value="{StaticResource SurfaceBrush1B1B23}"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/><Setter Property="Tag" Value="{StaticResource NeutralActiveBrush}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush2C2B36}"/><Setter Property="Foreground" Value="{StaticResource NeutralActiveBrush}"/></Trigger><Trigger Property="IsChecked" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush2C2B36}"/><Setter Property="Foreground" Value="{StaticResource NeutralActiveBrush}"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{StaticResource NeutralDisabledBrush}"/></Trigger></Style.Triggers></Style>
 <Style x:Key="ModeToggleStyle" TargetType="ToggleButton" BasedOn="{StaticResource OrfenToggleBaseStyle}">
   <Setter Property="Template" Value="{StaticResource OrfenModeToggleTemplate}"/>
   <Setter Property="MinWidth" Value="112"/>
-  <Setter Property="Foreground" Value="{StaticResource TextBrushD0D0D0}"/>
+  <Setter Property="Foreground" Value="{StaticResource NeutralSecondaryBrush}"/>
   <Setter Property="Background" Value="{StaticResource SurfaceBrush1B1B23}"/>
   <Setter Property="BorderBrush" Value="{StaticResource BorderBrush595365}"/>
   <Setter Property="BorderThickness" Value="1"/>
-  <Setter Property="Tag" Value="{StaticResource IndicatorFillBrush666666}"/>
+  <Setter Property="Tag" Value="{StaticResource NeutralActiveBrush}"/>
   <Style.Triggers>
-    <Trigger Property="IsChecked" Value="True"><Setter Property="Tag" Value="{StaticResource IndicatorFillBrushF2C94C}"/><Setter Property="BorderBrush" Value="{StaticResource BorderBrush68513E}"/></Trigger>
+    <Trigger Property="IsChecked" Value="True"><Setter Property="Foreground" Value="{StaticResource NeutralActiveBrush}"/><Setter Property="Tag" Value="{StaticResource NeutralActiveBrush}"/><Setter Property="BorderBrush" Value="{StaticResource BorderBrush595365}"/></Trigger>
+    <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{StaticResource NeutralActiveBrush}"/></Trigger>
   </Style.Triggers>
 </Style>
 <Style x:Key="WorkspaceToggleStyle" TargetType="ToggleButton" BasedOn="{StaticResource OrfenToggleBaseStyle}">
   <Setter Property="Template" Value="{StaticResource WorkspaceSegmentTemplate}"/>
   <Setter Property="MinWidth" Value="0"/>
-  <Setter Property="Foreground" Value="{StaticResource TextBrushD0D0D0}"/>
+  <Setter Property="Foreground" Value="{StaticResource NeutralSecondaryBrush}"/>
   <Setter Property="Background" Value="{StaticResource SurfaceBrush1B1B23}"/>
-  <Setter Property="Tag" Value="{StaticResource IndicatorFillBrush666666}"/>
-  <Style.Triggers><Trigger Property="IsChecked" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush29342F}"/><Setter Property="Tag" Value="{StaticResource SuccessBrush}"/></Trigger></Style.Triggers>
+  <Setter Property="Tag" Value="{StaticResource NeutralActiveBrush}"/>
+  <Style.Triggers><Trigger Property="IsChecked" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush2C2B36}"/><Setter Property="Foreground" Value="{StaticResource NeutralActiveBrush}"/><Setter Property="Tag" Value="{StaticResource NeutralActiveBrush}"/></Trigger><Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{StaticResource NeutralActiveBrush}"/></Trigger></Style.Triggers>
 </Style>
 <Style x:Key="FullAccessToggleStyle" TargetType="ToggleButton" BasedOn="{StaticResource OrfenToggleBaseStyle}">
   <Setter Property="Template" Value="{StaticResource FullAccessSegmentTemplate}"/>
   <Setter Property="MinWidth" Value="0"/>
-  <Setter Property="Foreground" Value="{StaticResource TextBrushD0D0D0}"/>
+  <Setter Property="Foreground" Value="{StaticResource NeutralSecondaryBrush}"/>
   <Setter Property="Background" Value="{StaticResource SurfaceBrush1B1B23}"/>
-  <Setter Property="Tag" Value="{StaticResource IndicatorFillBrush666666}"/>
-  <Style.Triggers><Trigger Property="IsChecked" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush332129}"/><Setter Property="Tag" Value="{StaticResource IndicatorFillBrushF06F7A}"/></Trigger></Style.Triggers>
+  <Setter Property="Tag" Value="{StaticResource NeutralDisabledBrush}"/>
+  <Style.Triggers><Trigger Property="IsChecked" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush332129}"/><Setter Property="Foreground" Value="{StaticResource NeutralActiveBrush}"/><Setter Property="Tag" Value="{StaticResource StatusErrorBrush}"/></Trigger></Style.Triggers>
 </Style>
   <ControlTemplate x:Key="DevelopmentControlTemplate" TargetType="ToggleButton">
     <Grid>
@@ -247,10 +250,10 @@
     <Setter Property="BorderBrush" Value="{StaticResource DevelopmentModeOutline}"/>
     <Setter Property="Tag" Value="{StaticResource DevelopmentHighlightBrush}"/>
     <Style.Triggers>
-      <Trigger Property="IsChecked" Value="True"><Setter Property="Background" Value="{StaticResource DevelopmentModeActiveFill}"/></Trigger>
+      <Trigger Property="IsChecked" Value="True"><Setter Property="Background" Value="{StaticResource DevelopmentModeActiveFill}"/><Setter Property="BorderBrush" Value="{StaticResource DevelopmentModeOutline}"/><Setter Property="Foreground" Value="{StaticResource NeutralHeadingBrush}"/></Trigger>
       <MultiTrigger>
         <MultiTrigger.Conditions><Condition Property="IsMouseOver" Value="True"/><Condition Property="IsEnabled" Value="True"/></MultiTrigger.Conditions>
-        <Setter Property="BorderBrush" Value="{StaticResource BorderBrush68513E}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource DevelopmentModeOutline}"/>
       </MultiTrigger>
     </Style.Triggers>
   </Style>
@@ -290,7 +293,7 @@
       </MultiTrigger>
     </Style.Triggers>
   </Style>
-<Style x:Key="OrfenOptionCheckStyle" TargetType="CheckBox"><Setter Property="Height" Value="30"/><Setter Property="Foreground" Value="{StaticResource TextBrushAAAAAA}"/><Setter Property="Tag" Value="#70A383"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="0"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox"><Border x:Name="Box" Height="30" Background="Transparent" BorderThickness="1" BorderBrush="Transparent" Padding="3,0,7,0"><StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Ellipse x:Name="Dot" Width="8" Height="8" Fill="{StaticResource IndicatorFillBrush5B5B5B}" Margin="0,0,7,0"/><TextBlock Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" FontSize="{x:Static local:UiTypography.Technical}" VerticalAlignment="Center"/></StackPanel></Border><ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="Dot" Property="Fill" Value="{Binding Tag,RelativeSource={RelativeSource TemplatedParent}}"/><Setter Property="Foreground" Value="{StaticResource TextBrushD8D8D8}"/></Trigger><Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{StaticResource TextBrushEEEEEE}"/></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#62626A"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter TargetName="Dot" Property="Fill" Value="{StaticResource IndicatorFillBrush4D4B59}"/><Setter Property="Foreground" Value="{StaticResource TextBrush686868}"/><Setter Property="Cursor" Value="Arrow"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+<Style x:Key="OrfenOptionCheckStyle" TargetType="CheckBox"><Setter Property="Height" Value="30"/><Setter Property="Foreground" Value="{StaticResource NeutralSecondaryBrush}"/><Setter Property="Tag" Value="{StaticResource NeutralActiveBrush}"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="0"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox"><Border x:Name="Box" Height="30" Background="Transparent" BorderThickness="1" BorderBrush="Transparent" Padding="3,0,7,0"><StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Ellipse x:Name="Dot" Width="8" Height="8" Fill="{StaticResource NeutralDisabledBrush}" Margin="0,0,7,0"/><TextBlock Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" FontSize="{x:Static local:UiTypography.Technical}" VerticalAlignment="Center"/></StackPanel></Border><ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="Dot" Property="Fill" Value="{Binding Tag,RelativeSource={RelativeSource TemplatedParent}}"/><Setter Property="Foreground" Value="{StaticResource NeutralActiveBrush}"/></Trigger><Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{StaticResource NeutralActiveBrush}"/><Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource NeutralFocusBrush}"/></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource NeutralFocusBrush}"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter TargetName="Dot" Property="Fill" Value="{StaticResource NeutralDisabledBrush}"/><Setter Property="Foreground" Value="{StaticResource NeutralDisabledBrush}"/><Setter Property="Cursor" Value="Arrow"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
   <Style x:Key="OrfenSettingsOptionCheckStyle" TargetType="CheckBox" BasedOn="{StaticResource OrfenOptionCheckStyle}">
     <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
     <Setter Property="Template">
@@ -298,20 +301,20 @@
         <ControlTemplate TargetType="CheckBox">
           <Border Background="Transparent" Padding="3,0,7,0" Height="30">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <Ellipse x:Name="Dot" Width="8" Height="8" Fill="{StaticResource IndicatorFillBrush5B5B5B}" Margin="0,0,7,0"/>
+              <Ellipse x:Name="Dot" Width="8" Height="8" Fill="{StaticResource NeutralDisabledBrush}" Margin="0,0,7,0"/>
               <TextBlock x:Name="Label" Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" FontSize="{x:Static local:UiTypography.Technical}" VerticalAlignment="Center"/>
             </StackPanel>
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsChecked" Value="True">
               <Setter TargetName="Dot" Property="Fill" Value="{Binding Tag,RelativeSource={RelativeSource TemplatedParent}}"/>
-              <Setter Property="Foreground" Value="{StaticResource TextBrushD8D8D8}"/>
+              <Setter Property="Foreground" Value="{StaticResource NeutralActiveBrush}"/>
             </Trigger>
-            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{StaticResource TextBrushEEEEEE}"/></Trigger>
+            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{StaticResource NeutralActiveBrush}"/></Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Label" Property="TextDecorations" Value="Underline"/></Trigger>
             <Trigger Property="IsEnabled" Value="False">
-              <Setter TargetName="Dot" Property="Fill" Value="{StaticResource IndicatorFillBrush4D4B59}"/>
-              <Setter Property="Foreground" Value="{StaticResource TextBrush686868}"/>
+              <Setter TargetName="Dot" Property="Fill" Value="{StaticResource NeutralDisabledBrush}"/>
+              <Setter Property="Foreground" Value="{StaticResource NeutralDisabledBrush}"/>
               <Setter Property="Cursor" Value="Arrow"/>
             </Trigger>
           </ControlTemplate.Triggers>

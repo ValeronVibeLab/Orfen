@@ -7,14 +7,79 @@ using System.Text.Json.Serialization;
 
 namespace Orfen;
 
+internal static class ContextInstructionSources
+{
+    internal const string CommentActions="Briefly comment on your actions in the language of the user's task.";
+    internal const string CrossExecutor="";
+    internal const string Handoff="";
+    internal static string Laboratory(string root,bool restricted,bool fullAccess,IReadOnlyDictionary<string,string>? templates=null)
+    {
+        var access=restricted?"Ограничение рабочей папкой ВКЛЮЧЕНО: файловые операции и cwd должны оставаться внутри workspace; разрешены команды python, py, dotnet, node и uv, а также относительный путь к .exe внутри workspace. Абсолютные пути файлов и cwd допустимы только внутри workspace; абсолютный путь к executable и внешние программы, включая cmd.exe и powershell.exe, блокируются. Reparse points всегда запрещены.":"Ограничение рабочей папкой ВЫКЛЮЧЕНО: файловые операции, cwd и программы могут указывать на доступные Windows пути за пределами workspace. Reparse points по-прежнему запрещены.";
+        string editable=EditableInstructions.FollowedBySpace(EditableInstructions.Resolve(templates,"laboratory",EditableInstructions.Laboratory));
+        return $"# Лаборатория Orfen\nWorkspace root: {root}. Относительные пути файлов считаются от workspace root. {editable}{access} {(fullAccess?"Полный доступ включён: подтверждение запуска не требуется.":"Полный доступ выключен: запуск процессов требует подтверждения.")}";
+    }
+}
+
+// Read-only view for settings and diagnostics. Runtime-only values must be
+// supplied by their owner; a missing value is never invented here.
+internal sealed record ContextComponent(string Kind,string? Text,string? UnavailableReason=null)
+{
+    internal bool Available=>UnavailableReason==null;
+}
+internal sealed record ContextComponentInputs(
+    string? GlobalInstructions=null,string? ChatInstructions=null,
+    string? CurrentModel=null,string? OtherModel=null,string? WorkspaceRoot=null,
+    bool? RestrictToWorkspace=null,bool? FullAccess=null,
+    bool? MemoryRead=null,bool? MemoryWrite=null,bool? AutomaticMemory=null,
+    ReflectivePlan? Plan=null,string? Environment=null,string? Tools=null,
+    string? TaskState=null,string? OperationRegistry=null);
+internal static class ContextComponents
+{
+    internal static IReadOnlyDictionary<string,ContextComponent> Read(ContextComponentInputs input,LaboratoryAgent? agent=null)
+    {
+        static ContextComponent Value(string kind,string? text)=>text==null?new(kind,null,"Unavailable"):new(kind,text);
+        var live=agent?.CurrentContextData;
+        var templates=agent?.InstructionTemplates;
+        var work=input.MemoryRead.HasValue&&input.MemoryWrite.HasValue&&input.AutomaticMemory.HasValue
+            ?new ReflectivePlan{Modules=new MemoryModuleOptions(),InstructionTemplates=templates}.WorkPrompt(input.MemoryRead.Value,input.MemoryWrite.Value,input.AutomaticMemory.Value):null;
+        var analysisPlan=input.Plan==null?null:new ReflectivePlan{Modules=input.Plan.Modules,InstructionTemplates=templates};
+        return new Dictionary<string,ContextComponent>{
+            ["global"]=Value("user",input.GlobalInstructions),["chat"]=Value("user",input.ChatInstructions),
+            ["hybrid"]=Value("dynamic",input.CurrentModel!=null&&input.OtherModel!=null?ChatAttribution.HybridInstructions(input.CurrentModel,input.OtherModel,templates):null),
+            ["laboratory"]=Value("dynamic",input.WorkspaceRoot!=null&&input.RestrictToWorkspace.HasValue&&input.FullAccess.HasValue?ContextInstructionSources.Laboratory(input.WorkspaceRoot,input.RestrictToWorkspace.Value,input.FullAccess.Value,templates):null),
+            ["agent_work"]=Value("dynamic",work),["comment_actions"]=Value("template",EditableInstructions.Resolve(templates,"comment_actions",ContextInstructionSources.CommentActions)),
+            ["handoff"]=Value("template",EditableInstructions.Resolve(templates,"handoff",ContextInstructionSources.Handoff)),["cross_executor"]=Value("template",EditableInstructions.Resolve(templates,"handoff",ContextInstructionSources.Handoff)),
+            ["initial_analysis"]=Value("dynamic",analysisPlan?.AnalysisPrompt()),["periodic_analysis"]=Value("dynamic",analysisPlan?.AnalysisPrompt("periodic_analysis")),
+            ["tool_recovery"]=Value("template",EditableInstructions.Resolve(templates,"tool_recovery",LaboratoryToolRecovery.Instruction)),
+            ["environment"]=Value("current",agent==null?input.Environment:live?.Environment),["tools"]=Value("current",agent==null?input.Tools:live?.Tools),
+            ["task_state"]=Value("current",agent==null?input.TaskState:live?.TaskState),["operation_registry"]=Value("current",agent==null?input.OperationRegistry:live?.OperationRegistry),
+            ["last_request"]=ContextInspector.ReadLatestRequest()
+        };
+    }
+}
+
 
 public static class LaboratoryDiagnostics
 {
     static readonly object Gate=new();
-    public static string LogPath=>Path.Combine(OrfenData.ProfileRoot,"laboratory.log");
-    public static void Log(string text)
+    static readonly Dictionary<string,(DateTime Written,int Repeats)> RecentDiagnostics=new();
+    public static string LogPath=>Path.Combine(DiagnosticLogPaths.TestDirectory??OrfenData.ProfileRoot,"laboratory.log");
+    public static void Log(string text,string? level=null,bool repeatable=false)
     {
-        try{lock(Gate){Directory.CreateDirectory(Path.GetDirectoryName(LogPath)!);File.AppendAllText(LogPath,$"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} | {text}{Environment.NewLine}");}}
+        try{lock(Gate){
+            var severity=level??DiagnosticLevels.Infer(text);
+            var key=severity+"|"+text;
+            var now=DateTime.UtcNow;
+            if(repeatable&&RecentDiagnostics.TryGetValue(key,out var previous))
+            {
+                if(now-previous.Written<TimeSpan.FromSeconds(30)){RecentDiagnostics[key]=(previous.Written,previous.Repeats+1);return;}
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(LogPath)!);
+            if(repeatable&&RecentDiagnostics.TryGetValue(key,out var prior)&&prior.Repeats>0)
+                File.AppendAllText(LogPath,$"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} | [DEBUG] Diagnostic repeated {prior.Repeats} times: {text}{Environment.NewLine}");
+            File.AppendAllText(LogPath,$"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} | [{severity}] {text}{Environment.NewLine}");
+            if(repeatable){if(RecentDiagnostics.Count>=512&&!RecentDiagnostics.ContainsKey(key))RecentDiagnostics.Remove(RecentDiagnostics.MinBy(x=>x.Value.Written).Key);RecentDiagnostics[key]=(now,0);}
+        }}
         catch{}
     }
 }
@@ -29,6 +94,7 @@ public sealed class LaboratoryOperation
     public DateTime Time { get; set; }=DateTime.Now;
     public required string Actor { get; set; }
     public string ModelName { get; set; }="Модель";
+    public string? ModelKey { get; set; }
     public required string Tool { get; set; }
     public string Status { get; set; }="Requested";
     public string Target { get; set; }="";
@@ -94,7 +160,7 @@ public sealed class LaboratoryWorkspace
         Directory.CreateDirectory(RootPath);EnsureNoReparsePoints(RootPath);
         var projectFile=Path.Combine(RootPath,"PROJECT.md");
         if(!File.Exists(projectFile))File.WriteAllText(projectFile,"# Экспериментальный проект\n\nРабочая область лаборатории Orfen.\n");
-        history=new LaboratoryHistoryStore(ProjectName,RootPath,historyBase);var loaded=history.Load();foreach(var operation in loaded.Operations)Operations.Add(operation);if(loaded.Warnings.Count>0)SetHistoryWarning(string.Join(" ",loaded.Warnings));RecoverInterruptedOperations();
+        history=new LaboratoryHistoryStore(ProjectName,RootPath,historyBase);var loaded=history.Load();foreach(var operation in loaded.Operations)Operations.Add(operation);if(loaded.Warnings.Count>0)SetHistoryWarning(string.Join(" ",loaded.Warnings));RecoverInterruptedOperations();ApplyDisplayCutoff();
     }
     public void SetRootPath(string path)
     {
@@ -103,20 +169,32 @@ public sealed class LaboratoryWorkspace
         RootPath=full;EnsureNoReparsePoints(RootPath);ProjectRootPath=RootPath;WorkingDirectory=ProjectRootPath;EnvironmentRoot=null;history=new LaboratoryHistoryStore(ProjectName,RootPath);
         Operations.Clear();HistoryWarning=null;var loaded=history.Load();foreach(var operation in loaded.Operations)Operations.Add(operation);
         if(loaded.Warnings.Count>0)SetHistoryWarning(string.Join(" ",loaded.Warnings));
-        RecoverInterruptedOperations();Changed?.Invoke(this,EventArgs.Empty);
+        RecoverInterruptedOperations();ApplyDisplayCutoff();Changed?.Invoke(this,EventArgs.Empty);
     }
     public void RecordOperation(LaboratoryOperation operation)
     {
         LaboratoryOperationDiagnostics.RedactSensitiveFields(operation);
+        if(operation.DiagnosticStage=="tool_execution_result")
+            LiveApplicationEvents.Add("Tool result",JsonSerializer.Serialize(new{operation.Tool,operation.Status,operation.Result,operation.ResultSentToModel,operation.DurationMilliseconds},ContextInspector.Options),operation.IsError?"ERROR":"INFO",operation.ModelName);
         try{history.Append(operation);}
         catch(Exception error){SetHistoryWarning($"История разработки не сохраняется: {error.Message}");LaboratoryDiagnostics.Log($"laboratory history append failed: {error}");}
         Operations.Add(operation);Changed?.Invoke(this,EventArgs.Empty);
     }
     public void ClearDisplayedOperations()
     {
+        if(Operations.Count>0)history.HideDisplayedThrough(Operations[^1].Id);
         Operations.Clear();
-        LaboratoryDiagnostics.Log("laboratory journal display cleared; persisted history retained");
+        LaboratoryDiagnostics.Log("laboratory journal display cleared persistently; persisted history retained");
         Changed?.Invoke(this,EventArgs.Empty);
+    }
+    void ApplyDisplayCutoff()
+    {
+        var cutoff=history.ReadDisplayCutoff();
+        if(cutoff is null)return;
+        var last=Operations.ToList().FindLastIndex(operation=>operation.Id==cutoff.Value);
+        if(last<0)return;
+        var visible=Operations.Skip(last+1).ToArray();Operations.Clear();
+        foreach(var operation in visible)Operations.Add(operation);
     }
     public IReadOnlyList<LaboratoryOperation> LatestRequestOperations()
     {
@@ -143,7 +221,7 @@ public sealed class LaboratoryWorkspace
                 var attributes=File.GetAttributes(path);if((attributes&FileAttributes.ReparsePoint)!=0)continue;var isDirectory=(attributes&FileAttributes.Directory)!=0;if(isDirectory&&DirectoryExclusion(path) is { } reason)
                 {
                     
-                    LaboratoryDiagnostics.Log($"filesystem traversal excluded: {path}; reason={reason}");continue;
+                    LaboratoryDiagnostics.Log($"filesystem traversal excluded: {path}; reason={reason}","TRACE",true);continue;
                 }
                 result.Add(Path.GetRelativePath(folder,path)+(isDirectory?Path.DirectorySeparatorChar.ToString():""));if(isDirectory)pending.Push(path);if(result.Count>=600)break;
             }
@@ -565,7 +643,7 @@ public sealed class LaboratoryWorkspace
                 if((attributes&FileAttributes.ReparsePoint)!=0)continue;
                 if((attributes&FileAttributes.Directory)!=0)
                 {
-                    if(DirectoryExclusion(entry) is { } reason){LaboratoryDiagnostics.Log($"filesystem traversal excluded: {entry}; reason={reason}");continue;}
+                    if(DirectoryExclusion(entry) is { } reason){LaboratoryDiagnostics.Log($"filesystem traversal excluded: {entry}; reason={reason}","TRACE",true);continue;}
                     pending.Push(entry);
                 }
                 else yield return entry;
@@ -609,6 +687,9 @@ public sealed class LaboratoryWorkspace
 
 public sealed class LaboratoryAgent
 {
+    internal sealed record LiveContextData(string? Environment=null,string? Tools=null,string? TaskState=null,string? OperationRegistry=null);
+    LiveContextData? currentContextData;
+    internal LiveContextData? CurrentContextData=>Volatile.Read(ref currentContextData);
     public sealed record UsageSummary(int? InputTokens,int? OutputTokens,double GenerationSeconds,int ModelResponses)
     {
         public UsageSummary Add(int? inputTokens,int? outputTokens,double generationSeconds)
@@ -621,10 +702,26 @@ public sealed class LaboratoryAgent
     internal ModelInteractionPolicy InteractionPolicy { get; init; } = new(false);
     public AgentExecutionOptions ExecutionOptions {get;set;}=new();
     public AgentModuleSettings Modules {get;set;}=new();
+    internal IReadOnlyDictionary<string,string>? InstructionTemplates {get;set;}
     public string? ArchiveRoot {get;set;}
     public event Action<long,string>? IntermediateText;
     public bool FullAccessEnabled {get;set;}
     public string CurrentModelName {get;set;}="Модель";
+    internal bool LastRunCanHandoff {get;private set;}
+    internal IReadOnlyList<ChatMessage>? PreviousExecutorHistory(IReadOnlyList<ChatMessage> messages,Guid chatId,string key)
+    {
+        string root=ArchiveRoot??Path.Combine(OrfenData.ProfileRoot,"Laboratory","ModularAgent");
+        for(int i=messages.Count-2;i>=0;i--)
+        {
+            string? owner=AgentHistoryArchive.DialogueOwner(root,chatId,messages[i].Id);
+            if(owner==null)continue;
+            if(string.Equals(owner,key,StringComparison.OrdinalIgnoreCase))return null;
+            for(int start=i;start>=0;start--)
+                if(messages[start].role=="user")return messages.Skip(start).ToArray();
+            return null;
+        }
+        return null;
+    }
     public IReadOnlyList<string> AvailableToolNames=>ToolNameList.Concat(new[]{"history_search","memory_read","memory_write","task_manage"}).ToArray();
     public string ModelName=>AppText.DefaultModelLabel;
     public string ThinkingStatus=>AppText.StatusPlanning;
@@ -637,10 +734,11 @@ public sealed class LaboratoryAgent
     internal TaskMetrics? LastMetrics {get;private set;}
     internal event Action<TaskMetrics>? MetricsChanged;
     public LaboratoryAgent(HybridModelEngine server,LaboratoryWorkspace workspace){this.server=server;this.workspace=workspace;processRunner=new LaboratoryProcessRunner(workspace.RootPath);}
-    public async Task<string> RunAsync(IReadOnlyList<ChatMessage> context,CancellationToken token,LaboratorySupplementQueue? supplements=null,IReadOnlyList<ChatMessage>? sourceHistory=null,Guid? chatId=null,Guid? messageId=null)
+    public async Task<string> RunAsync(IReadOnlyList<ChatMessage> context,CancellationToken token,LaboratorySupplementQueue? supplements=null,IReadOnlyList<ChatMessage>? sourceHistory=null,Guid? chatId=null,Guid? messageId=null,bool handoff=false,Action<ModelActivityPhase>? activityStatus=null)
     {
         if(!InteractionPolicy.Allows(OrfenInteractionFeature.Agent))
             throw new InvalidOperationException("The agent is unavailable in Clean Mode.");
+        LastRunCanHandoff=false;
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);
         if(ExecutionOptions.MaxSeconds>0)deadline.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(ExecutionOptions.MaxSeconds,1,86400)));
         Guid task=messageId??Guid.NewGuid();
@@ -648,15 +746,16 @@ public sealed class LaboratoryAgent
             metrics=>{LastMetrics=metrics;MetricsChanged?.Invoke(metrics);},new{context_mode=server.EffectiveHistoryLimit.HasValue?"LimitedHistory":"FullHistory",memory_and_analysis=Modules,
                 generation=server.ActiveLocalProfile});
         string status="failed";
-        try{var answer=await RunCoreAsync(context,deadline.Token,supplements,sourceHistory,chatId,task);status="completed";return answer;}
+        Volatile.Write(ref currentContextData,new LiveContextData());
+        try{var answer=await RunCoreAsync(context,deadline.Token,supplements,sourceHistory,chatId,task,handoff,activityStatus);status="completed";return answer;}
         catch(OperationCanceledException) when(deadline.IsCancellationRequested&&!token.IsCancellationRequested)
         {status="time-limit";LaboratoryDiagnostics.Log("agent stopped: task time limit");return "[Достигнут лимит времени задачи.]";}
         catch(LaboratoryContextLimitException){status="context-limit";throw;}
         catch(LaboratoryGenerationLimitException){status="generation-limit";throw;}
         catch(OperationCanceledException){status="cancelled";throw;}
-        finally{LastMetrics=monitor.Finish(status);}
+        finally{Volatile.Write(ref currentContextData,null);LastMetrics=monitor.Finish(status);}
     }
-    async Task<string> RunCoreAsync(IReadOnlyList<ChatMessage> context,CancellationToken token,LaboratorySupplementQueue? supplements,IReadOnlyList<ChatMessage>? sourceHistory,Guid? chatId,Guid? messageId)
+    async Task<string> RunCoreAsync(IReadOnlyList<ChatMessage> context,CancellationToken token,LaboratorySupplementQueue? supplements,IReadOnlyList<ChatMessage>? sourceHistory,Guid? chatId,Guid? messageId,bool handoff,Action<ModelActivityPhase>? activityStatus)
     {
         LastUsage=new(null,null,0,0);
         bool authorized=AgentModuleSettings.IsExplicitMemoryRequest((sourceHistory??context).LastOrDefault(m=>m.role=="user")?.content);
@@ -673,17 +772,33 @@ public sealed class LaboratoryAgent
         string archiveRoot=ArchiveRoot??Path.Combine(OrfenData.ProfileRoot,"Laboratory","ModularAgent");
 
         bool inspect=ContextInspector.Enabled;var lineage=new ContextLineage();
-        var access=workspace.RestrictToWorkspace?"Ограничение рабочей папкой ВКЛЮЧЕНО: файловые операции и cwd должны оставаться внутри workspace; разрешены команды python, py, dotnet, node и uv, а также относительный путь к .exe внутри workspace. Абсолютные пути файлов и cwd допустимы только внутри workspace; абсолютный путь к executable и внешние программы, включая cmd.exe и powershell.exe, блокируются. Reparse points всегда запрещены.":"Ограничение рабочей папкой ВЫКЛЮЧЕНО: файловые операции, cwd и программы могут указывать на доступные Windows пути за пределами workspace. Reparse points по-прежнему запрещены.";
-        var safety=$"# Лаборатория Orfen\nWorkspace root: {workspace.RootPath}. Относительные пути файлов считаются от workspace root. Для изменения файлов используй инструменты и проверяй их фактические результаты, ошибки и exit code. {access} {(FullAccessEnabled?"Полный доступ включён: подтверждение запуска не требуется.":"Полный доступ выключен: запуск процессов требует подтверждения.")}";
+        var safety=ContextInstructionSources.Laboratory(workspace.RootPath,workspace.RestrictToWorkspace,FullAccessEnabled,InstructionTemplates);
+        if(!handoff&&sourceHistory!=null&&chatId is Guid priorChat&&server.ActiveModelKey is { } currentKey&&
+           sourceHistory.Reverse().Where(m=>m.Id!=messageId).Select(m=>AgentHistoryArchive.DialogueOwner(archiveRoot,priorChat,m.Id))
+               .FirstOrDefault(owner=>owner!=null) is { } priorKey&&!string.Equals(priorKey,currentKey,StringComparison.OrdinalIgnoreCase))
+            safety+="\n"+EditableInstructions.Resolve(InstructionTemplates,"handoff",ContextInstructionSources.Handoff);
+        if(handoff)safety+="\n"+EditableInstructions.Resolve(InstructionTemplates,"handoff",ContextInstructionSources.Handoff);
         var passport=await LaboratoryEnvironmentPassport.CreateAsync(token);
+        string? visibleTools=null;
+        try{visibleTools=JsonSerializer.Serialize(tools);}catch(Exception e) when(e is JsonException or NotSupportedException){}
+        Volatile.Write(ref currentContextData,new LiveContextData(passport.Text,visibleTools));
         safety+="\n\n"+passport.Text;
-        LaboratoryDiagnostics.Log($"agent environment passport: {passport.Diagnostic}");
+        LaboratoryDiagnostics.Log($"agent environment passport: {passport.Diagnostic}","DEBUG",true);
         LaboratoryDiagnostics.Log($"agent access: restrict_to_workspace={workspace.RestrictToWorkspace}, full_access={FullAccessEnabled}, root={workspace.RootPath}, tools={string.Join(',',ToolNameList)}");
-        messages.Add(new {role="system",content=safety.Trim()+"\n\n"+systemMessage?.content+"\n\n"+new ReflectivePlan {Modules=new MemoryModuleOptions()}.WorkPrompt(canRead,canWrite,Modules.MemoryWrite==MemoryWriteMode.Automatic)+(Modules.CommentActions?"\nСообщай, что собираешься делать, в чате во время работы.":"")});
+        messages.Add(new {role="system",content=safety.Trim()+"\n\n"+systemMessage?.content+"\n\n"+new ReflectivePlan {Modules=new MemoryModuleOptions(),InstructionTemplates=InstructionTemplates}.WorkPrompt(canRead,canWrite,Modules.MemoryWrite==MemoryWriteMode.Automatic)+(Modules.CommentActions?"\n"+EditableInstructions.Resolve(InstructionTemplates,"comment_actions",ContextInstructionSources.CommentActions):"")});
         server.ResetHistoryStatistics();
         server.ResetWorkingStatistics();
         AgentHistoryArchive.DialogueHistory? restored=null;
-        if(sourceHistory!=null&&chatId is Guid cid)
+        var handoffWorking=new List<object>();
+        if(handoff&&sourceHistory?.LastOrDefault(m=>m.role=="user") is { } handoffUser&&chatId is Guid handoffChat)
+        {
+            var prior=AgentHistoryArchive.RestoreDialogue(archiveRoot,handoffChat,new[]{handoffUser},server.ActiveModelKey,server.IsCloud);
+            handoffWorking.AddRange(prior.Messages.Skip(1));
+            var final=sourceHistory.LastOrDefault(m=>m.role=="assistant");
+            var required=final==null?new[]{handoffUser}:new[]{handoffUser,final};
+            restored=new(ChatAttribution.ForRecipient(required,server.ActiveModelKey??"").Select(m=>(object)new{m.role,m.content}).ToList(),prior.Outcomes);
+        }
+        else if(sourceHistory!=null&&chatId is Guid cid)
         {
             if(server.EffectiveHistoryLimit is int historyLimit)
             {
@@ -694,7 +809,7 @@ public sealed class LaboratoryAgent
                     if(message.role=="user"||groups.Count==0)groups.Add(new());
                     groups[^1].Add(message);
                 }
-                var parts=groups.Select(g=>AgentHistoryArchive.RestoreDialogue(archiveRoot,cid,g)).ToArray();
+                var parts=groups.Select(g=>AgentHistoryArchive.RestoreDialogue(archiveRoot,cid,g,server.ActiveModelKey,server.IsCloud)).ToArray();
                 // Keep each assistant tool-call message and all of its results together.
                 // The current user turn is mandatory and outside the history budget.
                 var units=new List<List<object>>();
@@ -751,11 +866,11 @@ public sealed class LaboratoryAgent
             }
             else
             {
-                restored=AgentHistoryArchive.RestoreDialogue(archiveRoot,cid,sourceHistory);
+                restored=AgentHistoryArchive.RestoreDialogue(archiveRoot,cid,sourceHistory,server.ActiveModelKey,server.IsCloud);
                 int lastUser=sourceHistory.ToList().FindLastIndex(m=>m.role=="user");
                 if(lastUser>0)
                 {
-                    var previous=AgentHistoryArchive.RestoreDialogue(archiveRoot,cid,sourceHistory.Take(lastUser).ToArray());
+                    var previous=AgentHistoryArchive.RestoreDialogue(archiveRoot,cid,sourceHistory.Take(lastUser).ToArray(),server.ActiveModelKey,server.IsCloud);
                     var measured=await server.CountDeliveryTokensAsync(JsonSerializer.Serialize(previous.Messages),token);
                     server.HistoryStatistics(measured.Count,0);
                 }
@@ -767,28 +882,90 @@ public sealed class LaboratoryAgent
             messages.Add(new {m.role,m.content});
         void Trace(string stage,long agentStep,Guid turnId,string tool,string status,string target="",string parameters="",string result="",Guid correlationId=default,int? callIndex=null,string? callId=null,int? promptTokens=null,int? completionTokens=null,int? maxTokens=null,int? toolCallCount=null,string? finishReason=null,long? durationMilliseconds=null,string? metricAvailability=null,string? validationStatus=null,string? permissionStatus=null,string? failurePhase=null,string? exceptionType=null,int? exceptionHResult=null,string? diagnosticDetail=null,string? resultSentToModel=null,bool? resultTruncated=null,int? contextMessageCount=null,int? toolDefinitionCount=null,int? exitCode=null,string? resolvedPath=null,string? workingDirectory=null,string? outcome=null,bool? stateChanged=null,string? stdoutRef=null,string? stderrRef=null,bool isError=false)
         {
-            workspace.RecordOperation(new LaboratoryOperation{RequestId=requestId,CorrelationId=correlationId,Actor="Orfen",ModelName=modelName,Tool=tool,Status=status,Target=target,Parameters=parameters,Result=result,DiagnosticStage=stage,AgentStep=agentStep,TurnId=turnId,ToolCallIndex=callIndex,ToolCallId=callId,PromptTokens=promptTokens,CompletionTokens=completionTokens,MaxTokens=maxTokens,ToolCallCount=toolCallCount,FinishReason=finishReason,DurationMilliseconds=durationMilliseconds,MetricAvailability=metricAvailability,ValidationStatus=validationStatus,PermissionStatus=permissionStatus,FailurePhase=failurePhase,ExceptionType=exceptionType,ExceptionHResult=exceptionHResult,DiagnosticDetail=diagnosticDetail,ResultSentToModel=resultSentToModel,ResultTruncatedBeforeModel=resultTruncated,ContextMessageCount=contextMessageCount,ToolDefinitionCount=toolDefinitionCount,ExitCode=exitCode,ResolvedPath=resolvedPath,WorkingDirectory=workingDirectory,Outcome=outcome,StateChanged=stateChanged,StandardOutputReference=stdoutRef,StandardErrorReference=stderrRef,IsError=isError});
+            workspace.RecordOperation(new LaboratoryOperation{RequestId=requestId,CorrelationId=correlationId,Actor="Orfen",ModelName=modelName,ModelKey=server.ActiveModelKey,Tool=tool,Status=status,Target=target,Parameters=parameters,Result=result,DiagnosticStage=stage,AgentStep=agentStep,TurnId=turnId,ToolCallIndex=callIndex,ToolCallId=callId,PromptTokens=promptTokens,CompletionTokens=completionTokens,MaxTokens=maxTokens,ToolCallCount=toolCallCount,FinishReason=finishReason,DurationMilliseconds=durationMilliseconds,MetricAvailability=metricAvailability,ValidationStatus=validationStatus,PermissionStatus=permissionStatus,FailurePhase=failurePhase,ExceptionType=exceptionType,ExceptionHResult=exceptionHResult,DiagnosticDetail=diagnosticDetail,ResultSentToModel=resultSentToModel,ResultTruncatedBeforeModel=resultTruncated,ContextMessageCount=contextMessageCount,ToolDefinitionCount=toolDefinitionCount,ExitCode=exitCode,ResolvedPath=resolvedPath,WorkingDirectory=workingDirectory,Outcome=outcome,StateChanged=stateChanged,StandardOutputReference=stdoutRef,StandardErrorReference=stderrRef,IsError=isError});
         }
         var archive=new AgentHistoryArchive(archiveRoot,requestId);
-        if(chatId!=null&&messageId!=null)archive.Record("dialogue-link",new{chatId=chatId.Value,messageId=messageId.Value});
-        if(restored!=null)archive.SeedOperations(restored.Messages);
+        if(chatId!=null&&messageId!=null)archive.Record("dialogue-link",new{chatId=chatId.Value,messageId=messageId.Value,modelKey=server.ActiveModelKey});
+        if(restored!=null)archive.SeedOperations(restored.Messages.Concat(handoffWorking));
         foreach(var m in sourceHistory??context)archive.Record("source-message",m);
-        var reflection=new ReflectivePlan {Modules=new MemoryModuleOptions()};
+        var reflection=new ReflectivePlan {Modules=new MemoryModuleOptions(),InstructionTemplates=InstructionTemplates};
         var tasks=new TaskMemorySession(archiveRoot,chatId,reflection);
+        void PublishCurrentContext()
+        {
+            var old=CurrentContextData;
+            if(old==null)return;
+            try{Volatile.Write(ref currentContextData,old with {TaskState=ReflectivePlan.Encode(tasks.Current()),OperationRegistry=archive.OperationRegistry()});}
+            catch(Exception e) when(e is IOException or JsonException or InvalidOperationException or ArgumentException or NotSupportedException)
+            {Volatile.Write(ref currentContextData,old with {TaskState=null,OperationRegistry=null});}
+        }
+        PublishCurrentContext();
+        bool crossExecutor=sourceHistory!=null&&chatId is Guid ownerChat&&server.ActiveModelKey is { } activeKey&&
+            sourceHistory.Reverse().Where(m=>m.Id!=messageId).Select(m=>AgentHistoryArchive.DialogueOwner(archiveRoot,ownerChat,m.Id))
+                .FirstOrDefault(owner=>owner!=null) is { } previousKey&&!string.Equals(previousKey,activeKey,StringComparison.OrdinalIgnoreCase);
+        bool temporaryRestored=false;
+        if(tasks.CanRestoreTemporary&&(handoff||crossExecutor)&&sourceHistory!=null)
+        {
+            foreach(var priorMessage in sourceHistory.Reverse().Where(m=>m.Id!=messageId))
+            {
+                var priorArchive=new AgentHistoryArchive(archiveRoot,priorMessage.Id,persist:false);
+                if(!File.Exists(priorArchive.MemoryFilePath))continue;
+                try{reflection.RestoreDocument(File.ReadAllText(priorArchive.MemoryFilePath));temporaryRestored=true;}
+                catch(Exception e) when(e is IOException or JsonException or FormatException or InvalidOperationException)
+                {throw new IOException("Cannot restore preceding executor's working memory.",e);}
+                break;
+            }
+        }
         int taskMetadataIndex=-1;
         if(canRead||canWrite)
         {
-            taskMetadataIndex=messages.Count;
-            messages.Add(new {role="user",content="Состояние рабочей задачи: "+ReflectivePlan.Encode(tasks.Current())});
+            var taskState=tasks.Current();
+            var stateJson=JsonSerializer.SerializeToElement(taskState);
+            if(stateJson.TryGetProperty("state",out var state)&&state.GetString()=="active")
+            {
+                taskMetadataIndex=messages.FindLastIndex(item=>JsonSerializer.SerializeToElement(item).TryGetProperty("role",out var role)&&role.GetString()=="user");
+                if(taskMetadataIndex<0)taskMetadataIndex=messages.Count;
+                messages.Insert(taskMetadataIndex,new {role="assistant",content="Orfen task reference (context only; this does not request tool use): "+ReflectivePlan.Encode(taskState)});
+            }
         }
         if(restored!=null)foreach(bool success in restored.Outcomes)reflection.RecordOperation(success);
         string registry="";
         var blockDiagnostics=new ContextBlockDiagnostics();int partialResults=0;
         object[] RegistryMessages()=>string.IsNullOrEmpty(registry)?[]:
-            [new {role="user",content=registry}];
+            [new {role="assistant",content="Orfen operation registry (reference only; its presence does not request tool use):\n"+registry}];
+        object[] WithRegistry(IEnumerable<object> source)
+        {
+            var result=source.ToList();if(string.IsNullOrEmpty(registry))return result.ToArray();
+            int currentUser=result.FindLastIndex(item=>JsonSerializer.SerializeToElement(item).TryGetProperty("role",out var role)&&role.GetString()=="user");
+            result.Insert(currentUser<0?result.Count:currentUser,RegistryMessages()[0]);return result.ToArray();
+        }
+        if(crossExecutor&&!handoff&&sourceHistory!=null)
+        {
+            bool Included(string text)=>messages.Any(m=>{
+                var node=JsonSerializer.SerializeToElement(m);
+                return node.TryGetProperty("content",out var c)&&c.ValueKind==JsonValueKind.String&&
+                    c.GetString()!.Contains(text,StringComparison.Ordinal);
+            });
+            var priorAnswer=sourceHistory.LastOrDefault(m=>m.role=="assistant"&&!string.IsNullOrEmpty(m.ModelKey));
+            var users=sourceHistory.Where(m=>m.role=="user").ToArray();
+            var references=new List<string>();
+            if(users.Length>1&&!Included(users[^2].content))references.Add("Предыдущее задание:\n"+users[^2].content);
+            if(priorAnswer!=null&&!Included(priorAnswer.content))references.Add($"Ответ предыдущей модели {priorAnswer.ModelName}:\n{priorAnswer.content}");
+            if(references.Count>0)
+            {
+                int currentUser=messages.FindLastIndex(item=>JsonSerializer.SerializeToElement(item).TryGetProperty("role",out var role)&&role.GetString()=="user");
+                messages.Insert(currentUser<0?messages.Count:currentUser,new{role="assistant",content="Orfen handoff reference (context only):\n"+string.Join("\n\n",references)});
+            }
+        }
+        bool handoffMemory=temporaryRestored||((handoff||crossExecutor)&&tasks.HasActive&&reflection.Version>0);
+        if(handoffMemory&&canRead)
+            messages.Add(new {role="user",content="Рабочая память:\n"+reflection.ModelPlan});
         var activeBase=new List<object>(messages);
+        messages.AddRange(handoffWorking);
         foreach(var m in activeBase.Skip(1))reflection.RecordMessage(m);
         var monitor=new LaboratoryActionMonitor();
+        var priorActions=handoff&&sourceHistory?.LastOrDefault(m=>m.role=="user") is { } previousUser&&chatId is Guid previousChat
+            ?AgentHistoryArchive.CompletedActions(AgentHistoryArchive.RestoreDialogue(archiveRoot,previousChat,new[]{previousUser}))
+            :new List<AgentHistoryArchive.CompletedAction>();
         var resultArchive=new Dictionary<Guid,LaboratoryToolResult>();
         var resultViews=new Dictionary<Guid,string>();
         long step=0;int workIterations=0,iterations=0;
@@ -800,10 +977,10 @@ public sealed class LaboratoryAgent
             else if(reflection.Version>0)archive.SaveMemoryDocument(reflection.Plan);
         }
         token.ThrowIfCancellationRequested();
-        if(Modules.InitialAnalysis&&canWrite)
+        if(Modules.InitialAnalysis&&canWrite&&!handoff&&!crossExecutor)
         {
         var analysisMessages=new List<object>{new{role="system",content=reflection.AnalysisPrompt()},new{role="user",content=ReflectivePlan.Encode(new{task=activeBase.Skip(1),previous_plan=reflection.ModelPlan,cycle=reflection.Cycle,cycle_history=reflection.CycleHistory,completion_candidate=reflection.Candidate,evidence_index=reflection.Evidence()})}};
-        StatusChanged?.Invoke(this,"Первоначальный анализ и формирование плана");
+        StatusChanged?.Invoke(this,"Первоначальный анализ и формирование плана");activityStatus?.Invoke(ModelActivityPhase.Planning);
         using var analysisPhase=TaskMonitor.Phase("initial-analysis");
         var analysisClock=Stopwatch.StartNew();
         archive.Record("reflection-start",new{analysisMessages});
@@ -812,7 +989,8 @@ public sealed class LaboratoryAgent
         {
             int budget=await server.GetFullHistoryBudgetAsync(analysisMessages,Array.Empty<object>(),token);
             if(budget<server.MinimumOutput)throw new LaboratoryContextLimitException("Недостаточно контекста для анализа результата.");
-            var snap=inspect?new ContextSnapshot(inspectionSession,requestId,Guid.NewGuid(),0,new{messages=analysisMessages},new{phase="analysis",attempt}):null;
+            var snap=inspect?new ContextSnapshot(inspectionSession,requestId,Guid.NewGuid(),0,new{messages=analysisMessages},new{model_key=server.ActiveModelKey,transport=server.ProviderName,phase="analysis",attempt}):null;
+            activityStatus?.Invoke(ModelActivityPhase.Processing);
             analysis=await server.ToolChatAsync(analysisMessages,Array.Empty<object>(),false,token,budget,snap);
             LastUsage=LastUsage.Add(analysis.PromptTokens,analysis.CompletionTokens,analysisClock.Elapsed.TotalSeconds);
             archive.Record("analysis-response",new{attempt,analysis});
@@ -835,7 +1013,7 @@ public sealed class LaboratoryAgent
         if(inspect)ContextInspector.Save(Path.Combine(ContextInspector.DirectoryPath,inspectionSession.ToString("N"),requestId.ToString("N"),"plan-00001.json"),new{phase="analysis-completed",plan=reflection.Plan,elapsedMs=analysisClock.ElapsedMilliseconds,analysis.PromptTokens,analysis.CompletionTokens});
         if(canRead)messages.Add(new {role="user",content="Рабочая память:\n"+reflection.ModelPlan});
         }
-        int planIndex=Modules.InitialAnalysis&&canWrite&&canRead?messages.Count-1:-1;
+        int planIndex=canRead&&handoffMemory?activeBase.Count-1:Modules.InitialAnalysis&&canWrite&&!handoff&&!crossExecutor&&canRead?messages.Count-1:-1;
         int lastReviewGroup=0;
         var taskObserver=new LaboratoryTaskObserver();
         var evidenceObserver=new AgentEvidenceObserver();
@@ -844,10 +1022,10 @@ public sealed class LaboratoryAgent
             using var analysisPhase=TaskMonitor.Phase("periodic-analysis");
             var clock=Stopwatch.StartNew();
             var reviewMessages=new List<object>{
-                new{role="system",content=reflection.AnalysisPrompt()},
+                new{role="system",content=reflection.AnalysisPrompt("periodic_analysis")},
                 new{role="user",content=ReflectivePlan.Encode(new{task=activeBase.Skip(1),previous_plan=reflection.ModelPlan,working_history=messages.Skip(activeBase.Count).Where((_,i)=>i+activeBase.Count!=planIndex),evidence_index=reflection.Evidence()})}};
             string prior=reflection.Plan;
-            var snap=inspect?new ContextSnapshot(inspectionSession,requestId,turn,step,new{messages=reviewMessages},new{phase="periodic-analysis",reason}):null;
+            var snap=inspect?new ContextSnapshot(inspectionSession,requestId,turn,step,new{messages=reviewMessages},new{model_key=server.ActiveModelKey,transport=server.ProviderName,phase="periodic-analysis",reason}):null;
             archive.Record("review-request",new{reason,reviewMessages});
             try
             {
@@ -881,13 +1059,15 @@ public sealed class LaboratoryAgent
             {Trace("agent_completion",step,Guid.Empty,"laboratory_agent","IterationLimit");return "[Достигнут лимит рабочих итераций. Задача может быть выполнена частично.]";}
             registry=await archive.BoundedOperationRegistryAsync((text,ct)=>
                 server.CountAgentWorkingAsync(new object[]{new {role="user",content=text}},Array.Empty<object>(),tools,ct),token);
+            PublishCurrentContext();
             step++;var turnId=Guid.NewGuid();object[] turnContext;
             using(TaskMonitor.Span("context-formation"))
             {
+                activityStatus?.Invoke(ModelActivityPhase.PreparingContext);
                 var selected=await AgentWorkingSelection.SelectAsync(messages,activeBase.Count,server.WorkingContextLimit,
                     (items,ct)=>server.CountAgentWorkingAsync(items,messages.Take(activeBase.Count).ToArray(),tools,ct),async (candidate,ct)=>
-                        await server.GetFullHistoryBudgetAsync(candidate.Concat(RegistryMessages()).ToArray(),tools,ct,true)>=server.MinimumOutput,token);
-                turnContext=selected.Messages.Concat(RegistryMessages()).ToArray();
+                        await server.GetFullHistoryBudgetAsync(WithRegistry(candidate),tools,ct,true)>=server.MinimumOutput,token);
+                turnContext=WithRegistry(selected.Messages);
                 server.WorkingStatistics(selected.Tokens,selected.ExcludedBlocks);
                 server.WorkingReason(selected.ExcludedBlocks);
             }
@@ -897,14 +1077,14 @@ public sealed class LaboratoryAgent
             Trace("context_composition",step,turnId,"laboratory_agent","Measured",parameters:JsonSerializer.Serialize(composition));
             Trace("model_request",step,turnId,server.ProviderName,"Sent",maxTokens:max,contextMessageCount:turnContext.Length,toolDefinitionCount:tools.Length);
             archive.Record("agent-request",new{messages=turnContext,tools,max});
-            var snapshot=inspect?new ContextSnapshot(inspectionSession,requestId,turnId,step,lineage.Capture(turnContext),new{context_mode=server.EffectiveHistoryLimit.HasValue?"LimitedHistory":"FullHistory",context_size=server.ContextSize,working_context_limit=server.WorkingContextLimit,
+            var snapshot=inspect?new ContextSnapshot(inspectionSession,requestId,turnId,step,lineage.Capture(turnContext),new{model_key=server.ActiveModelKey,transport=server.ProviderName,context_mode=server.EffectiveHistoryLimit.HasValue?"LimitedHistory":"FullHistory",context_size=server.ContextSize,working_context_limit=server.WorkingContextLimit,
                 working_context_tokens=server.LastWorkingTokens,excluded_working_blocks=server.ExcludedWorkingBlocks,
                 max_generation_tokens=max,message_count=turnContext.Length,tool_count=tools.Length,agent_iterations=iterations,work_iterations=workIterations,memory_read=canRead,memory_write=Modules.MemoryWrite.ToString(),write_authorized=canWrite,composition}):null;
             if(inspect&&snapshot!=null)snapshot.Blocks(blockDiagnostics.Capture(turnContext,tools,
                 server.WorkingContextLimit,server.LastWorkingTokens,server.WorkingCountMethod,
                 server.ExcludedWorkingBlocks??0,partialResults,
                 registry));
-            StatusChanged?.Invoke(this,ThinkingStatus);
+            StatusChanged?.Invoke(this,ThinkingStatus);activityStatus?.Invoke(ModelActivityPhase.Processing);
             var resourceBefore=server.ResourceSample();
             var clockWork=Stopwatch.StartNew();ToolChatResult response;
             bool recoveryUsed=false;
@@ -916,22 +1096,22 @@ public sealed class LaboratoryAgent
                     recoveryUsed=true;
                     LastUsage=LastUsage.Add(e.PromptTokens,e.CompletionTokens,clockWork.Elapsed.TotalSeconds);
                     LogToolArgumentParseFailure(modelName,step,clockWork.Elapsed,e);
-                    var retry=turnContext.Concat(new object[]{new{role="user",content=LaboratoryToolRecovery.Instruction}}).ToArray();
+                    var retry=turnContext.Concat(new object[]{new{role="user",content=EditableInstructions.Resolve(InstructionTemplates,"tool_recovery",LaboratoryToolRecovery.Instruction)}}).ToArray();
                     int retryBudget=await server.GetFullHistoryBudgetAsync(retry,tools,token);
                     if(retryBudget<server.MinimumOutput)throw new LaboratoryContextLimitException("Недостаточно контекста для восстановления вызова.");
                     archive.Record("tool-recovery",new{reason=e.FinishReason,e.ToolName,retryBudget});
-                    var retrySnapshot=inspect?new ContextSnapshot(inspectionSession,requestId,Guid.NewGuid(),step,new{messages=retry},new{phase="tool-recovery"}):null;
+                    var retrySnapshot=inspect?new ContextSnapshot(inspectionSession,requestId,Guid.NewGuid(),step,new{messages=retry},new{model_key=server.ActiveModelKey,transport=server.ProviderName,phase="tool-recovery"}):null;
                     response=await server.ToolChatAsync(retry,tools,false,token,retryBudget,retrySnapshot);
                     Trace("tool_recovery",step,turnId,server.ProviderName,"Retried",promptTokens:response.PromptTokens,completionTokens:response.CompletionTokens,durationMilliseconds:clockWork.ElapsedMilliseconds);
                 }
                 if(LaboratoryToolRecovery.ShouldRetry(Modules.ToolRecovery,response.FinishReason,response.ToolCalls.Count,!string.IsNullOrEmpty(response.IncompleteToolName)||LaboratoryToolRecovery.HasMarker(response.Content),recoveryUsed,token.IsCancellationRequested,max))
                 {
                     LastUsage=LastUsage.Add(response.PromptTokens,response.CompletionTokens,clockWork.Elapsed.TotalSeconds);
-                    var retry=turnContext.Concat(new object[]{new{role="user",content=LaboratoryToolRecovery.Instruction}}).ToArray();
+                    var retry=turnContext.Concat(new object[]{new{role="user",content=EditableInstructions.Resolve(InstructionTemplates,"tool_recovery",LaboratoryToolRecovery.Instruction)}}).ToArray();
                     int retryBudget=await server.GetFullHistoryBudgetAsync(retry,tools,token);
                     if(retryBudget<server.MinimumOutput)throw new LaboratoryContextLimitException("Недостаточно контекста для восстановления вызова.");
                     archive.Record("tool-recovery",new{reason=response.FinishReason,retryBudget});
-                    var retrySnapshot=inspect?new ContextSnapshot(inspectionSession,requestId,Guid.NewGuid(),step,new{messages=retry},new{phase="tool-recovery"}):null;
+                    var retrySnapshot=inspect?new ContextSnapshot(inspectionSession,requestId,Guid.NewGuid(),step,new{messages=retry},new{model_key=server.ActiveModelKey,transport=server.ProviderName,phase="tool-recovery"}):null;
                     response=await server.ToolChatAsync(retry,tools,false,token,retryBudget,retrySnapshot);
                     Trace("tool_recovery",step,turnId,server.ProviderName,"Retried",promptTokens:response.PromptTokens,completionTokens:response.CompletionTokens,durationMilliseconds:clockWork.ElapsedMilliseconds);
                 }
@@ -956,10 +1136,12 @@ public sealed class LaboratoryAgent
                 if(Modules.TaskObservation)archive.Record("task-completion-candidate",taskObserver.Candidate(response.Content));
                 Trace("agent_completion",step,turnId,"laboratory_agent","TextResponse",result:response.Content,durationMilliseconds:clockWork.ElapsedMilliseconds);
                 StatusChanged?.Invoke(this,AppText.StatusIdle);
+                LastRunCanHandoff=!string.IsNullOrWhiteSpace(response.Content)&&response.FinishReason!="length";
                 return string.IsNullOrWhiteSpace(response.Content)?"[Ответ завершён; инструменты не потребовались.]":response.Content;
             }
             var assistantGroup=AgentHistoryArchive.ReadableAssistantMessage(response.Message);
             archive.Record("dialogue-assistant",assistantGroup);
+            activityStatus?.Invoke(ModelActivityPhase.RunningTools);
             var group=new List<object>{assistantGroup};
             int index=0;
             var completed=new List<(ToolCall Call,Guid Id,string Target,Stopwatch Clock,DateTimeOffset Start,double ApprovalMs,string Permission,LaboratoryToolResult Result)>();
@@ -988,7 +1170,12 @@ public sealed class LaboratoryAgent
                 else try
                 {
                     processRunner.SetRootPath(workspace.RootPath);
-                    if(call.Name is "memory_read" or "memory_write")
+                    var prior=priorActions.FirstOrDefault(a=>a.Name==call.Name&&
+                        System.Text.Json.Nodes.JsonNode.DeepEquals(a.Arguments,System.Text.Json.Nodes.JsonNode.Parse(call.Arguments.GetRawText())));
+                    if(prior!=null)
+                        result=new LaboratoryToolResult("Previously completed by the preceding executor; not executed again.\n"+prior.Result,target)
+                            {ExplicitOutcome=LaboratoryToolOutcome.SuccessUnchanged,StateChanged=false};
+                    else if(call.Name is "memory_read" or "memory_write")
                     {
                         using var memorySpan=TaskMonitor.Span("memory-operation");
                         string text=call.Name=="memory_read"?tasks.Read(call.Arguments):tasks.Write(call.Arguments);
@@ -1055,6 +1242,7 @@ public sealed class LaboratoryAgent
                 toolClock.Stop();
                 resultArchive[id]=result;
                 archive.Record("tool-result",new{call.Id,call.Name,arguments=call.Arguments,result});
+                PublishCurrentContext();
                 completed.Add((call,id,target,toolClock,toolStart,approvalClock.Elapsed.TotalMilliseconds,permission,result));
                 index++;
                 if(result.Outcome==LaboratoryToolOutcome.Denied)break;
@@ -1125,6 +1313,7 @@ public sealed class LaboratoryAgent
                 if(result.TestSummary is { Status: not TestRunStatus.Unknown and not TestRunStatus.NotApplicable } tests)
                     delivered=$"[Tests: {tests.Status}; total={tests.Total?.ToString()??"unknown"}; passed={tests.Passed?.ToString()??"unknown"}; failed={tests.Failed?.ToString()??"unknown"}]\n"+delivered;
 
+                if(result.StateChanged==true)priorActions.Clear();
                 var warning=monitor.Observe(call.Name,call.Arguments.GetRawText(),result.Text,result.IsError||result.TestSummary?.Status==TestRunStatus.Failed);
                 if(warning!=null)Trace("repetition_observed",step,turnId,call.Name,"Observed",target,result:warning,correlationId:id);
                 // A denied call ends the task before another request. Retain its
@@ -1135,7 +1324,7 @@ public sealed class LaboratoryAgent
                 {TaskMonitor.Current?.Tool(new(id,call.Name,target,toolStart,result.ExecutionDurationMilliseconds??Math.Max(0,toolClock.Elapsed.TotalMilliseconds-approvalMs),
                     deliveryClock.Elapsed.TotalMilliseconds,"Denied",result.StateChanged,result.Text.Length,delivered.Length,null,false,delivery.Partial,"permission_denied",budgetBefore,remaining,false)
                     {TokenAccounting=accounting[index],ApprovalMs=approvalMs,DispatchMs=toolClock.Elapsed.TotalMilliseconds,ExecutionExact=result.ExecutionDurationMilliseconds.HasValue},call.Arguments.GetRawText());
-                 workspace.RecordOperation(new LaboratoryOperation{RequestId=requestId,CorrelationId=id,Actor="Orfen",ModelName=modelName,
+                 workspace.RecordOperation(new LaboratoryOperation{RequestId=requestId,CorrelationId=id,Actor="Orfen",ModelName=modelName,ModelKey=server.ActiveModelKey,
                      Tool=call.Name,Status="Denied",Outcome=result.Outcome.ToString(),StateChanged=result.StateChanged,
                      Target=target,Parameters=call.Arguments.GetRawText(),Result=result.Text,IsError=result.IsError,
                      FailurePhase=result.FailurePhase,PermissionStatus=result.PermissionDecision??permission,
@@ -1154,7 +1343,7 @@ public sealed class LaboratoryAgent
                     deliveryClock.Elapsed.TotalMilliseconds,result.TestSummary?.Status==TestRunStatus.Failed?"TestsFailed":result.Status??result.Outcome.ToString(),result.StateChanged,result.Text.Length,
                     delivered.Length,delivery.Partial?null:counts[index].Count,!delivery.Partial&&counts[index].Exact,delivery.Partial,delivery.Partial?"context_budget":null,budgetBefore,remaining,false)
                     {TokenAccounting=accounting[index],ApprovalMs=approvalMs,DispatchMs=toolClock.Elapsed.TotalMilliseconds,ExecutionExact=result.ExecutionDurationMilliseconds.HasValue},call.Arguments.GetRawText());
-                workspace.RecordOperation(new LaboratoryOperation{RequestId=requestId,CorrelationId=id,Actor="Orfen",ModelName=modelName,Tool=call.Name,Status=result.Status??(result.IsError?"Failed":"Succeeded"),Outcome=result.Outcome.ToString(),ErrorKind=result.ErrorKind,ExitCode=result.ExitCode,ResolvedPath=result.ResolvedPath,WorkingDirectory=result.WorkingDirectory,StateChanged=result.StateChanged,Target=result.Target,Parameters=call.Arguments.GetRawText(),Result=result.Text,Before=result.Before,After=result.After,IsError=result.IsError,DiagnosticStage="tool_execution_result",AgentStep=step,TurnId=turnId,ToolCallIndex=index++,ToolCallId=call.Id,ToolCallCount=response.ToolCalls.Count,DurationMilliseconds=toolClock.ElapsedMilliseconds,PermissionStatus=result.PermissionDecision??permission,ExecutionDurationMilliseconds=result.ExecutionDurationMilliseconds,FailurePhase=result.FailurePhase,ExceptionType=result.ExceptionType,ExceptionHResult=result.ExceptionHResult,DiagnosticDetail=result.DiagnosticDetail,StandardOutputReference=result.StandardOutputReference,StandardErrorReference=result.StandardErrorReference,ResultSentToModel=delivered,ResultTruncatedBeforeModel=delivery.Partial});
+                workspace.RecordOperation(new LaboratoryOperation{RequestId=requestId,CorrelationId=id,Actor="Orfen",ModelName=modelName,ModelKey=server.ActiveModelKey,Tool=call.Name,Status=result.Status??(result.IsError?"Failed":"Succeeded"),Outcome=result.Outcome.ToString(),ErrorKind=result.ErrorKind,ExitCode=result.ExitCode,ResolvedPath=result.ResolvedPath,WorkingDirectory=result.WorkingDirectory,StateChanged=result.StateChanged,Target=result.Target,Parameters=call.Arguments.GetRawText(),Result=result.Text,Before=result.Before,After=result.After,IsError=result.IsError,DiagnosticStage="tool_execution_result",AgentStep=step,TurnId=turnId,ToolCallIndex=index++,ToolCallId=call.Id,ToolCallCount=response.ToolCalls.Count,DurationMilliseconds=toolClock.ElapsedMilliseconds,PermissionStatus=result.PermissionDecision??permission,ExecutionDurationMilliseconds=result.ExecutionDurationMilliseconds,FailurePhase=result.FailurePhase,ExceptionType=result.ExceptionType,ExceptionHResult=result.ExceptionHResult,DiagnosticDetail=result.DiagnosticDetail,StandardOutputReference=result.StandardOutputReference,StandardErrorReference=result.StandardErrorReference,ResultSentToModel=delivered,ResultTruncatedBeforeModel=delivery.Partial});
                 if(inspect)ContextInspector.Save(Path.Combine(ContextInspector.DirectoryPath,inspectionSession.ToString("N"),requestId.ToString("N"),$"delivery-{id:N}.json"),new{tool=call.Name,result_id=id,original_chars=result.Text.Length,model_view_chars=modelText.Length,delivered_chars=delivered.Length,partial=delivery.Partial,original_tokens=counts[index-1].Count,exact_tokens=counts[index-1].Exact,token_accounting=accounting[index-1],budget_before=budgetBefore,budget_after=remaining,reason=delivery.Partial?"context_budget":null});
             }
             deliverySpan.Dispose();

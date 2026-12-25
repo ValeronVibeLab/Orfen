@@ -19,7 +19,11 @@ static class DialogueHistoryChecks
         var u2=new ChatMessage("user","Where is it?");
         var u3=new ChatMessage("user","Another question");
         handler.Mode=1;
-        check(await NewAgent().RunAsync([u1],CancellationToken.None,null,[u1],chat,u1.Id)=="Done","first task");
+        var observedAgent=NewAgent();
+        handler.Observe=()=>{var state=ContextComponents.Read(new(),observedAgent);check(state["environment"].Available&&state["tools"].Available&&state["task_state"].Available&&state["operation_registry"].Available,"live agent context unavailable");};
+        check(await observedAgent.RunAsync([u1],CancellationToken.None,null,[u1],chat,u1.Id)=="Done","first task");
+        handler.Observe=null;
+        check(!ContextComponents.Read(new(),observedAgent)["environment"].Available,"finished agent exposed as live");
         handler.Mode=2;
         check(await NewAgent().RunAsync([u1,a1,u2],CancellationToken.None,null,[u1,a1,u2],chat,u2.Id)=="Done","second task");
         var work=handler.Work.Single();
@@ -32,7 +36,7 @@ static class DialogueHistoryChecks
         var captured=Directory.GetFiles(ContextInspector.DirectoryPath,"request.json",SearchOption.AllDirectories)
             .Select(f=>JsonDocument.Parse(File.ReadAllText(f)).RootElement.GetProperty("data").GetProperty("utf8_body").GetString()).ToHashSet();
         check(handler.Bodies.All(captured.Contains),"inspector differs from actual HTTP bodies");
-        const string comment="Сообщай, что собираешься делать, в чате во время работы.";
+        const string comment="Briefly comment on your actions in the language of the user's task.";
         check(messages[0].GetProperty("content").GetString()!.Split(comment).Length==2,"comment instruction");
         handler.Mode=3;
         var silent=NewAgent();
@@ -40,6 +44,12 @@ static class DialogueHistoryChecks
         await silent.RunAsync([u3],CancellationToken.None,null,[u3],Guid.NewGuid(),u3.Id);
         check(!handler.Work.Single().GetProperty("messages")[0].GetProperty("content").GetString()!.Contains(comment),"disabled comment instruction");
         check(!handler.Work.Single().GetProperty("messages").EnumerateArray().Any(m=>m.TryGetProperty("tool_calls",out _)),"chat isolation");
+        handler.Mode=3;
+        var customized=NewAgent();customized.InstructionTemplates=new Dictionary<string,string>{{"laboratory","Custom laboratory."},{"agent_work","Custom work."},{"comment_actions","Custom comments."},{"initial_analysis","Custom analysis."}};
+        await customized.RunAsync([u3],CancellationToken.None,null,[u3],Guid.NewGuid(),u3.Id);
+        var customSystem=handler.Work.Single().GetProperty("messages")[0].GetProperty("content").GetString()!;
+        check(customSystem.Contains("Custom laboratory.")&&customSystem.Contains("Custom work.")&&customSystem.Contains("Custom comments.")&&customSystem.Contains("Workspace root:")&&customSystem.Contains("memory_read"),"custom templates missing from actual request");
+        check(handler.Analysis.Single().GetProperty("messages")[0].GetProperty("content").GetString()!.StartsWith("Custom analysis."),"custom analysis missing from actual request");
         handler.Mode=4;
         await NewAgent().RunAsync([u2],CancellationToken.None,null,null,chat,Guid.NewGuid());
         check(!handler.Work.Single().GetProperty("messages").EnumerateArray().Any(m=>m.TryGetProperty("tool_calls",out _)),"history disabled");
@@ -74,6 +84,7 @@ static class DialogueHistoryChecks
         public int Mode {set{mode=value;step=0;Work.Clear();Analysis.Clear();Bodies.Clear();}}
         public List<JsonElement> Work=[],Analysis=[];
         public List<string> Bodies=[];
+        public Action? Observe;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
         {
             static HttpResponseMessage Reply(object x)=>new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(x),Encoding.UTF8,"application/json")};
@@ -86,7 +97,7 @@ static class DialogueHistoryChecks
             {Analysis.Add(body);message=new{role="assistant",content="{\"project\":[],\"tools\":[],\"knowledge\":[],\"progress\":[],\"completion_criteria\":[]}"};}
             else
             {
-                Work.Add(body);step++;
+                Work.Add(body);step++;Observe?.Invoke();
                 if(mode==1&&step==1)
                 {
                     finish="tool_calls";

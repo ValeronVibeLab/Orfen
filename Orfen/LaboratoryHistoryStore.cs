@@ -23,6 +23,19 @@ public sealed class LaboratoryHistoryStore
     public Guid ProjectId { get; }
     public string HistoryDirectory { get; }
     public string OperationsPath=>Path.Combine(HistoryDirectory,"operations.jsonl");
+    string DisplayCutoffPath=>Path.Combine(HistoryDirectory,"display-cutoff.txt");
+
+    public Guid? ReadDisplayCutoff()
+    {
+        if(!File.Exists(DisplayCutoffPath))return null;
+        return Guid.TryParse(File.ReadAllText(DisplayCutoffPath),out var id)?id:null;
+    }
+
+    public void HideDisplayedThrough(Guid operationId)
+    {
+        if(operationId==Guid.Empty)throw new ArgumentException("Operation ID is missing.",nameof(operationId));
+        WriteAtomic(DisplayCutoffPath,operationId.ToString("D"));
+    }
 
     public LaboratoryHistoryStore(string projectName,string projectRoot,string? historyBase=null)
     {

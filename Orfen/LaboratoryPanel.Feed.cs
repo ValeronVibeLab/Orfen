@@ -36,12 +36,15 @@ public partial class LaboratoryPanel
         Views.SelectedIndex=0;
         TaskTitle.Text=title;
         Phase.Text=Pick("Подготовка","Preparing");
+        Phase.Foreground=OrfenPalette.Get("NeutralHeadingBrush");
     }
     internal sealed record OperationRow(LaboratoryOperation Op,int Calls=1)
     {
         public bool Problem=>Op.PermissionStatus=="DeniedByUser"||Op.IsError||Op.Status is "Denied" or "Interrupted" or "Failed" or "Cancelled" or "TestsFailed"||Op.ResultTruncatedBeforeModel==true;
         public bool File=>Op.Tool is "read_file" or "write_file" or "apply_patch" or "edit_file" or "delete_file" or "move_file" or "file_info" or "append_file" or "create_file" or "replace_text";
-        public string Ink=>Problem?"#D4B868":Op.StateChanged==true?"#70A383":"#C5A2D8";
+        public System.Windows.Media.Brush Ink=>Op.IsError||(Op.Status is "Failed" or "TestsFailed" or "Interrupted")?OrfenPalette.Get("StatusErrorBrush"):
+            Op.Status=="Denied"||Op.PermissionStatus=="DeniedByUser"||Op.ResultTruncatedBeforeModel==true?OrfenPalette.Get("StatusWarningBrush"):
+            (Op.Status is "Succeeded" or "Completed")?OrfenPalette.Get("StatusSuccessBrush"):OrfenPalette.Get("NeutralTextBrush");
         public string Outcome=>Op.Status switch
         {
             _ when Op.PermissionStatus=="DeniedByUser"=>Pick("Запуск отклонён","Launch declined"),
@@ -93,13 +96,12 @@ public partial class LaboratoryPanel
         Phase.Text=modelLoaded?Pick("Жду задание","Waiting for task"):Pick("Модель не загружена","Model not loaded");
         Phase.ToolTip=null;
         Clock.Text="—";
-        Phase.Foreground=OrfenPalette.Get(modelLoaded&&ToolsModeToggle.IsChecked==true?"DevelopmentHighlightBrush":"TextBrush8C8C8C");
+        Phase.Foreground=OrfenPalette.Get("TextBrush8C8C8C");
     }
     bool taskRunning;
     internal void SetBusy(bool busy,bool task)
     {
         taskRunning=task;
-        CleanModeToggle.IsEnabled=!busy;
         ToolsModeToggle.IsEnabled=!busy&&!cleanModeActive;
         FullAccessToggle.IsEnabled=RestrictWorkspaceCheckBox.IsEnabled=
             ChooseWorkspaceButton.IsEnabled=!busy;
@@ -108,7 +110,6 @@ public partial class LaboratoryPanel
     {
         slim=value;
         WorkspaceHeader.Visibility=WorkspaceFooter.Visibility=SummaryTop.Visibility=value?Visibility.Collapsed:Visibility.Visible;
-        SummaryTitleRow.Height=value?new GridLength(0):new GridLength(20);
         UpdateTaskSummaryLayout();
         DetailsBorder.Padding=value?new Thickness(6,1,6,1):new Thickness(8,6,8,6);
         JournalBorder.Padding=value?new Thickness(4):new Thickness(8);
@@ -116,18 +117,10 @@ public partial class LaboratoryPanel
         if(currentMetrics!=null)ClockTickCore(currentMetrics);
         if(!value&&currentMetrics!=null)ShowLiveText(currentMetrics);
     }
-    void TaskSummarySizeChanged(object sender,SizeChangedEventArgs e)
-    {
-        if(e.WidthChanged)UpdateTaskSummaryLayout();
-    }
     void UpdateTaskSummaryLayout()
     {
-        if(SummaryActions==null)return;
-        bool stacked=DetailsBorder.ActualWidth>0&&DetailsBorder.ActualWidth<480;
-        Grid.SetRow(SummaryActions,stacked?2:1);
-        Grid.SetColumn(SummaryActions,stacked?0:1);
-        Grid.SetColumnSpan(SummaryActions,stacked?2:1);
-        DetailsBorder.Height=slim?(stacked?92:58):(stacked?118:84);
+        SummaryTitleRow.Height=slim?new GridLength(0):new GridLength(20);
+        DetailsBorder.Height=double.NaN;
     }
     void FooterChanged(object sender,SizeChangedEventArgs e)
     {
@@ -157,7 +150,7 @@ public partial class LaboratoryPanel
             "time-limit"=>Pick("Лимит времени","Timed out"),
             _=>Pick("Ошибка","Error")};
         Phase.ToolTip=Phase.Text;
-        Phase.Foreground=OrfenPalette.Get(m.Status=="running"?"DevelopmentHighlightBrush":m.Status=="completed"?"TextBrushA8DFC0":"TextBrushFF9AA3");
+        Phase.Foreground=OrfenPalette.Get(m.Status switch{"running"=>"NeutralHeadingBrush","completed" when issues.Count==0=>"StatusSuccessBrush","completed"=>"StatusWarningBrush","cancelled"=>"NeutralTextBrush","time-limit"=>"StatusWarningBrush",_=>"StatusErrorBrush"});
         ClockTickCore(m);
         UpdateFeed();
     }

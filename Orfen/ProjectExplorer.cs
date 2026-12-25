@@ -26,7 +26,7 @@ internal sealed class ProjectExplorer(string root,Func<string,string?> exclusion
                 if((attributes&FileAttributes.ReparsePoint)!=0){Excluded++;continue;}
                 bool directory=(attributes&FileAttributes.Directory)!=0;
                 string? reason=directory?exclusion(path):null;
-                if(reason!=null){Excluded++;LaboratoryDiagnostics.Log($"filesystem traversal excluded: {path}; reason={reason}");}
+                if(reason!=null){Excluded++;LaboratoryDiagnostics.Log($"filesystem traversal excluded: {path}; reason={reason}","TRACE",true);}
                 yield return new(path,directory,reason);
                 if(directory&&reason==null&&item.Depth+1<depth)queue.Enqueue((path,item.Depth+1));
             }

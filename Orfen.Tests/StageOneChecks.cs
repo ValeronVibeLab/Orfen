@@ -4,9 +4,153 @@ using Orfen;
 
 static class StageOneChecks
 {
+    sealed class TemplateStub:HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+        {
+            string json=request.RequestUri!.AbsolutePath switch
+            {
+                "/apply-template"=>"""{"prompt":"synthetic"}""",
+                "/tokenize"=>"""{"tokens":[1,2,3]}""",
+                _=>throw new Exception("Unexpected local endpoint")
+            };
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {Content=new StringContent(json)});
+        }
+    }
+
+    static void HybridParticipantRequests()
+    {
+        var human=new ChatMessage("user","Compare approaches.");
+        var local=new ChatMessage("assistant","Use A."){ModelKey="local",ModelName="Qwen"};
+        var api=new ChatMessage("assistant","Use B."){ModelKey="openai:model",ModelName="Luna"};
+        var followup=new ChatMessage("user","Explain.");
+        var history=JsonSerializer.Deserialize<ChatMessage[]>(JsonSerializer.Serialize(new[]{human,local,api,followup}))!;
+        var unknown=ChatAttribution.ForHybridRecipient(new[]{new ChatMessage("assistant","Older reply")},"local");
+        Check(unknown[0].role=="user"&&unknown[0].content.Contains("[Unattributed earlier assistant]"),"Unknown legacy author remains explicit");
+        var forLocal=ChatAttribution.ForHybridRecipient(history,"local");
+        var forApi=ChatAttribution.ForHybridRecipient(new[]{human,local},"openai:model");
+        Check(forLocal.Count(m=>m.role=="assistant")==1&&forLocal[1].content=="Use A.","Own local response remains assistant");
+        Check(forLocal[^1].content.Contains("External participant \"Luna\"")&&
+            forLocal[^1].content.Contains("[Human user]\nExplain."),"Foreign and human contributions remain distinct when merged");
+        Check(forApi.Length==1&&forApi[0].content.Contains("[Human user]")&&
+            forApi[0].content.Contains("External participant \"Qwen\"")&&forApi[0].content.Contains("Use A."),"Second model receives first response");
+        var apiFirstHistory=ChatAttribution.ForHybridRecipient(new[]{human,api},"local");
+        Check(apiFirstHistory.Length==1&&apiFirstHistory[0].role=="user"&&
+            apiFirstHistory[0].content.Contains("[Human user]")&&
+            apiFirstHistory[0].content.Contains("External participant \"Luna\"")&&
+            apiFirstHistory[0].content.Contains("Use B."),"GGUF receives API-first response as a foreign participant");
+        string localInstructions=ChatAttribution.HybridInstructions("Qwen","Luna");
+        string apiInstructions=ChatAttribution.HybridInstructions("Luna","Qwen");
+        Check(localInstructions==ChatAttribution.HybridInstructions("Qwen","Luna")&&localInstructions!=apiInstructions,"Stable per-recipient instructions");
+        using var template=new HttpClient(new TemplateStub()){BaseAddress=new Uri("http://localhost")};
+        var engine=new HybridModelEngine();
+        engine.UseDiagnosticClient(template,8192);
+        var localContext=engine.BuildContextAsync(forLocal,true,"","",CancellationToken.None,localInstructions).GetAwaiter().GetResult();
+        var localWire=JsonSerializer.SerializeToElement(LlamaServer.CreateRequest(localContext,false,null,new ModelProfile())).GetProperty("messages");
+        Check(localWire[0].GetProperty("role").GetString()=="system"&&
+            localWire[0].GetProperty("content").GetString()!.Contains("\"Qwen\"")&&
+            localWire[2].GetProperty("role").GetString()=="assistant","GGUF request roles and identity");
+        Console.WriteLine("Hybrid sample GGUF: "+JsonSerializer.Serialize(localWire.EnumerateArray()
+            .Select(m=>new {role=m.GetProperty("role").GetString(),content=m.GetProperty("content").GetString()})));
+        var oldKey=Environment.GetEnvironmentVariable("OPENAI_API_KEY");
+        try
+        {
+            Environment.SetEnvironmentVariable("OPENAI_API_KEY","synthetic-only");
+            engine.ConnectCloudAsync("gpt-6-test").GetAwaiter().GetResult();
+            engine.SelectTransport(ModelSourceKind.OpenAiApi);
+            var apiContext=engine.BuildContextAsync(forApi,true,"","",CancellationToken.None,apiInstructions).GetAwaiter().GetResult();
+            var wire=OpenAiApiEngine.ResponsesInput(apiContext).ToArray();
+            Check(wire[0]!["role"]!.GetValue<string>()=="system"&&
+                wire[0]!["content"]!.GetValue<string>().Contains("\"Luna\"")&&
+                wire[1]!["role"]!.GetValue<string>()=="user"&&
+                wire[1]!["content"]!.GetValue<string>().Contains("Use A."),"Responses request roles and identity");
+            Console.WriteLine("Hybrid sample Responses: "+JsonSerializer.Serialize(wire));
+            var plain=engine.BuildContextAsync(new[]{human},true,"","",CancellationToken.None).GetAwaiter().GetResult();
+            Check(plain.All(m=>m.role!="system")&&plain[0].content==human.content,"Single-model context unchanged");
+        }
+        finally{Environment.SetEnvironmentVariable("OPENAI_API_KEY",oldKey);engine.StopAllAsync().GetAwaiter().GetResult();}
+        Check(history[1].ModelName=="Qwen"&&history[2].ModelName=="Luna"&&history[0].content=="Compare approaches.","Stored history unchanged");
+    }
+    static void HybridConnectionStates()
+    {
+        // The local diagnostic client stands in for a loaded GGUF engine.
+        using var http=new HttpClient();
+        var engine=new HybridModelEngine();
+        engine.UseDiagnosticClient(http,12345);
+        var previous=Environment.GetEnvironmentVariable("OPENAI_API_KEY");
+        try
+        {
+            Environment.SetEnvironmentVariable("OPENAI_API_KEY","synthetic-test-key");
+            engine.ConnectCloudAsync("gpt-5").GetAwaiter().GetResult();
+            Check(!engine.IsCloud&&engine.ContextSize==12345,"Cloud connection must not change local routing");
+            engine.SelectTransport(ModelSourceKind.OpenAiApi);
+            Check(engine.IsCloud,"Explicit cloud selection");
+            engine.DisconnectCloudAsync().GetAwaiter().GetResult();
+            engine.SelectTransport(ModelSourceKind.LocalGguf);
+            Check(engine.ContextSize==12345&&engine.SupportsTools,"Cloud disconnect must preserve local connection");
+        }
+        finally { Environment.SetEnvironmentVariable("OPENAI_API_KEY",previous); }
+    }
     static void Check(bool ok,string message){if(!ok)throw new Exception(message);}
+    static void ChatAttributionChecks()
+    {
+        var user=new ChatMessage("user","Question");
+        var local=new ChatMessage("assistant","Local answer"){ModelKey="local",ModelName="Local"};
+        var api=new ChatMessage("assistant","API answer"){ModelKey="openai:model",ModelName="API"};
+        var toApi=ChatAttribution.ForRecipient(new[]{user,local},"openai:model");
+        Check(toApi.Length==1&&toApi[0].role=="user"&&toApi[0].content.Contains("Model Local response")&&toApi[0].content.Contains("Question"),"Foreign response passed with current request");
+        var toLocal=ChatAttribution.ForRecipient(new[]{user,local,api},"local");
+        Check(toLocal.Length==3&&toLocal[1].role=="assistant"&&toLocal[2].role=="user"&&toLocal[2].content.Contains("Model API response"),"Own and foreign authors distinguished");
+        var restored=JsonSerializer.Deserialize<ChatMessage>(JsonSerializer.Serialize(local))!;
+        Check(restored.ModelKey=="local"&&restored.ModelName=="Local"&&restored.Id==local.Id,"Author round trip");
+        var legacy=new ChatSession{Messages=[new ChatMessage("assistant","Old") ]};
+        legacy.Measurements.Add(new ModelResponseMeasurement{MessageId=legacy.Messages[0].Id,ModelKey="openai:model",ModelName="API"});
+        ChatStorage.RestoreLegacy(legacy);
+        Check(legacy.Messages[0].ModelName=="API","Legacy author restored from measurement");
+    }
+
     public static void Unit()
     {
+        var defaultOrder=ModelExecutionOrder.Normalize(null,ModelExecutionOrder.CurrentModels);
+        Check(defaultOrder.SequenceEqual(ModelExecutionOrder.CurrentModels),"Legacy preferences keep default order");
+        Check(!ModelExecutionOrder.Move(new List<string>{ModelSourceKind.LocalGguf},ModelSourceKind.LocalGguf,-1)&&
+            !ModelExecutionOrder.Move(new List<string>{ModelSourceKind.LocalGguf},ModelSourceKind.LocalGguf,1),
+            "A single model has no available move");
+        Check(ModelExecutionOrder.Move(defaultOrder,ModelSourceKind.OpenAiApi,-1)&&
+            defaultOrder.SequenceEqual(new[]{ModelSourceKind.OpenAiApi,ModelSourceKind.LocalGguf}),"API moves above GGUF");
+        Check(!ModelExecutionOrder.Move(defaultOrder,ModelSourceKind.OpenAiApi,-1)&&
+            ModelExecutionOrder.Move(defaultOrder,ModelSourceKind.OpenAiApi,1)&&
+            defaultOrder.SequenceEqual(ModelExecutionOrder.CurrentModels),"Boundary and reverse movement");
+        var expanded=ModelExecutionOrder.Normalize(new[]{ModelSourceKind.OpenAiApi,ModelSourceKind.LocalGguf,ModelSourceKind.OpenAiApi},
+            new[]{ModelSourceKind.LocalGguf,ModelSourceKind.OpenAiApi,"future-model"});
+        Check(expanded.SequenceEqual(new[]{ModelSourceKind.OpenAiApi,ModelSourceKind.LocalGguf,"future-model"})&&
+            ModelExecutionOrder.Move(expanded,ModelSourceKind.LocalGguf,1)&&expanded[^1]==ModelSourceKind.LocalGguf,
+            "Order storage supports a future participant without duplicate entries");
+        var apiFirst=new[]{ModelSourceKind.OpenAiApi,ModelSourceKind.LocalGguf};
+        Check(ModelExecutionOrder.Participants(apiFirst,ModelExecutionOrder.CurrentModels).SequenceEqual(apiFirst)&&
+            ModelExecutionOrder.Participants(apiFirst,new[]{ModelSourceKind.LocalGguf}).SequenceEqual(new[]{ModelSourceKind.LocalGguf}),
+            "Execution follows visual order and skips inactive participants");
+        var savedOrder=JsonSerializer.Deserialize<AppPreferences>(JsonSerializer.Serialize(new AppPreferences{ModelOrder=apiFirst.ToList()}))!;
+        Check(savedOrder.ModelOrder.SequenceEqual(apiFirst),"Model order persists in preferences");
+        Check(ModelSourceKind.FromParticipation(true,false)==ModelSourceKind.LocalGguf&&
+            ModelSourceKind.FromParticipation(false,true)==ModelSourceKind.OpenAiApi&&
+            ModelSourceKind.FromParticipation(true,true)==ModelSourceKind.Both&&
+            ModelSourceKind.FromParticipation(false,false)==null,"Participation modes and last participant guard");
+        Check(ModelSourceKind.NormalizeMode(ModelSourceKind.Both)==ModelSourceKind.Both,"Hybrid mode persists");
+        var recent=new List<LocalModelHistoryEntry>();
+        var first=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"Orfen-test","a.gguf");
+        var second=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"Orfen-test","b.gguf");
+        LocalModelHistory.Remember(recent,first);
+        LocalModelHistory.Remember(recent,second);
+        LocalModelHistory.Remember(recent,first.ToUpperInvariant());
+        var restored=JsonSerializer.Deserialize<AppPreferences>(JsonSerializer.Serialize(new AppPreferences{LocalModelHistory=recent,ModelSource=ModelSourceKind.Both}))!;
+        Check(restored.LocalModelHistory.Count==2&&string.Equals(restored.LocalModelHistory[0].Path,first,StringComparison.OrdinalIgnoreCase)&&
+            restored.ModelSource==ModelSourceKind.Both,"Recent models deduplicate, reorder and serialize");
+        HybridParticipantRequests();
+        HybridConnectionStates();
+        ChatAttributionChecks();
+        HybridExecutionChecks();
         Check(AgentModuleSettings.IsExplicitMemoryRequest(" /remember сохрани")&&!AgentModuleSettings.IsExplicitMemoryRequest("/remembering")&&!AgentModuleSettings.IsExplicitMemoryRequest("прочитай память"),"Explicit request boundary");
         var settings=new AgentModuleSettings();
         var limits=new AgentExecutionOptions(MaxIterations:2);
@@ -54,6 +198,41 @@ static class StageOneChecks
         Check(partial.Partial&&partial.Text.Contains(id.ToString()),"Continuation");
         Check(ToolResultDelivery.Page(big,id,0,int.MaxValue).EndsWith(big),"Full page");
     }
+    static void HybridExecutionChecks()
+    {
+        string root=Path.Combine(Path.GetTempPath(),"Orfen-handoff-check-"+Guid.NewGuid().ToString("N"));
+        var chat=Guid.NewGuid();var user=new ChatMessage("user","Update file");
+        try
+        {
+            var archive=new AgentHistoryArchive(root,user.Id);
+            archive.Record("dialogue-link",new{chatId=chat,messageId=user.Id,modelKey="local"});
+            archive.Record("dialogue-assistant",new{role="assistant",content="",tool_calls=new[]{
+                new{id="a",type="function",function=new{name="write_file",arguments="{\"path\":\"a\",\"content\":\"x\"}"}},
+                },_responses_output=new object[]{new{type="reasoning",encrypted_content="private"}}});
+            archive.Record("dialogue-tool",new{id="a",message=new{role="tool",tool_call_id="a",content="created"},success=true});
+            var foreign=AgentHistoryArchive.RestoreDialogue(root,chat,new[]{user},"openai:api",true);
+            Check(!JsonSerializer.Serialize(foreign.Messages).Contains("private"),"Foreign reasoning omitted");
+            var actions=AgentHistoryArchive.CompletedActions(foreign);
+            Check(actions.Count==1&&actions[0].Name=="write_file","Successful action available for handoff");
+            var local=AgentHistoryArchive.RestoreDialogue(root,chat,new[]{user},"local",false);
+            Check(!JsonSerializer.Serialize(local.Messages).Contains("_responses_output"),"Local wire strips Responses fields");
+        }
+        finally{if(Directory.Exists(root))Directory.Delete(root,true);}
+        try
+        {
+            var a=MonitoringData.Loading("llama-server","test.gguf",()=>AgentResourceSample.Capture(null));MonitoringData.Ready(a);
+            var b=MonitoringData.Loading("OpenAI API","test-api",()=>AgentResourceSample.Capture(null));MonitoringData.Ready(b);
+            var metric=new TaskMetrics(Guid.NewGuid(),Guid.NewGuid(),"test",1000,DateTimeOffset.UtcNow,1,"completed",false,[],[],[],[],0,0);
+            MonitoringData.Observe(a,metric,true);
+            Check(MonitoringData.Live().Session.Requests==0,"Inactive model does not affect active totals");
+            MonitoringData.Activate(a);
+            Check(MonitoringData.Live().CurrentOrLastTask?.TaskId==metric.TaskId,"Model session restored");
+            MonitoringData.Activate(b);
+            Check(MonitoringData.Live().Model?.Name=="test-api","Other model remains independent");
+        }
+        finally{MonitoringData.Unloaded();}
+    }
+
     static void HistoryProjectionAndRestore()
     {
         string root=Path.Combine(Path.GetTempPath(),"Orfen-history-check-"+Guid.NewGuid().ToString("N"));

@@ -73,5 +73,5 @@ public static class LaboratoryToolRecovery
           string.Equals(reason,"length",StringComparison.OrdinalIgnoreCase)&&incompleteMarker;
     public static bool HasMarker(string text)=>text.Contains("\"tool_calls\"",StringComparison.Ordinal)||
         text.Contains("<tool_call>",StringComparison.Ordinal);
-    public const string Instruction="Предыдущий вызов инструмента оборвался. Сформируй заново полный корректный вызов инструмента или дай завершённый ответ.";
+    public const string Instruction="The previous tool call was interrupted. Reconstruct the complete, valid tool call or provide a complete final answer.";
 }

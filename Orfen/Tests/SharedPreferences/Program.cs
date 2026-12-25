@@ -7,6 +7,15 @@ static void Check(bool condition, string message)
     if (!condition) throw new InvalidOperationException(message);
 }
 
+if(args.Contains("--instruction-restart"))
+{
+    Check(OrfenData.IsPortable,"Restart verification requires isolated profile.");
+    var loaded=AppPreferences.Load();
+    Check(loaded.InstructionTemplates["initial_analysis"]=="Initial custom"&&loaded.InstructionTemplates["periodic_analysis"]==""&&!loaded.InstructionTemplates.ContainsKey("hybrid"),"Instruction values changed after restart.");
+    Console.WriteLine("PASS instruction templates after fresh process");
+    return;
+}
+
 if (args.Contains("--migration"))
 {
     Check(OrfenData.IsPortable, "Migration requires an isolated portable profile.");
@@ -59,6 +68,8 @@ Check(preferences.ModelSource == "openai-api" && preferences.OpenAiModelId == "t
 Check(!preferences.ResponseProcessing.RemoveMarkdown && !preferences.ResponseProcessing.RemoveEmoji,
     "Legacy processing settings were not loaded.");
 preferences.HistoryEnabled = true;
+preferences.InstructionTemplates["initial_analysis"]="Initial custom";
+preferences.InstructionTemplates["periodic_analysis"]="";
 preferences.Save();
 var saved = JsonNode.Parse(File.ReadAllText(appPath))!;
 Check(saved["LegacyOption"]!.GetValue<string>() == "keep"
@@ -66,4 +77,13 @@ Check(saved["LegacyOption"]!.GetValue<string>() == "keep"
     && !saved["ResponseProcessing"]!["LegacyOption2"]!.GetValue<bool>(), "Legacy fields were lost.");
 var reloaded = AppPreferences.Load();
 Check(reloaded.HistoryEnabled, "Restart round trip failed.");
+Check(reloaded.InstructionTemplates["initial_analysis"]=="Initial custom"&&reloaded.InstructionTemplates["periodic_analysis"]==""&&!reloaded.InstructionTemplates.ContainsKey("hybrid"),"Instruction template states did not survive restart.");
+var restart=new System.Diagnostics.ProcessStartInfo("dotnet"){UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
+restart.ArgumentList.Add(System.Reflection.Assembly.GetExecutingAssembly().Location);
+restart.ArgumentList.Add("--instruction-restart");
+using(var process=System.Diagnostics.Process.Start(restart)??throw new InvalidOperationException("Could not start restart verification."))
+{
+    var output=process.StandardOutput.ReadToEnd();var errors=process.StandardError.ReadToEnd();process.WaitForExit();
+    Check(process.ExitCode==0,"Instruction restart verification failed: "+errors);Console.Write(output);
+}
 Console.WriteLine("PASS isolated legacy and common preference compatibility");

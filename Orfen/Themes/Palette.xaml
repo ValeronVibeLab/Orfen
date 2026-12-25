@@ -1,23 +1,62 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <!-- Monitoring category colors -->
-  <SolidColorBrush x:Key="MonitoringCpuBrush" Color="#78A9D1"/>
-  <SolidColorBrush x:Key="MonitoringRamBrush" Color="#65B8AD"/>
-  <SolidColorBrush x:Key="MonitoringContextBrush" Color="#9272D8"/>
-  <SolidColorBrush x:Key="MonitoringSpeedBrush" Color="#8FBE83"/>
-  <SolidColorBrush x:Key="MonitoringLatencyBrush" Color="#D1AD72"/>
-  <SolidColorBrush x:Key="MonitoringKvReuseBrush" Color="#C6B5F2"/>
+  <!-- Chart series are intentionally separate from UI/model/status colors. -->
+  <SolidColorBrush x:Key="MonitoringCpuBrush" Color="#789DBB"/>
+  <SolidColorBrush x:Key="MonitoringRamBrush" Color="#6BA39A"/>
+  <SolidColorBrush x:Key="MonitoringContextBrush" Color="#9982C2"/>
+  <SolidColorBrush x:Key="MonitoringSpeedBrush" Color="#89AA80"/>
+  <SolidColorBrush x:Key="MonitoringLatencyBrush" Color="#BCA174"/>
+  <SolidColorBrush x:Key="MonitoringKvReuseBrush" Color="#B08FA1"/>
 
   <SolidColorBrush x:Key="DevelopmentWorkspaceAccent" Color="#507A60"/>
   <SolidColorBrush x:Key="DevelopmentAccessAccent" Color="#A64E56"/>
-  <SolidColorBrush x:Key="DevelopmentModeOutline" Color="#68513E" Opacity="0.65"/>
+  <SolidColorBrush x:Key="DevelopmentModeOutline" Color="#68513E"/>
   <SolidColorBrush x:Key="DevelopmentModeActiveFill" Color="#D4B868" Opacity="0.10"/>
 
+  <!-- COLOR-03 semantic palette. Existing RGB values are reused; duplicate aliases
+       are intentional when a color has different meanings in different components. -->
+  <SolidColorBrush x:Key="NeutralActiveBrush" Color="#FFFFFF"/>
+  <SolidColorBrush x:Key="NeutralHeadingBrush" Color="#E0E0E0"/>
+  <SolidColorBrush x:Key="NeutralTextBrush" Color="#C8C8C8"/>
+  <SolidColorBrush x:Key="NeutralSecondaryBrush" Color="#A0A0A0"/>
+  <SolidColorBrush x:Key="NeutralDisabledBrush" Color="#666666"/>
+  <SolidColorBrush x:Key="NeutralLinkBrush" Color="#C8C8C8"/>
+  <SolidColorBrush x:Key="NeutralFocusBrush" Color="#62626A"/>
+  <SolidColorBrush x:Key="ModelApiTextBrush" Color="#A9D4E5"/>
+  <SolidColorBrush x:Key="StatusSuccessBrush" Color="#70A383"/>
+  <SolidColorBrush x:Key="StatusWarningBrush" Color="#D4B868"/>
+  <SolidColorBrush x:Key="StatusErrorBrush" Color="#D08A90"/>
+  <SolidColorBrush x:Key="AgentGenerationPhaseBrush" Color="#8B91BE"/>
+  <SolidColorBrush x:Key="VoiceListenBrush" Color="#70A9BC"/>
+  <SolidColorBrush x:Key="VoiceSpeakBrush" Color="#B7D987"/>
+  <SolidColorBrush x:Key="VoiceProcessingBrush" Color="#BCA174"/>
+  <SolidColorBrush x:Key="VoicePlaybackBrush" Color="#A79DD0"/>
+  <SolidColorBrush x:Key="StatusWarningSurfaceBrush" Color="#29231E"/>
+  <SolidColorBrush x:Key="StatusWarningBorderBrush" Color="#68513E"/>
+  <SolidColorBrush x:Key="StatusErrorSurfaceBrush" Color="#2A2026"/>
+  <SolidColorBrush x:Key="StatusErrorBorderBrush" Color="#75464A"/>
+  <SolidColorBrush x:Key="ChartSystemBrush" Color="#C5A2D8"/>
+  <SolidColorBrush x:Key="ChartModelBrush" Color="#7AB6D2"/>
+  <SolidColorBrush x:Key="ChartRequestBrush" Color="#708090"/>
+  <SolidColorBrush x:Key="ChartToolBrush" Color="#DAA520"/>
+  <SolidColorBrush x:Key="ChartSuccessBrush" Color="#70A383"/>
+  <SolidColorBrush x:Key="SyntaxKeywordBrush" Color="#A79DD0"/>
+  <SolidColorBrush x:Key="SyntaxStringBrush" Color="#9DBB99"/>
+  <SolidColorBrush x:Key="SyntaxNumberBrush" Color="#CCA985"/>
+  <SolidColorBrush x:Key="SyntaxCommentBrush" Color="#7E9189"/>
+  <SolidColorBrush x:Key="SyntaxTypeBrush" Color="#7FB7C2"/>
+  <SolidColorBrush x:Key="SyntaxTagBrush" Color="#B4A1C5"/>
+
   <!-- Existing values, separated by visual role. -->
-  <SolidColorBrush x:Key="ModelMutedTextBrush" Color="#B0B0B0"/>
+  <SolidColorBrush x:Key="ModelMutedTextBrush" Color="#A0A0A0"/>
   <SolidColorBrush x:Key="ModelLocalTextBrush" Color="#C5A2D8"/>
+  <SolidColorBrush x:Key="ChatUserSenderBrush" Color="#B7D987"/>
   <SolidColorBrush x:Key="ModelLocalBorderBrush" Color="#685674"/>
-  <SolidColorBrush x:Key="AccentBrush" Color="#C5A2D8"/>
+  <SolidColorBrush x:Key="ModelLocalStandbyBorderBrush" Color="#4D414F"/>
+  <SolidColorBrush x:Key="ModelApiBorderBrush" Color="#456778"/>
+  <SolidColorBrush x:Key="ModelApiStandbyBorderBrush" Color="#34464D"/>
+  <!-- Legacy general accent now resolves to neutral white. ModelLocalTextBrush remains model-only. -->
+  <SolidColorBrush x:Key="AccentBrush" Color="#FFFFFF"/>
   <SolidColorBrush x:Key="DevelopmentHighlightBrush" Color="#D4B868"/>
   <SolidColorBrush x:Key="BorderBrush" Color="#44424F"/>
   <SolidColorBrush x:Key="BorderBrush24242D" Color="#24242D"/>
@@ -110,6 +149,7 @@
   <SolidColorBrush x:Key="SurfaceBrush29231E" Color="#29231E"/>
   <SolidColorBrush x:Key="SurfaceBrush29261F" Color="#29261F"/>
   <SolidColorBrush x:Key="SurfaceBrush292735" Color="#292735"/>
+  <SolidColorBrush x:Key="SurfaceBrush29292F" Color="#29292F"/>
   <SolidColorBrush x:Key="SurfaceBrush29342F" Color="#29342F"/>
   <SolidColorBrush x:Key="SurfaceBrush294032" Color="#294032"/>
   <SolidColorBrush x:Key="SurfaceBrush2A1D1F" Color="#2A1D1F"/>
@@ -212,7 +252,7 @@
   <SolidColorBrush x:Key="AuxiliaryText" Color="#C8C8C8"/>
   <SolidColorBrush x:Key="AuxiliaryBorder" Color="#44424F"/>
   <SolidColorBrush x:Key="AuxiliaryHeader" Color="#111116"/>
-  <SolidColorBrush x:Key="AuxiliaryTitle" Color="#C5A2D8"/>
+  <SolidColorBrush x:Key="AuxiliaryTitle" Color="#E0E0E0"/>
   <SolidColorBrush x:Key="DialogBackground" Color="#14141A"/>
   <SolidColorBrush x:Key="DialogBorder" Color="#343240"/>
   <SolidColorBrush x:Key="DialogHeader" Color="#111116"/>
@@ -226,11 +266,11 @@
   <SolidColorBrush x:Key="DialogCancelBackground" Color="#1D1D25"/>
   <SolidColorBrush x:Key="DialogAcceptText" Color="#EFEFEF"/>
   <SolidColorBrush x:Key="DialogError" Color="#D08A90"/>
-  <SolidColorBrush x:Key="DialogWarning" Color="#D5B766"/>
-  <SolidColorBrush x:Key="DialogInfo" Color="#C5A2D8"/>
+  <SolidColorBrush x:Key="DialogWarning" Color="#D4B868"/>
+  <SolidColorBrush x:Key="DialogInfo" Color="#E0E0E0"/>
   <SolidColorBrush x:Key="DialogErrorButton" Color="#412A33"/>
   <SolidColorBrush x:Key="DialogWarningButton" Color="#352D23"/>
-  <SolidColorBrush x:Key="DialogInfoButton" Color="#30283C"/>
+  <SolidColorBrush x:Key="DialogInfoButton" Color="#1B1B23"/>
   <SolidColorBrush x:Key="GraphLine" Color="#C5A2D8"/>
   <SolidColorBrush x:Key="GraphBackground" Color="#15151C"/>
   <SolidColorBrush x:Key="GraphRequestMarker" Color="#708090"/>

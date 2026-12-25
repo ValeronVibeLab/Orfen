@@ -56,6 +56,7 @@ function Assert-OrfenAssemblyReferences([string]$Root) {
 function Assert-OrfenPublicLicenses([string]$Root) {
     $required=@('LICENSE','LICENSE-LLVM-OpenMP','THIRD_PARTY_NOTICES.md',
         'licenses/llama.cpp-MIT.txt','licenses/WTFPL-2.0.txt','licenses/JeremyAnsel-HLSL-Targets-MIT.txt',
+        'licenses/TextMateSharp-MIT.txt','licenses/GregsEx-MIT.txt','licenses/TextMateSharp-Grammars-Notices.txt',
         'licenses/dotnet-LICENSE.txt','licenses/dotnet-ThirdPartyNotices.txt',
         'Assets/Fonts/Inter-LICENSE.txt','Assets/Fonts/SourceSans3-LICENSE.txt')
     foreach($name in $required){
@@ -113,6 +114,16 @@ function Write-OrfenPayloadManifest([string]$Root) {
         $relative=[IO.Path]::GetRelativePath($Root,$_.FullName).Replace('\','/')
         "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()) *$relative"
     } | Set-Content -LiteralPath (Join-Path $Root 'PAYLOAD.sha256') -Encoding utf8
+}
+
+function Find-OrfenDuplicateArchive([string]$Archive) {
+    $file=Get-Item -LiteralPath $Archive
+    $hash=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+    foreach($candidate in Get-ChildItem -LiteralPath $file.DirectoryName -File -Filter '*.zip'){
+        if($candidate.FullName -eq $file.FullName -or $candidate.Length -ne $file.Length){continue}
+        if((Get-FileHash -LiteralPath $candidate.FullName -Algorithm SHA256).Hash -eq $hash){return $candidate.FullName}
+    }
+    return $null
 }
 
 function Assert-OrfenPayloadManifest([string]$Root) {

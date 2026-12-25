@@ -2,6 +2,25 @@ using System.Text.Json;
 using System.Text;
 using Orfen;
 
+if (args.Length==2 && args[0]=="--chat-visual") return ChatVisualUiCheck.Run(args[1]);
+if (args.Length==2&&args[0]=="--model-header-visual") return ModelPanelUiCheck.CaptureHeader(args[1]);
+if (args.Contains("--model-panel-ui")) return ModelPanelUiCheck.Run();
+if (args.Contains("--chat-scroll-ui")) return ChatScrollUiCheck.Run(args.Contains("--keep-open"),args.Contains("--strict"));
+if (args.Contains("--chat-delete-ui")) return ChatDeletionUiCheck.Run(false);
+if (args.Contains("--chat-delete-restore")) return ChatDeletionUiCheck.Run(true);
+if (System.IO.File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory,"syntax-ui-test.enabled")))
+{ ChatSyntaxUiCheck.Run(); return 0; }
+
+if (System.IO.File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory,"markdown-ui-test.enabled")))
+{
+    try { ChatStreamingUiCheck.Run(); return 0; }
+    catch(Exception error)
+    { System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"markdown-ui-error.txt"),error.ToString()); return 1; }
+}
+
+if (args.Length==5 && args[0]=="--markdown-benchmark")
+{ ChatStreamingBenchmark.Run(args[1],int.Parse(args[2]),int.Parse(args[3]),args[4]); return 0; }
+if (args.Contains("--markdown-stream-check")) { ChatStreamingChecks.Run(); return 0; }
 if (args.Contains("--working-context")) { await WorkingContextChecks.Run(); return 0; }
 if (args.Contains("--history-limit")) { await HistoryLimitChecks.Run(); return 0; }
 if (args.Contains("--clean-mode-live")) { CleanModeChecks.CheckLive(); return 0; }
@@ -44,8 +63,18 @@ if(Environment.GetEnvironmentVariable("ORFEN_STAGE1_REAL")=="1")
 
 var tests = new (string Name, Action Body)[]
 {
+    ("Application log feed", ApplicationLogFeedChecks),
+    ("Diagnostic log levels and isolation", DiagnosticLevelChecks),
+    ("Live model log redaction and cursor", LiveModelLogChecks),
+    ("Application log WPF live update", ApplicationLogWpfCheck),
+    ("Chat message management", ChatMessageActionChecks.Run),
+    ("Markdown WPF renderer", ChatMarkdownChecks.Run),
+    ("Markdown M03", ChatMarkdownM03Checks.Run),
+    ("Markdown streaming", ChatStreamingChecks.Run),
+    ("Markdown syntax and copy", ChatSyntaxChecks.Run),
     ("Reasoning template and profile", ThinkingChecks.Unit),
     ("Stage 2 monitoring aggregation and export", StageTwoChecks.Unit),
+    ("Stage 4 hybrid integration", StageFourChecks.Unit),
     ("Stage 1 budget and memory permissions", StageOneChecks.Unit),
     ("Memory read omits identical analysis only", MemoryReadDuplicateFields),
     ("Visible process schema and approval", VisibleProcessApproval),
@@ -76,6 +105,7 @@ var tests = new (string Name, Action Body)[]
         Equal("```text\nкод 😀\n```",ResponseTextNormalizer.ForDisplay("```text\nкод 😀\n```",emojiOnly));
     }),
     ("Laboratory history round-trip", LaboratoryHistoryRoundTrip),
+    ("Laboratory display clear survives restart", LaboratoryDisplayClearSurvivesRestart),
     ("Laboratory diagnostic events retain metrics and redact secrets", LaboratoryDiagnosticHistory),
     ("Laboratory damaged tail", LaboratoryDamagedTail),
     ("Laboratory interrupted recovery", LaboratoryInterruptedRecovery),
@@ -165,6 +195,96 @@ static void VisibleProcessApproval()
 static void Equal(string expected,string actual){if(!string.Equals(expected,actual,StringComparison.Ordinal))throw new InvalidOperationException($"expected <{expected}> actual <{actual}>");}
 static void True(bool value,string message){if(!value)throw new InvalidOperationException(message);}
 
+static void DiagnosticLevelChecks()
+{
+    True(DiagnosticLogPaths.TestDirectory!=null,"test logs are not isolated");
+    foreach(var level in new[]{"TRACE","DEBUG","INFO","WARN","ERROR"})
+    {
+        var text=$"[{level}] event with error parameter";
+        True(DiagnosticLevels.Parse(ref text)==level&&text=="event with error parameter","explicit level lost");
+    }
+    True(DiagnosticLevels.Infer("filesystem traversal excluded: error/path")=="TRACE","trace misclassified");
+    True(DiagnosticLevels.Infer("context preparation: reason=error")=="DEBUG","debug misclassified");
+    True(DiagnosticLevels.Infer("request cancelled: exception=OperationCanceledException")=="WARN","cancellation misclassified");
+    True(DiagnosticLevels.Infer("request failed: details")=="ERROR","failure misclassified");
+}
+
+static void LiveModelLogChecks()
+{
+    long cursor=0;
+    LiveApplicationEvents.Since(ref cursor);
+    LiveApplicationEvents.Data("Request",new{api_key="test-secret-value",message="Привет 🌍"});
+    var entry=LiveApplicationEvents.Since(ref cursor).Single();
+    True(!entry.Text.Contains("test-secret-value")&&entry.Text.Contains("Привет"),"live event redaction or Unicode encoding failed: "+entry.Text);
+    using var parsed=JsonDocument.Parse(entry.Text);
+    True(parsed.RootElement.GetProperty("message").GetString()=="Привет 🌍","live event JSON invalid or Unicode was escaped");
+    True(LiveApplicationEvents.Since(ref cursor).Length==0,"live event repeated");
+}
+
+static void ApplicationLogFeedChecks()
+{
+    var root=Path.Combine(Path.GetTempPath(),"Orfen-LogFeed-"+Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    try
+    {
+        var app=Path.Combine(root,"app.log");var laboratory=Path.Combine(root,"laboratory.log");
+        File.WriteAllText(app,"2026-01-02T00:00:00.0000000+00:00 application started\n2026-01-02T23:00:00.0000000+00:00 request failed\n");
+        File.WriteAllText(laboratory,"2026-01-02 12:00:00.000 | warning: context near limit\n");
+        var feed=new ApplicationLogFeed((app,"App"),(laboratory,"Laboratory"));
+        var initial=feed.Poll();True(initial.Count==3,"initial log rows missing");
+        True(initial[0].Text=="application started"&&initial[^1].Level=="ERROR","log order or level incorrect");
+        True(initial.Any(row=>row.Level=="WARN"),"warning level missing");
+        True(feed.Poll().Count==0,"unchanged logs were emitted twice");
+        File.AppendAllText(app,"2026-01-03T00:00:00.0000000+00:00 OPENAI_API_KEY=sk-"+"proj-abcdefghijklmnopqrstuvwxyz012345");
+        True(feed.Poll().Count==0,"unfinished line was emitted");
+        File.AppendAllText(app,"\n");
+        var next=feed.Poll();True(next.Count==1&&!next[0].Text.Contains("sk-proj-",StringComparison.Ordinal),"secret was shown");
+        File.WriteAllText(app,"2026-01-04T00:00:00.0000000+00:00 restarted\n");
+        True(feed.Poll().Single().Text=="restarted","truncated log did not restart");
+    }
+    finally{Directory.Delete(root,true);}
+}
+
+static void ApplicationLogWpfCheck()
+{
+    var root=Path.Combine(Path.GetTempPath(),"Orfen-LogWpf-"+Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    try
+    {
+        var path=Path.Combine(root,"app.log");File.WriteAllText(path,"2026-01-02T00:00:00.0000000+00:00 first entry\n");
+        Exception? failure=null;
+        var thread=new Thread(() =>
+        {
+            var app=new Orfen.App{ShutdownMode=System.Windows.ShutdownMode.OnExplicitShutdown};
+            app.InitializeComponent();
+            var window=new ApplicationLogWindow(new ApplicationLogFeed((path,"App")))
+                {WindowStartupLocation=System.Windows.WindowStartupLocation.Manual,Left=-12000,Top=-12000,ShowInTaskbar=false};
+            window.ContentRendered+=async (_,_)=>
+            {
+                try
+                {
+                    File.AppendAllText(path,"2026-01-02T00:00:01.0000000+00:00 live update\n");
+                    await Task.Delay(1250);
+                    var view=(System.Windows.Controls.RichTextBox)typeof(ApplicationLogWindow)
+                        .GetField("view",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(window)!;
+                    var text=new System.Windows.Documents.TextRange(view.Document.ContentStart,view.Document.ContentEnd).Text;
+                    True(text.Contains("first entry")&&text.Contains("live update"),"WPF log window did not update live");
+                    True(text.Split("first entry",StringSplitOptions.None).Length==2&&text.Split("live update",StringSplitOptions.None).Length==2,"WPF refresh duplicated a log row");
+                    True(view.IsReadOnly,"log view is editable");
+                    view.SelectAll();True(view.Selection.Text.Contains("live update"),"log text cannot be selected");
+                }
+                catch(Exception error){failure=error;}
+                finally{window.Close();app.Shutdown();System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvokeShutdown(System.Windows.Threading.DispatcherPriority.Background);}
+            };
+            window.Show();System.Windows.Threading.Dispatcher.Run();
+        });
+        thread.SetApartmentState(ApartmentState.STA);thread.IsBackground=true;thread.Start();
+        True(thread.Join(TimeSpan.FromSeconds(10)),"WPF log window did not finish");
+        if(failure!=null)throw failure;
+    }
+    finally{Directory.Delete(root,true);}
+}
+
 static void LaboratoryHistoryRoundTrip()
 {
     WithLaboratory((root,history)=>
@@ -173,6 +293,27 @@ static void LaboratoryHistoryRoundTrip()
         first.RecordOperation(new LaboratoryOperation{CorrelationId=correlation,Actor="Модель",ModelName="Афина · 9B",Tool="write_file",Status="Requested",Target="main.py",Parameters="{\"content\":\"полный текст\"}",Result="Запрос"});
         first.RecordOperation(new LaboratoryOperation{CorrelationId=correlation,Actor="Orfen",ModelName="Афина · 9B",Tool="write_file",Status="Succeeded",Outcome="SuccessChanged",ExitCode=0,ResolvedPath=Path.Combine(root,"main.py"),WorkingDirectory=root,StandardOutputReference="out.log",StandardErrorReference="err.log",StateChanged=true,Target="main.py",Parameters="{\"content\":\"полный текст\"}",Result=large,After=large});
         var restored=new LaboratoryWorkspace(root,history);True(restored.Operations.Count==2,"history count");True(restored.Operations[0].CorrelationId==correlation,"correlation id");Equal("Афина · 9B",restored.Operations[0].ModelName);Equal(large,restored.Operations[1].Result);Equal(large,restored.Operations[1].After!);True(restored.Operations[1].Sequence>restored.Operations[0].Sequence,"sequence order");Equal("SuccessChanged",restored.Operations[1].Outcome!);True(restored.Operations[1].ExitCode==0&&restored.Operations[1].StateChanged==true,"new tool evidence fields were not restored");Equal("out.log",restored.Operations[1].StandardOutputReference!);
+    });
+}
+
+static void LaboratoryDisplayClearSurvivesRestart()
+{
+    WithLaboratory((root,history)=>
+    {
+        var first=new LaboratoryWorkspace(root,history);
+        first.RecordOperation(new LaboratoryOperation{Actor="Orfen",Tool="list_files",Status="Succeeded",Result="old"});
+        first.ClearDisplayedOperations();
+        True(first.Operations.Count==0,"cleared operations remain visible");
+        var restored=new LaboratoryWorkspace(root,history);
+        True(restored.Operations.Count==0,"cleared operations reappeared after restart");
+        var archive=new LaboratoryHistoryStore(restored.ProjectName,root,history);
+        True(archive.Load().Operations.Count==1,"clearing the display removed archived operations");
+        restored.RecordOperation(new LaboratoryOperation{Actor="Orfen",Tool="list_files",Status="Succeeded",Result="new"});
+        var again=new LaboratoryWorkspace(root,history);
+        True(again.Operations.Count==1&&again.Operations[0].Result=="new","new operations were hidden after restart");
+        again.ClearDisplayedOperations();
+        True(new LaboratoryWorkspace(root,history).Operations.Count==0,"second clear did not persist");
+        True(archive.Load().Operations.Count==2,"archive changed after repeated clear");
     });
 }
 

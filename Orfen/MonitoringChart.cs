@@ -19,8 +19,9 @@ internal sealed class MonitorChart : FrameworkElement
     internal sealed record Series(string Name,string Color,(DateTimeOffset Time,double? Value)[] Points);
     internal static class Colors
     {
-        internal const string System="AccentBrush",Model="TextBrush7AB6D2",Orfen="SuccessBrush";
-        internal const string Prefill="AccentBrush",Decode="TextBrush7AB6D2",Ttft="AccentBrush",Http="TextBrush7AB6D2";
+        internal const string Cpu="MonitoringCpuBrush",Ram="MonitoringRamBrush",Context="MonitoringContextBrush";
+        internal const string Speed="MonitoringSpeedBrush",Latency="MonitoringLatencyBrush",KvReuse="MonitoringKvReuseBrush";
+        internal const string System="ChartSystemBrush",Model="ChartModelBrush",Orfen="ChartSuccessBrush";
         internal const string Axis="TextBrushBEBEBE",Grid="BorderBrush2D2C37";
     }
     Series[] series=[];
@@ -49,19 +50,21 @@ internal sealed class MonitorChart : FrameworkElement
     void PrepareSummary()
     {
         if(TryFindResource("MonitoringStaticTable") is Style tableStyle)SummaryTable.Style=tableStyle;
-        if(SummaryTable.Columns.Count!=0)return;
-        void Column(string header,string path,bool numeric,double width)
+        if(SummaryTable.Columns.Count==0)
         {
-            var column=new DataGridTextColumn{Header=header,Binding=new System.Windows.Data.Binding(path),
-                Width=new DataGridLength(width,DataGridLengthUnitType.Star)};
-            if(TryFindResource(numeric?"OrfenTableNumericTextStyle":"OrfenTableTextStyle") is Style style)
-                column.ElementStyle=style;
-            SummaryTable.Columns.Add(column);
+            void Column(string header,string path,bool numeric,double width)
+            {
+                var column=new DataGridTextColumn{Header=header,Binding=new System.Windows.Data.Binding(path),
+                    Width=new DataGridLength(width,DataGridLengthUnitType.Star)};
+                if(TryFindResource(numeric?"OrfenTableNumericTextStyle":"OrfenTableTextStyle") is Style style)
+                    column.ElementStyle=style;
+                SummaryTable.Columns.Add(column);
+            }
+            Column(AppText.Pick("Серия","Series")+" · "+displayUnit,nameof(SummaryRow.Series),false,2);
+            Column(AppText.Pick("Посл.","Last"),nameof(SummaryRow.Last),true,1);
+            Column(AppText.Pick("Сред.","Average"),nameof(SummaryRow.Average),true,1);
+            Column(AppText.Pick("Пик","Peak"),nameof(SummaryRow.Peak),true,1);
         }
-        Column(AppText.Pick("Серия","Series")+" · "+displayUnit,nameof(SummaryRow.Series),false,2);
-        Column(AppText.Pick("Посл.","Last"),nameof(SummaryRow.Last),true,1);
-        Column(AppText.Pick("Сред.","Average"),nameof(SummaryRow.Average),true,1);
-        Column(AppText.Pick("Пик","Peak"),nameof(SummaryRow.Peak),true,1);
     }
     public MonitorChart()
     {
@@ -151,7 +154,7 @@ internal sealed class MonitorChart : FrameworkElement
         double legendX=0;
         foreach(var s in series)
         {
-            var brush=B(s.Color);var label=Text(s.Name,brush,UiTypography.Control);
+            var brush=B(s.Color);var label=Text(s.Name,B("NeutralSecondaryBrush"),UiTypography.Control);
             dc.DrawEllipse(brush,null,new Point(legendX+UiLayout.ChartMarkerSize/2,UiLayout.ChartLegendHeight/2),
                 UiLayout.ChartMarkerSize/2,UiLayout.ChartMarkerSize/2);
             dc.DrawText(label,new Point(legendX+UiLayout.ChartMarkerSize+4,2));

@@ -22,12 +22,118 @@ if(Environment.GetEnvironmentVariable("ORFEN_DIALOGUE_REAL_TEST")=="1")
 }
 
 static void Check(bool condition,string message){if(!condition)throw new Exception(message);}
+if(args.Length==1&&args[0] is "--verify-model-profile-saved" or "--verify-model-profile-default")
+{
+    var path=Environment.GetEnvironmentVariable("ORFEN_FACTORY_TEST_MODEL_PATH")??throw new Exception("Isolated model path missing.");
+    var profile=ModelProfileStore.Load().Get(path);
+    bool factory=args[0]=="--verify-model-profile-default";
+    Check(factory?profile.AutomaticContext&&profile.ContextSize==32768&&profile.Temperature==0.7&&profile.MemoryPolicy==new ContextMemoryPolicy():
+        !profile.AutomaticContext&&profile.ContextSize==8192&&profile.Temperature==0.25&&profile.MemoryPolicy.MaximumGiB==24,
+        "Model profile did not survive fresh-process verification.");
+    Console.WriteLine(factory?"PASS factory profile after process restart":"PASS saved model settings after process restart");
+    return;
+}
+var factoryPreferences=new AppPreferences();
+Check(factoryPreferences.ModelSource==ModelSourceKind.Both&&factoryPreferences.ModelOrder.SequenceEqual(new[]{ModelSourceKind.OpenAiApi,ModelSourceKind.LocalGguf}),"Factory model routing did not match the active instance.");
+var factoryJson=JsonSerializer.Serialize(factoryPreferences);
+Check(string.IsNullOrEmpty(factoryPreferences.OpenAiModelId)&&factoryPreferences.LastModelPath==null&&
+    factoryPreferences.LocalModelHistory.Count==0&&factoryPreferences.DevelopmentWorkspacePath==null&&
+    !factoryJson.Contains("C:\\Users",StringComparison.OrdinalIgnoreCase)&&!factoryJson.Contains("sk-",StringComparison.OrdinalIgnoreCase)&&
+    !factoryJson.Contains("OPENAI_API_KEY",StringComparison.OrdinalIgnoreCase),"Factory settings contain a personal path or credential.");
+Check(factoryPreferences.ApiWorkingContextLimit==32768&&factoryPreferences.GgufWorkingContextLimit==32768&&
+    factoryPreferences.HistoryEnabled&&!factoryPreferences.LocalFullHistory&&factoryPreferences.HistoryTokenLimit==8192,
+    "Factory context and history settings did not match the active instance.");
+Check(!factoryPreferences.CleanMode&&factoryPreferences.StartupContextInspector&&factoryPreferences.Language=="ru"&&
+    factoryPreferences.AgentExecution==new AgentExecutionOptions(0,0,30)&&
+    factoryPreferences.AgentModules.MemoryRead&&factoryPreferences.AgentModules.MemoryWrite==MemoryWriteMode.Automatic&&
+    factoryPreferences.AgentModules.CommentActions&&!factoryPreferences.AgentModules.InitialAnalysis&&
+    !factoryPreferences.AgentModules.PeriodicAnalysis&&factoryPreferences.AgentModules.AnalysisInterval==10&&
+    factoryPreferences.AgentModules.TaskObservation&&!factoryPreferences.AgentModules.ToolRecovery&&factoryPreferences.AgentModules.EvidenceObservation&&
+    factoryPreferences.ResponseProcessing.RemoveMarkdown&&factoryPreferences.ResponseProcessing.RemoveEmoji,
+    "Factory general and agent settings did not match the active instance.");
+Check(!factoryPreferences.LaboratoryToolsEnabled&&!factoryPreferences.LaboratoryFullAccessEnabled&&factoryPreferences.LaboratoryRestrictToWorkspace,
+    "Factory laboratory access settings did not match the active instance.");
+Check(EditableInstructions.Factory("laboratory")=="Use tools to modify files and verify their actual results, errors, and exit codes."&&
+    EditableInstructions.Factory("agent_work")=="Execute the user's task step by step. Perform the next action using a tool or provide a final answer based on verified results."&&
+    EditableInstructions.Factory("initial_analysis")=="Review the previous memory revision and the results of the current work cycle."&&
+    EditableInstructions.Factory("periodic_analysis")=="Review the previous memory revision and the results of the current work cycle."&&
+    EditableInstructions.Factory("tool_recovery")=="The previous tool call was interrupted. Reconstruct the complete, valid tool call or provide a complete final answer."&&
+    EditableInstructions.Factory("handoff")=="","Factory instruction templates did not match the active instance.");
+Check(EditableInstructions.Factory("comment_actions")=="Briefly comment on your actions in the language of the user's task.",
+    "Factory action-comment instruction changed unexpectedly.");
+Check(EditableInstructions.Factory("hybrid")==ChatAttribution.DefaultHybridText,"Factory hybrid instruction changed unexpectedly.");
+var modelDefaults=new ModelProfile();
+Check(modelDefaults.AutomaticContext&&modelDefaults.ContextSize==32768&&modelDefaults.Temperature==0.7&&modelDefaults.TopP==0.95&&
+    modelDefaults.TopK==40&&modelDefaults.MinP==0.05&&modelDefaults.RepeatPenalty==1&&modelDefaults.FrequencyPenalty==0&&
+    modelDefaults.PresencePenalty==0&&modelDefaults.Seed==-1&&modelDefaults.MaxTokens==0&&modelDefaults.Threads==0&&
+    modelDefaults.PromptThreads==0&&modelDefaults.BatchSize==2048&&modelDefaults.MicroBatchSize==512&&modelDefaults.LoadMode=="auto"&&
+    modelDefaults.ThinkingEnabled==null&&modelDefaults.StopSequences.Count==0,
+    "Model factory settings no longer match the selected local model profile.");
+var resetTestModel=Path.Combine(Path.GetTempPath(),"orfen-factory-reset-test.gguf");
+var profileStore=ModelProfileStore.Load();
+profileStore.Set(resetTestModel,new ModelProfile{AutomaticContext=false,ContextSize=8192,Temperature=0.25,MemoryPolicy=new(){MaximumGiB=24,ReserveGiB=8,SafetyPercent=12,AdditionalGiB=2}});
+var persistedProfile=ModelProfileStore.Load().Get(resetTestModel);
+Check(!persistedProfile.AutomaticContext&&persistedProfile.ContextSize==8192&&persistedProfile.Temperature==0.25&&persistedProfile.MemoryPolicy.MaximumGiB==24,
+    "Model settings did not survive reloading the isolated profile.");
+var previousTestModelPath=Environment.GetEnvironmentVariable("ORFEN_FACTORY_TEST_MODEL_PATH");
+Environment.SetEnvironmentVariable("ORFEN_FACTORY_TEST_MODEL_PATH",resetTestModel);
+void VerifyModelProfileRestart(string phase)
+{
+    var restart=new System.Diagnostics.ProcessStartInfo("dotnet"){UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
+    restart.ArgumentList.Add(System.Reflection.Assembly.GetExecutingAssembly().Location);restart.ArgumentList.Add(phase);
+    using var process=System.Diagnostics.Process.Start(restart)??throw new Exception("Could not start isolated profile restart check.");
+    var output=process.StandardOutput.ReadToEnd();var error=process.StandardError.ReadToEnd();process.WaitForExit();
+    Check(process.ExitCode==0,"Isolated profile restart failed: "+error);Console.Write(output);
+}
+try{VerifyModelProfileRestart("--verify-model-profile-saved");}
+finally{Environment.SetEnvironmentVariable("ORFEN_FACTORY_TEST_MODEL_PATH",previousTestModelPath);}
+profileStore.Reset(resetTestModel);
+var resetProfile=ModelProfileStore.Load().Get(resetTestModel);
+Check(resetProfile.AutomaticContext&&resetProfile.ContextSize==modelDefaults.ContextSize&&resetProfile.MemoryPolicy==modelDefaults.MemoryPolicy&&
+    resetProfile.Temperature==modelDefaults.Temperature&&resetProfile.BatchSize==modelDefaults.BatchSize&&resetProfile.LoadMode==modelDefaults.LoadMode,
+    "Reset did not persist the complete factory model profile.");
+previousTestModelPath=Environment.GetEnvironmentVariable("ORFEN_FACTORY_TEST_MODEL_PATH");
+Environment.SetEnvironmentVariable("ORFEN_FACTORY_TEST_MODEL_PATH",resetTestModel);
+try{VerifyModelProfileRestart("--verify-model-profile-default");}
+finally{Environment.SetEnvironmentVariable("ORFEN_FACTORY_TEST_MODEL_PATH",previousTestModelPath);}
+Console.WriteLine("PASS active-instance factory settings and instruction templates");
 var root=Path.Combine(Path.GetTempPath(),"Orfen-Baseline-Tests-"+Guid.NewGuid().ToString("N"));
 var ws=Path.Combine(root,"workspace");Directory.CreateDirectory(ws);
 await GgufPlanningChecks.Run(root);
 EnvironmentTraversalChecks.Run(root);
 ContextInspector.TestDirectory=Path.Combine(root,"dialogue-inspector");ContextInspector.Enabled=true;
+var unavailable=ContextComponents.Read(new());
+Check(!unavailable["hybrid"].Available&&!unavailable["task_state"].Available&&!unavailable["last_request"].Available,"missing component status");
+var view=ContextComponents.Read(new(GlobalInstructions:"global",ChatInstructions:"chat",CurrentModel:"local",OtherModel:"remote",WorkspaceRoot:ws,RestrictToWorkspace:true,FullAccess:false,MemoryRead:true,MemoryWrite:true,AutomaticMemory:true,Plan:new ReflectivePlan{Modules=new MemoryModuleOptions()}));
+Check(view["hybrid"].Text==ChatAttribution.HybridInstructions("local","remote"),"hybrid context component");
+Check(view["agent_work"].Text==new ReflectivePlan{Modules=new MemoryModuleOptions()}.WorkPrompt(true,true,true),"work context component");
+Check(view["initial_analysis"].Text==view["periodic_analysis"].Text&&view["tool_recovery"].Text==LaboratoryToolRecovery.Instruction,"analysis and recovery components");
+var customized=new Dictionary<string,string>{{"hybrid",""},{"laboratory","Custom laboratory."},{"agent_work","Custom work."},{"initial_analysis","Initial."},{"periodic_analysis","Periodic."},{"comment_actions",""}};
+var encodedPreferences=JsonSerializer.Serialize(new AppPreferences{InstructionTemplates=customized});
+var restoredPreferences=JsonSerializer.Deserialize<AppPreferences>(encodedPreferences)!;
+Check(restoredPreferences.InstructionTemplates["hybrid"]==""&&!restoredPreferences.InstructionTemplates.ContainsKey("handoff"),"template states not preserved");
+var customHybrid=ChatAttribution.HybridInstructions("local","remote",customized);
+Check(customHybrid.Contains("local")&&customHybrid.Contains("remote")&&customHybrid.Contains("[External participant")&&!customHybrid.Contains(EditableInstructions.Hybrid),"hybrid technical parts");
+var customLab=ContextInstructionSources.Laboratory(ws,true,false,customized);
+Check(customLab.Contains(ws)&&customLab.Contains("Custom laboratory.")&&customLab.Contains("Ограничение рабочей папкой ВКЛЮЧЕНО"),"laboratory technical parts");
+var customPlan=new ReflectivePlan{Modules=new MemoryModuleOptions(),InstructionTemplates=customized};
+Check(customPlan.WorkPrompt().StartsWith("Custom work.")&&customPlan.WorkPrompt().Contains("memory_read"),"work technical parts");
+Check(customPlan.AnalysisPrompt().StartsWith("Initial. ")&&customPlan.AnalysisPrompt("periodic_analysis").StartsWith("Periodic. ")&&customPlan.AnalysisPrompt().Contains("JSON"),"analysis phases and technical parts");
+var expectedAnalysis="Review the previous memory revision and the results of the current work cycle. Верни полный JSON документ с включёнными разделами: project, tools, progress, completion_criteria. Каждый раздел, кроме next_action, представляет собой массив записей с устойчивыми id и непустыми description. Сохраняй действующие записи и исправляй их по подтверждённым результатам. Не включай отключённые разделы. Для progress используй status Pending, InProgress, Completed, Failed или Blocked, result и номер operation при наличии. Для completion_criteria используй status Pending, Verified или Blocked и reason для блокировки. Сохраняй стабильные id. Не утверждай неподтверждённое. Верни только JSON.";
+Check(new ReflectivePlan{Modules=new MemoryModuleOptions()}.AnalysisPrompt()==expectedAnalysis&&new ReflectivePlan{Modules=new MemoryModuleOptions()}.AnalysisPrompt("periodic_analysis")==expectedAnalysis,"factory analysis changed");
+foreach(bool restricted in new[]{false,true})foreach(bool full in new[]{false,true})
+{
+    var access=restricted?"Ограничение рабочей папкой ВКЛЮЧЕНО: файловые операции и cwd должны оставаться внутри workspace; разрешены команды python, py, dotnet, node и uv, а также относительный путь к .exe внутри workspace. Абсолютные пути файлов и cwd допустимы только внутри workspace; абсолютный путь к executable и внешние программы, включая cmd.exe и powershell.exe, блокируются. Reparse points всегда запрещены.":"Ограничение рабочей папкой ВЫКЛЮЧЕНО: файловые операции, cwd и программы могут указывать на доступные Windows пути за пределами workspace. Reparse points по-прежнему запрещены.";
+    var before=$"# Лаборатория Orfen\nWorkspace root: {ws}. Относительные пути файлов считаются от workspace root. Use tools to modify files and verify their actual results, errors, and exit codes. {access} {(full?"Полный доступ включён: подтверждение запуска не требуется.":"Полный доступ выключен: запуск процессов требует подтверждения.")}";
+    Check(ContextInstructionSources.Laboratory(ws,restricted,full)==before,"laboratory instruction changed during extraction");
+    var beforeMessages=new object[]{new{role="system",content=before+"\n\nuser instructions\n\n"+new ReflectivePlan{Modules=new MemoryModuleOptions()}.WorkPrompt(true,true,true)+"\nBriefly comment on your actions in the language of the user's task."},new{role="user",content="test"}};
+    var afterMessages=new object[]{new{role="system",content=ContextInstructionSources.Laboratory(ws,restricted,full)+"\n\nuser instructions\n\n"+new ReflectivePlan{Modules=new MemoryModuleOptions()}.WorkPrompt(true,true,true)+"\n"+ContextInstructionSources.CommentActions},new{role="user",content="test"}};
+    Check(JsonSerializer.Serialize(beforeMessages)==JsonSerializer.Serialize(afterMessages),"request messages changed during extraction");
+    await ContextWireEquivalenceChecks.Run((string)((dynamic)beforeMessages[0]).content,(string)((dynamic)afterMessages[0]).content,Check);
+}
 await DialogueHistoryChecks.Run(root,Check);
+var lastRequest=ContextInspector.ReadLatestRequest();
+Check(lastRequest.Available&&lastRequest.Text!.Contains("messages"),"last request snapshot");
 ContextInspector.TestDirectory=Path.Combine(root,"inspector");ContextInspector.Enabled=true;
 var definitions=LaboratoryAgent.Definitions().Concat(LaboratoryAgent.LegacyDefinitions())
     .Concat(new[]{AgentHistoryArchive.Definition(),TaskMemorySession.Definition()}).Concat(ReflectivePlan.MemoryTools()).ToArray();
@@ -130,7 +236,7 @@ using(var recoveryHttp=new HttpClient(recoveryHandler){BaseAddress=new Uri("http
     var recoveryAgent=new LaboratoryAgent(recoveryEngine,new LaboratoryWorkspace(ws,Path.Combine(root,"recovery-ops")))
         {Modules=new(){MemoryWrite=MemoryWriteMode.Automatic,InitialAnalysis=true,ToolRecovery=true},ArchiveRoot=Path.Combine(root,"recovery-archive")};
     Check(await recoveryAgent.RunAsync([new ChatMessage("user","Inspect workspace")],CancellationToken.None)=="Done","Recovery did not continue");
-    bool HasRecovery(string body)=>J(body).GetProperty("messages").EnumerateArray().Any(m=>m.TryGetProperty("content",out var c)&&c.ValueKind==JsonValueKind.String&&c.GetString()!.Contains("Предыдущий вызов инструмента оборвался"));
+    bool HasRecovery(string body)=>J(body).GetProperty("messages").EnumerateArray().Any(m=>m.TryGetProperty("content",out var c)&&c.ValueKind==JsonValueKind.String&&c.GetString()!.Contains("The previous tool call was interrupted."));
     Check(HasRecovery(recoveryHandler.Work[1]),"Recovery instruction missing");
     Check(!HasRecovery(recoveryHandler.Work[2]),"Recovery instruction leaked");
 }

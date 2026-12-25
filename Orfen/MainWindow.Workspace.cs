@@ -21,11 +21,11 @@ public partial class MainWindow
         CompactMode.Content=Pick("Режим разработки","Dev mode");
         ChatPage.Header=Pick("Переписка","Chat");
         TaskPage.Header=Pick("Задача","Task");
-        RefreshOpenAiModelsButton.Content=Pick("Обновить","Refresh");
 
-        OpenAiModeHint.SetBinding(ToolTipProperty,new System.Windows.Data.Binding("Text"){Source=OpenAiModeHint});
-        AutomationProperties.SetName(ModelSourceBox,ModelSourceLabel.Text);
-        ModelSelectionPanel.Focusable=true;AutomationProperties.SetName(ModelSelectionPanel,Pick("Состояние модели","Model status"));
+
+
+
+        AutomationProperties.SetName(ModelSelectionPanel,Pick("Локальная модель","Local model"));
         ModelSelectionPanel.Cursor=System.Windows.Input.Cursors.Hand;
         RefreshAccess();
     }
@@ -65,7 +65,7 @@ public partial class MainWindow
             GripColumn.Width=new GridLength(compact?0:UiLayout.ColumnGrip);
             ChatContentColumn.Width=new GridLength(compact?1:left,GridUnitType.Star);
             LaboratoryContentColumn.Width=compact?new GridLength(0):new GridLength(usable-left,GridUnitType.Star);
-            Grip.Visibility=Utilities.Visibility=ShowIf(!compact);
+            Grip.Visibility=ShowIf(!compact);Utilities.Visibility=Visibility.Visible;
             More.Visibility=CompactNav.Visibility=ShowIf(compact);
             Grid.SetColumn(EmbeddedLaboratory,compact?0:2);
             Grid.SetRow(EmbeddedLaboratory,compact?2:0);
@@ -118,10 +118,11 @@ public partial class MainWindow
     void ShowMore(object sender,RoutedEventArgs e)
     {
         var m=new ContextMenu();
-        for(int i=0;i<ModelSourceBox.Items.Count;i++)
+        foreach(var toggle in new[]{LocalParticipation,ApiParticipation})
         {
-            int index=i;
-            Add(m,(index==ModelSourceBox.SelectedIndex?"✓  ":"")+(i==0?"GGUF":"OpenAI API"),()=>{if(ModelSourceBox.IsEnabled)ModelSourceBox.SelectedIndex=index;},ModelSourceBox.IsEnabled);
+            var item=new MenuItem{Header=toggle==LocalParticipation?"Local GGUF":"OpenAI API",IsCheckable=true,IsChecked=toggle.IsChecked==true,IsEnabled=toggle.IsEnabled};
+            item.Click+=(_,_)=>{toggle.IsChecked=item.IsChecked;Participation_Click(toggle,new RoutedEventArgs());};
+            m.Items.Add(item);
         }
         foreach(var b in new[]{ModelSettingsButton,EmbeddedLaboratory.MonitoringButton,EmbeddedLaboratory.OpenContextFolderButton})Link(m,b);
         Open(More,m);
@@ -134,6 +135,7 @@ public partial class MainWindow
     void ModelInfo(object sender,MouseButtonEventArgs e)
     {
         if(gen!=null||powerBusy||VoiceConversation)return;
+
         string name=IsOpenAiSource()?SelectedOpenAiModel():(loadedModelPath??selectedModelPath??Pick("Модель не выбрана","No model selected"));
         string details=IsOpenAiSource()
             ? Pick("Источник: OpenAI API","Source: OpenAI API")+"\n"+(loadedModelPath!=null?Pick("Подключено","Connected"):Pick("Не подключено","Not connected"))
@@ -143,24 +145,34 @@ public partial class MainWindow
     void SetPowerBusy(bool value)
     {
         powerBusy=value;
-        bool edit=!value&&loadedModelPath==null;
+        UpdateModelOrderUi();
         LanguageToggleButton.IsEnabled=!value;
         PromptBox.IsEnabled=!value&&loadedModelPath!=null;
         ToolTipService.SetShowOnDisabled(ModelSettingsButton,true);
-        ModelSettingsButton.ToolTip=Pick("Настройки Orfen","Orfen settings");
-        BrowseModelButton.IsEnabled=ModelSourceBox.IsEnabled=RefreshOpenAiModelsButton.IsEnabled=OpenAiModelBox.IsEnabled=edit;
         ModelSettingsButton.IsEnabled=!value;
         if(value)
         {
-            LoadButton.IsEnabled=SendButton.IsEnabled=false;SetVoiceReady(false);
-            SetActivityStatus(loadedModelPath==null?Pick("Загрузка…","Loading…"):Pick("Выгрузка…","Unloading…"));
+            LoadButton.IsEnabled=ApiPowerButton.IsEnabled=SendButton.IsEnabled=false;
+            LocalParticipation.IsEnabled=ApiParticipation.IsEnabled=ModelSelectionPanel.IsEnabled=OpenAiModelBox.IsEnabled=false;
+            SetVoiceReady(false);
+            var source=powerCloud==true?ModelSourceKind.OpenAiApi:ModelSourceKind.LocalGguf;
+            var path=source==ModelSourceKind.OpenAiApi?"openai:"+SelectedOpenAiModel():selectedModelPath??localLoadedPath??string.Empty;
+            var isLoaded=source==ModelSourceKind.OpenAiApi?cloudLoadedPath!=null:localLoadedPath!=null;
+            SetModelActivityStatus(source,path,isLoaded
+                ?source==ModelSourceKind.OpenAiApi?ModelActivityPhase.Disconnecting:ModelActivityPhase.Unloading
+                :source==ModelSourceKind.OpenAiApi?ModelActivityPhase.Connecting:ModelActivityPhase.Loading);
         }
-        else {UpdateModelSourceUi();RefreshSend();SetActivityStatus(loadedModelPath==null?AppText.StatusNoModel:IdleStatus());}
+        else
+        {
+            powerCloud=null;server.SelectTransport(sendToBoth?ModelSourceKind.LocalGguf:appPreferences.ModelSource);
+            SetLoadedModel(loadedModelPath);RefreshSend();SetVoiceReady(loadedModelPath!=null);
+            if(!activityError)SetActivityStatus(loadedModelPath==null?AppText.StatusNoModel:IdleStatus());
+        }
     }
     void RefreshSend()
     {
         if(VoiceConversation||VoiceRecording||powerBusy)return;
-        SendButton.IsEnabled=loadedModelPath!=null&&(gen==null||laboratorySupplements!=null)&&!string.IsNullOrWhiteSpace(PromptBox.Text);
+        SendButton.IsEnabled=loadedModelPath!=null&&(!sendToBoth||cloudLoadedPath!=null)&&(gen==null||laboratorySupplements!=null)&&!string.IsNullOrWhiteSpace(PromptBox.Text);
     }
     void UpdateStop()
     {
@@ -172,20 +184,12 @@ public partial class MainWindow
     (ulong Idle,ulong Total)? lastSystem;
     Guid? footerSpeedSession;
     double? footerSpeedMaximum;
-    static void TintFooterPart(System.Windows.Controls.TextBlock block,int start,int length,string resource)
-    {
-        string text=block.Text;
-        if(start<0||length<=0||start+length>text.Length)return;
-        block.Inlines.Clear();
-        block.Inlines.Add(new System.Windows.Documents.Run(text[..start]));
-        block.Inlines.Add(new System.Windows.Documents.Run(text.Substring(start,length)){Foreground=OrfenPalette.Get(resource)});
-        block.Inlines.Add(new System.Windows.Documents.Run(text[(start+length)..]));
-    }
-    static void SetFooterScale(System.Windows.Controls.ProgressBar scale,double? value)
+    static void SetFooterScale(System.Windows.Controls.ProgressBar scale,double? value,string colorKey)
     {
         bool known=value is double n&&double.IsFinite(n);
         scale.Value=known?Math.Clamp(value!.Value,0,scale.Maximum):0;
         scale.Opacity=known?1:0.35;
+        scale.Foreground=OrfenPalette.Get(known?colorKey:"NeutralDisabledBrush");
     }
     void StartStatus()
     {
@@ -201,20 +205,26 @@ public partial class MainWindow
         };
         PromptBox.ToolTip=Pick("Shift+Enter — новая строка · Ctrl+E — развернуть ввод","Shift+Enter: new line · Ctrl+E: expand editor");
     }
+    void SetFooterMetric(TextBlock block,string label,string value,string unit,string colorKey)
+    {
+        block.Inlines.Clear();
+        block.Inlines.Add(new System.Windows.Documents.Run(label){Foreground=OrfenPalette.Get("NeutralTextBrush")});
+        block.Inlines.Add(new System.Windows.Documents.Run(value){Foreground=OrfenPalette.Get(value.Trim()!="—"?colorKey:"NeutralSecondaryBrush")});
+        if(unit.Length>0)block.Inlines.Add(new System.Windows.Documents.Run(unit){Foreground=OrfenPalette.Get("NeutralTextBrush")});
+    }
     void TickStatus()
     {
         var m=AgentResourceSample.Capture(null);
-        Ram.Text=m.TotalPhysicalBytes is long total&&m.AvailablePhysicalBytes is long free
-            ?$"RAM  {(total-free)/1073741824d:F1} / {total/1073741824d:F1} GiB":"RAM  —";
+        var ramValue=m.TotalPhysicalBytes is long total&&m.AvailablePhysicalBytes is long free
+            ?$"{(total-free)/1073741824d:F1} / {total/1073741824d:F1}":"—";
+        SetFooterMetric(Ram,"RAM  ",ramValue,ramValue=="—"?"":" GiB","MonitoringRamBrush");
         var sample=TaskMonitor.SystemTimes();
         double? cpuPercent=lastSystem is {} a&&sample is {} b&&b.Total>a.Total&&b.Idle>=a.Idle
             ?Math.Clamp(100*(1d-(double)(b.Idle-a.Idle)/(b.Total-a.Total)),0,100):null;
-        Cpu.Text=cpuPercent is double cpu?$"CPU  {cpu:F1}%":"CPU  —";
-        TintFooterPart(Ram,0,3,"MonitoringRamBrush");
-        TintFooterPart(Cpu,0,3,"MonitoringCpuBrush");
-        SetFooterScale(CpuScale,cpuPercent);
+        SetFooterMetric(Cpu,"CPU  ",cpuPercent is double cpu?$"{cpu:F1}":"—",cpuPercent.HasValue?"%":"","MonitoringCpuBrush");
+        SetFooterScale(CpuScale,cpuPercent,"MonitoringCpuBrush");
         SetFooterScale(RamScale,m.TotalPhysicalBytes is long capacity&&capacity>0&&m.AvailablePhysicalBytes is long available
-            ?100d*(capacity-available)/capacity:null);
+            ?100d*(capacity-available)/capacity:null,"MonitoringRamBrush");
         lastSystem=sample;
         EmbeddedLaboratory.ClockTick();
         var metric=laboratory.LastMetrics;
@@ -223,18 +233,23 @@ public partial class MainWindow
         if(metric!=null&&metric.Status!="running"&&last!=null&&last.RecordedAt.ToUniversalTime()>metric.Start.UtcDateTime.AddMilliseconds(metric.DurationMs+1000))metric=null;
         bool api=IsOpenAiSource();
         Budget.Visibility=ShowIf(!api);
-        Budget.Text=metric==null
-            ?last==null?"—":Pick("Последний ","Last ")+(last.ContextTokens?.ToString("N0")??"—")+" / "+(last.ContextWindow>0?last.ContextWindow.ToString("N0"):"—")
-            :(metric.Status=="running"?Pick("Вход ","Input "):Pick("Последний ","Last "))+ (metric.LastInput?.ToString("N0")??"—")+" / "+metric.Window.ToString("N0");
+        string budgetLabel,budgetValue;
+        if(metric==null)
+        {
+            budgetLabel=last==null?"":Pick("Последний ","Last ");
+            budgetValue=last==null?"—":(last.ContextTokens?.ToString("N0")??"—")+" / "+(last.ContextWindow>0?last.ContextWindow.ToString("N0"):"—");
+        }
+        else
+        {
+            budgetLabel=metric.Status=="running"?Pick("Вход ","Input "):Pick("Последний ","Last ");
+            budgetValue=(metric.LastInput?.ToString("N0")??"—")+" / "+metric.Window.ToString("N0");
+        }
+        SetFooterMetric(Budget,budgetLabel,budgetValue,"","MonitoringContextBrush");
         double? rate=metric?.DecodeSpeed;
         if(metric==null&&last?.OutputTokens is int count&&(last.DecodeSeconds??last.GenerationSeconds) is double elapsed&&elapsed>0)
             rate=count/elapsed;
         Speed.ToolTip=metric?.Status=="running"?Pick("Текущая задача","Current task"):Pick("Последнее измерение","Last measurement");
-        Speed.Text=rate is double speed?$"{speed:F1} tok/s":"— tok/s";
-        if(Budget.Text.IndexOf(' ') is int space&&space>0)
-            TintFooterPart(Budget,0,space,"MonitoringContextBrush");
-        if(Speed.Text.EndsWith("tok/s",StringComparison.Ordinal))
-            TintFooterPart(Speed,Speed.Text.Length-5,5,"MonitoringSpeedBrush");
+        SetFooterMetric(Speed,"",rate is double speed?$"{speed:F1}":"—"," tok/s","MonitoringSpeedBrush");
         var sessionId=MonitoringData.Binding().Id;
         if(sessionId!=footerSpeedSession){footerSpeedSession=sessionId;footerSpeedMaximum=null;}
         if(sessionId.HasValue)
@@ -248,10 +263,10 @@ public partial class MainWindow
             ObserveSpeed(rate);
         }
         SpeedScale.Maximum=footerSpeedMaximum is > 0?footerSpeedMaximum.Value:1;
-        SetFooterScale(SpeedScale,sessionId.HasValue&&footerSpeedMaximum is > 0?rate:null);
+        SetFooterScale(SpeedScale,sessionId.HasValue&&footerSpeedMaximum is > 0?rate:null,"MonitoringSpeedBrush");
         int? input=metric!=null?metric.LastInput:last?.ContextTokens;
         int? window=metric?.Window??last?.ContextWindow;
-        SetFooterScale(ContextScale,input.HasValue&&window is > 0?100d*input.Value/window.Value:null);
+        SetFooterScale(ContextScale,input.HasValue&&window is > 0?100d*input.Value/window.Value:null,"MonitoringContextBrush");
         Step.Text=Pick("Шаг ","Step ")+(metric?.CurrentStep.ToString()??"—");
     }
 }

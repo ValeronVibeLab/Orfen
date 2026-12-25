@@ -38,6 +38,26 @@ public static class ResponseTextNormalizer
         return value;
     }
 
+    // Keep Markdown and whitespace intact for the visual parser.
+    public static string ForMarkdownDisplay(string source, ResponseProcessingPreferences settings)
+    {
+        if (!settings.RemoveEmoji || string.IsNullOrEmpty(source)) return source;
+        // Most streamed text contains no characters removed by the emoji filter.
+        // Avoid allocating regex matches and copies for that common case.
+        bool needsProcessing=false;
+        foreach(char c in source)
+            if(c=='\r' || c=='\u200D' || c=='\u20E3' || c=='\uFE0E' || c=='\uFE0F' ||
+               (c>='\u2600' && c<='\u27BF') || char.IsSurrogate(c))
+            { needsProcessing=true; break; }
+        if(!needsProcessing)return source;
+        var protectedCode = new List<string>();
+        var prepared = ProtectDisplayCode(source, protectedCode, false);
+        var value = RemoveEmojiAndDecorations(prepared);
+        for (var i = 0; i < protectedCode.Count; i++)
+            value = value.Replace($"\uE100C{i}\uE101", protectedCode[i], StringComparison.Ordinal);
+        return value;
+    }
+
     internal static string RemoveMarkdown(string source)
     {
         var normalized = source.Replace("\r\n", "\n").Replace('\r', '\n');

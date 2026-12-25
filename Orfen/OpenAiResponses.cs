@@ -514,7 +514,7 @@ sealed partial class OpenAiApiEngine
         return result;
     }
 
-    async Task<ChatResult> ResponsesChatAsync(IReadOnlyList<ChatMessage> messages, Action<string> onText, CancellationToken token)
+    async Task<ChatResult> ResponsesChatAsync(IReadOnlyList<ChatMessage> messages, Action<string> onText, CancellationToken token,Action<bool>? reasoningState=null)
     {
         var body = ResponsesRequest(messages.Cast<object>().ToArray(), true);
         InputTokenCount prepared;
@@ -533,7 +533,8 @@ sealed partial class OpenAiApiEngine
         TimeSpan? first = null;
         string? finish = null;
         ServerTiming? timing = null;
-        bool reasoning = false;
+        bool reasoning = false,reasoningActive=false;
+        var reasoningText=new LiveApplicationEvents.TextStream("Reasoning");
         using var response = await SendResponsesAsync(body, token, true);
         await using var stream = await response.Content.ReadAsStreamAsync(token);
         using var reader = new StreamReader(stream);
@@ -549,11 +550,13 @@ sealed partial class OpenAiApiEngine
             {
                 case "response.output_text.delta":
                     var text = root.GetProperty("delta").GetString();
-                    if (!string.IsNullOrEmpty(text)) { first ??= clock.Elapsed; onText(text); }
+                    if (!string.IsNullOrEmpty(text)) { if(reasoningActive){reasoningState?.Invoke(false);reasoningActive=false;}first ??= clock.Elapsed; onText(text); }
                     break;
                 case "response.reasoning_summary_text.delta":
                 case "response.reasoning_text.delta":
-                    reasoning = true; break;
+                    if(!reasoning)reasoning=true;if(!reasoningActive){reasoningState?.Invoke(true);reasoningActive=true;}
+                    if(root.TryGetProperty("delta",out var delta)&&delta.ValueKind==JsonValueKind.String)reasoningText.Append(delta.GetString());
+                    break;
                 case "response.completed":
                 case "response.incomplete":
                     var result = root.GetProperty("response");
@@ -566,6 +569,7 @@ sealed partial class OpenAiApiEngine
                     throw new HttpRequestException("OpenAI streaming response failed.");
             }
         }
+        reasoningText.Flush();
         if (finish == null) throw new HttpRequestException("OpenAI stream ended before completion.");
         lock(responsesBudgetLock)
         {

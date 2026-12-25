@@ -8,6 +8,7 @@ namespace Orfen;
 internal sealed class TaskMemorySession
 {
     internal sealed record TaskInfo(Guid Id,string Title,string Status,bool Archived,DateTimeOffset UpdatedUtc);
+    internal sealed record TaskSnapshot(TaskInfo Task,string? Document,string? Error);
     sealed record Index(Guid? ActiveTaskId,List<TaskInfo> Tasks);
     static readonly JsonSerializerOptions Json=new(){WriteIndented=true};
     readonly string? directory;
@@ -16,6 +17,10 @@ internal sealed class TaskMemorySession
     bool indexValid;
     string? restoreError;
     internal bool HasActive=>index.ActiveTaskId.HasValue && restoreError==null;
+    internal bool CanRestoreTemporary=>indexValid&&restoreError==null&&!HasActive;
+    internal Guid? ActiveTaskId=>HasActive?index.ActiveTaskId:null;
+    internal string? RestoreError=>restoreError;
+    internal string? ActiveDocument=>HasActive?plan.Plan:null;
 
     internal TaskMemorySession(string root,Guid? chatId,ReflectivePlan plan)
     {
@@ -53,6 +58,24 @@ internal sealed class TaskMemorySession
         var check=new ReflectivePlan{Modules=plan.Modules};
         check.RestoreDocument(document,version);
         return (document,version);
+    }
+    internal IReadOnlyList<TaskSnapshot> ReadSnapshots()
+    {
+        if(!indexValid)return Array.Empty<TaskSnapshot>();
+        var result=new List<TaskSnapshot>(index.Tasks.Count);
+        foreach(var task in index.Tasks)
+        {
+            try{result.Add(new(task,ReadDocument(task.Id).Document,null));}
+            catch(Exception e) when(IsStorageError(e)){result.Add(new(task,null,e.Message));}
+        }
+        return result;
+    }
+    internal string ReadDocumentForTask(Guid id)=>ReadDocument(id).Document;
+    internal void ReplaceActiveDocument(string document)
+    {
+        if(!HasActive)throw new InvalidOperationException(restoreError??"There is no active task.");
+        plan.RestoreDocument(document,plan.Version+1);
+        Save();
     }
     void WriteIndex(Index next)
     {

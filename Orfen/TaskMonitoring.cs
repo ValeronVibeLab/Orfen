@@ -82,6 +82,7 @@ internal sealed record TaskMetrics(Guid ChatId,Guid TaskId,string Model,int Wind
     public int? InputSum=>Models.Count>0&&Models.All(m=>m.Timing?.Input!=null)?Models.Sum(m=>m.Timing!.Input!.Value):null;
     public int? CachedSum=>Models.Count>0&&Models.All(m=>m.Timing?.Cached!=null)?Models.Sum(m=>m.Timing!.Cached!.Value):null;
     public int? CacheWriteSum=>Models.Count>0&&Models.All(m=>m.Timing?.CacheWriteTokens!=null)?Models.Sum(m=>m.Timing!.CacheWriteTokens!.Value):null;
+    public int? ReasoningSum=>Models.Count>0&&Models.All(m=>m.Timing?.ReasoningTokens!=null)?Models.Sum(m=>m.Timing!.ReasoningTokens!.Value):null;
     public int? OrdinaryInputSum=>Models.Count>0&&Models.All(m=>m.Timing?.OrdinaryInputTokens!=null)?Models.Sum(m=>m.Timing!.OrdinaryInputTokens!.Value):null;
     public int? OutputSum=>Models.Count>0&&Models.All(m=>m.Timing?.Output!=null)?Models.Sum(m=>m.Timing!.Output!.Value):null;
     public int? LastInput=>Models.LastOrDefault()?.Timing?.Input;

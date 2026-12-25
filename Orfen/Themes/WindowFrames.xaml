@@ -3,7 +3,7 @@
   <Style x:Key="OrfenWindowTitleStyle" TargetType="TextBlock">
     <Setter Property="FontSize" Value="{x:Static local:UiTypography.MainTitle}"/>
     <Setter Property="FontWeight" Value="{x:Static local:UiTypography.Strong}"/>
-    <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+    <Setter Property="Foreground" Value="{StaticResource NeutralHeadingBrush}"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
     <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
     <Setter Property="ToolTip" Value="{Binding Text,RelativeSource={RelativeSource Self}}"/>

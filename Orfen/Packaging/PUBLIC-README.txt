@@ -1,4 +1,4 @@
-Project Orfen 0.7.0-beta — SYMBIOSIS — Public
+Project Orfen 0.8.0-beta — METAMORPH — Public
 
 Русский
 Windows 10/11 x64. Для нативного движка нужен Microsoft Visual C++ 2015–2022 x64 Redistributable:

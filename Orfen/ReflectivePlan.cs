@@ -7,6 +7,7 @@ namespace Orfen;
 public sealed class ReflectivePlan
 {
     public MemoryModuleOptions? Modules {get;set;}
+    internal IReadOnlyDictionary<string,string>? InstructionTemplates {get;set;}
     static readonly JsonSerializerOptions Relaxed=new(){Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
     public string MemoryRead(JsonElement args)
     {
@@ -108,7 +109,7 @@ public sealed class ReflectivePlan
     public List<object> RecentHistory(int count)=>Groups.TakeLast(Math.Max(1,count)).SelectMany(x=>x).ToList();
     public string WorkPrompt(bool read=true,bool write=true,bool automatic=true)
     {
-        var text="Выполняй задачу пользователя последовательно. Выбери следующее действие инструментом или дай итоговый ответ по проверенным результатам.";
+        var text=EditableInstructions.Resolve(InstructionTemplates,"agent_work",EditableInstructions.Work);
         if(Modules?.WorkingMemory==true&&read)text+=" Общая рабочая память доступна через memory_read.";
         if(Modules?.WorkingMemory==true&&write)text+=" Для записи доступен memory_write.";
         if(automatic&&write)text+=" Сохраняй только сведения, которые имеют существенную ценность для дальнейшей работы. Запись в память не является обязательной частью выполнения каждого запроса. Не сохраняй повторно уже известную информацию и сведения, не имеющие дальнейшей практической ценности.";
@@ -116,11 +117,11 @@ public sealed class ReflectivePlan
         if(Modules?.RepetitionControl==true)text+=" Перед повтором действия проверь его предыдущий результат.";
         return text;
     }
-    public string AnalysisPrompt()
+    public string AnalysisPrompt(string phase="initial_analysis")
     {
         if(Modules==null)return AnalysisInstruction;
         var enabled=Modules.Sections.Where(x=>x.Value).Select(x=>x.Key.ToLowerInvariant().Replace(' ','_')).ToArray();
-        string instruction="Изучи предыдущую редакцию памяти и результаты текущего рабочего цикла. Верни полный JSON документ с включёнными разделами: "+string.Join(", ",enabled)+". Каждый раздел, кроме next_action, представляет собой массив записей с устойчивыми id и непустыми description. Сохраняй действующие записи и исправляй их по подтверждённым результатам. Не включай отключённые разделы. ";
+        string instruction=EditableInstructions.FollowedBySpace(EditableInstructions.Resolve(InstructionTemplates,phase,EditableInstructions.Analysis))+"Верни полный JSON документ с включёнными разделами: "+string.Join(", ",enabled)+". Каждый раздел, кроме next_action, представляет собой массив записей с устойчивыми id и непустыми description. Сохраняй действующие записи и исправляй их по подтверждённым результатам. Не включай отключённые разделы. ";
         if(Modules.TaskProgress)instruction+="Для progress используй status Pending, InProgress, Completed, Failed или Blocked, result и номер operation при наличии. ";
         if(Modules.CompletionCriteria)instruction+="Для completion_criteria используй status Pending, Verified или Blocked и reason для блокировки. ";
         if(Modules.VerifyEvidence)instruction+="Verified требует evidence с номерами успешных операций из evidence_index. ";

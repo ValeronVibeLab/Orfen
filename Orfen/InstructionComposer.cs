@@ -14,11 +14,12 @@ public static class InstructionComposer
         else if(saved.LastOrDefault(m=>m.role=="user") is { } last)result.Add(last);
         return result;
     }
-    public static string Compose(string? commonInstructions,string? chatInstructions)
+    public static string Compose(string? commonInstructions,string? chatInstructions,string? participantInstructions=null)
     {
         string common=commonInstructions?.Trim()??"", chat=chatInstructions?.Trim()??"";
         if(string.Equals(common,chat,StringComparison.Ordinal))chat="";
         var parts=new List<string>();
+        if(!string.IsNullOrWhiteSpace(participantInstructions))parts.Add(participantInstructions);
         if(common.Length>0)parts.Add("# Общие инструкции пользователя\n"+common);
         if(chat.Length>0)
         {

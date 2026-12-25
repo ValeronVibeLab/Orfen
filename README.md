@@ -1,4 +1,4 @@
-# Project Orfen 0.7.0-beta — SYMBIOSIS
+# Project Orfen 0.8.0-beta — METAMORPH
 
 <img src="Orfen/Assets/OrfenIcon.png" width="64" height="64" alt="Orfen symbol">
 
@@ -32,6 +32,12 @@ See README.txt in the binary package for details. Models are supplied separately
 Build with .NET SDK 10.0.401. Obtain the pinned runtime using [Dependencies](DEPENDENCIES.md), then run the PowerShell commands above.
 
 See LICENSE and THIRD_PARTY_NOTICES.md for licensing. User data is stored locally. Keep models and profiles outside the source tree.
+## METAMORPH 0.8.0-beta
+
+Русский: в чате доступны форматирование Markdown, таблицы, ссылки и подсветка синтаксиса в блоках кода. Форматированный потоковый вывод следует за новым ответом, пока пользователь остаётся у нижнего края. Добавлены поиск по текущему диалогу, экспорт в Markdown и действия редактирования, повторной генерации и удаления сообщений в обычном чате. Настройки, мониторинг и логи можно просматривать в области диалога. Расширены просмотр контекста и редактирование инструкций; улучшены порядок участников совместного чата, авторство и статистика ответов.
+
+English: chat supports Markdown, tables, links and syntax highlighting in code blocks. Formatted streaming follows new output while the user remains at the bottom. Conversation search, Markdown export, and edit, regenerate and delete actions are available in regular chat. Settings, monitoring and logs can be viewed in the conversation area. Context inspection and instruction editing are expanded; joint-chat ordering, authorship and response statistics are improved.
+
 ## SYMBIOSIS 0.7.0
 
 Русский: единая панель настроек, чистый режим, память задач и раздельные лимиты истории и рабочего контекста. Улучшены учёт токенов, доставка результатов и диагностика. Обновлён llama.cpp до b13548.

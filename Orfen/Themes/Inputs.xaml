@@ -26,10 +26,10 @@
               <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource BorderBrush595365}"/>
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="Chrome" Property="BorderBrush" Value="#62626A"/>
+              <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource NeutralFocusBrush}"/>
             </Trigger>
             <Trigger Property="Validation.HasError" Value="True">
-              <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource IndicatorFillBrushF06F7A}"/>
+              <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource StatusErrorBrush}"/>
               <Setter Property="ToolTip" Value="{Binding RelativeSource={RelativeSource Self},Path=(Validation.Errors)[0].ErrorContent}"/>
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
@@ -139,12 +139,12 @@
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsHighlighted" Value="True">
-              <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource SurfaceBrush292735}"/>
+              <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource SurfaceBrush29292F}"/>
               <Setter Property="Foreground" Value="{StaticResource TextBrushD6D6D6}"/>
             </Trigger>
             <Trigger Property="IsSelected" Value="True">
-              <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource SurfaceBrush40394F}"/>
-              <Setter Property="Foreground" Value="{StaticResource TextBrushCFD8DC}"/>
+              <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource SurfaceBrush393943}"/>
+              <Setter Property="Foreground" Value="{StaticResource NeutralHeadingBrush}"/>
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter Property="Foreground" Value="{StaticResource TextBrush666666}"/>
@@ -160,7 +160,7 @@
   <!-- Horizontal sliders retain the native Track, Thumb and Slider commands. -->
   <ControlTemplate x:Key="OrfenSliderDecreaseTemplate" TargetType="RepeatButton">
     <Grid Background="Transparent">
-      <Border Height="4" CornerRadius="2" VerticalAlignment="Center" Background="{StaticResource AccentBrush}"/>
+      <Border Height="4" CornerRadius="2" VerticalAlignment="Center" Background="{StaticResource NeutralActiveBrush}"/>
     </Grid>
   </ControlTemplate>
   <ControlTemplate x:Key="OrfenSliderIncreaseTemplate" TargetType="RepeatButton">
@@ -169,7 +169,7 @@
     </Grid>
   </ControlTemplate>
   <Style x:Key="OrfenSliderThumbStyle" TargetType="Thumb">
-    <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
+    <Setter Property="Background" Value="{StaticResource NeutralActiveBrush}"/>
     <Setter Property="Opacity" Value="0.85"/>
     <Setter Property="Template">
       <Setter.Value>
@@ -213,12 +213,26 @@
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="SliderThumb" Property="Background" Value="{StaticResource ModelLocalTextBrush}"/>
+              <Setter TargetName="SliderThumb" Property="Background" Value="{StaticResource NeutralActiveBrush}"/>
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter TargetName="Root" Property="Opacity" Value="0.4"/>
             </Trigger>
           </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="ChatTableCellTextStyle" TargetType="RichTextBox">
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="BorderBrush" Value="Transparent"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Padding" Value="0"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="RichTextBox">
+          <ScrollViewer x:Name="PART_ContentHost" Focusable="False" Background="Transparent"
+                        BorderThickness="0" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled"/>
         </ControlTemplate>
       </Setter.Value>
     </Setter>

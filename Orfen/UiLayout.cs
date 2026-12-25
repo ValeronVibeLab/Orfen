@@ -4,7 +4,16 @@ namespace Orfen;
 
 public static class UiLayout
 {
+    public static class Chat
+    {
+        public const double Small=4, Gap=8, Inset=12, BlockGap=16, LargeGap=24, LineHeight=17.4;
+        // The WPF document text view reserves this inset around embedded blocks.
+        public const double DocumentContentInset=5;
+        public static Thickness CardPadding=>new(Inset);
+        public static CornerRadius BlockCorners=>new(4);
+    }
     public const double MainInset=12, ColumnGrip=8, SectionGap=8, ActionGap=8;
+    public const double ModelSwitchWidth=40, ModelSwitchHeight=22, ModelSwitchThumb=16, ModelSwitchTravel=18;
     public const double ChatRailWidth=204, RailHandle=24, ModelPowerWidth=136, SendWidth=152;
     public const double PromptLineHeight=64, ConversationSide=38, StatusWidth=216;
     public const double OperationRowHeight=48, TaskSummaryHeight=72;

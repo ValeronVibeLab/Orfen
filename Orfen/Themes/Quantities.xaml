@@ -2,7 +2,7 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Orfen">
   <Style x:Key="OrfenProgressStyle" TargetType="ProgressBar">
     <Setter Property="Background" Value="{StaticResource SurfaceBrush1B1B23}"/>
-    <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+    <Setter Property="Foreground" Value="{StaticResource NeutralActiveBrush}"/>
     <Setter Property="Height" Value="{x:Static local:UiLayout.ProgressHeight}"/>
     <Setter Property="Template"><Setter.Value>
       <ControlTemplate TargetType="ProgressBar">
@@ -34,8 +34,8 @@
       <ControlTemplate TargetType="Thumb">
         <Border x:Name="Chrome" Background="{StaticResource BorderBrush595365}" CornerRadius="4" Margin="1"/>
         <ControlTemplate.Triggers>
-          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource BorderBrush82768E}"/></Trigger>
-          <Trigger Property="IsDragging" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource AccentBrush}"/></Trigger>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource NeutralFocusBrush}"/></Trigger>
+          <Trigger Property="IsDragging" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource NeutralActiveBrush}"/></Trigger>
           <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Chrome" Property="Opacity" Value="0.45"/></Trigger>
         </ControlTemplate.Triggers>
       </ControlTemplate>

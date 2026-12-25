@@ -4,36 +4,113 @@
       <ResourceDictionary.MergedDictionaries>
         <ResourceDictionary Source="Assets/OrfenWordmark.xaml"/>
       </ResourceDictionary.MergedDictionaries>
+    <Style x:Key="HeaderUtilityButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="{StaticResource SurfaceBrush18181F}"/>
+      <Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Foreground" Value="{StaticResource TextBrushB8B8B8}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{Binding Tag,RelativeSource={RelativeSource TemplatedParent}}">
+          <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Border>
+      </ControlTemplate></Setter.Value></Setter>
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush36333F}"/><Setter Property="Foreground" Value="{StaticResource TextBrushE0E0E0}"/></Trigger>
+        <Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush18181F}"/></Trigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="ModelOrderButtonStyle" TargetType="Button" BasedOn="{StaticResource OrfenButtonBaseStyle}">
+      <Setter Property="Width" Value="18"/><Setter Property="MinWidth" Value="0"/><Setter Property="Height" Value="15"/>
+      <Setter Property="Padding" Value="0"/><Setter Property="Margin" Value="0"/>
+      <Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/><Setter Property="Foreground" Value="{StaticResource TextBrushA0A0A0}"/>
+      <Setter Property="FontSize" Value="11"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush2C2B36}"/><Setter Property="Foreground" Value="{StaticResource TextBrushE0E0E0}"/></Trigger>
+        <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{StaticResource TextBrush686868}"/><Setter Property="Opacity" Value="0.55"/></Trigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="ModelParticipationSwitchStyle" TargetType="ToggleButton" BasedOn="{StaticResource OrfenToggleBaseStyle}">
+      <Setter Property="Width" Value="{x:Static local:UiLayout.ModelSwitchWidth}"/>
+      <Setter Property="Height" Value="{x:Static local:UiLayout.ModelSwitchHeight}"/>
+      <Setter Property="Foreground" Value="{StaticResource NeutralSecondaryBrush}"/>
+      <Setter Property="MinWidth" Value="0"/><Setter Property="Padding" Value="0"/>
+      <Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="ToggleButton">
+          <Grid Background="Transparent">
+            <Border x:Name="Track" Background="{StaticResource SurfaceBrush1B1B23}" BorderBrush="{StaticResource TextBrush686868}" BorderThickness="1" CornerRadius="11"/>
+            <Grid Margin="3,0" IsHitTestVisible="False">
+              <Ellipse x:Name="Thumb" Width="{x:Static local:UiLayout.ModelSwitchThumb}" Height="{x:Static local:UiLayout.ModelSwitchThumb}" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="{StaticResource IndicatorFillBrush666666}">
+                <Ellipse.RenderTransform><TranslateTransform x:Name="ThumbMotion"/></Ellipse.RenderTransform>
+              </Ellipse>
+            </Grid>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="Thumb" Property="Fill" Value="{Binding Tag,RelativeSource={RelativeSource TemplatedParent}}"/>
+              <Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource TextBrush909090}"/>
+              <Setter Property="Foreground" Value="{StaticResource NeutralActiveBrush}"/>
+              <Trigger.EnterActions><BeginStoryboard><Storyboard>
+                <DoubleAnimation Storyboard.TargetName="ThumbMotion" Storyboard.TargetProperty="X" To="{x:Static local:UiLayout.ModelSwitchTravel}" Duration="0:0:0.16"/>
+              </Storyboard></BeginStoryboard></Trigger.EnterActions>
+              <Trigger.ExitActions><BeginStoryboard><Storyboard>
+                <DoubleAnimation Storyboard.TargetName="ThumbMotion" Storyboard.TargetProperty="X" To="0" Duration="0:0:0.16"/>
+              </Storyboard></BeginStoryboard></Trigger.ExitActions>
+            </Trigger>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Track" Property="Background" Value="{StaticResource SurfaceBrush1D1D27}"/></Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource TextBrushC8C8C8}"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Thumb" Property="Fill" Value="{StaticResource NeutralDisabledBrush}"/><Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource NeutralDisabledBrush}"/><Setter Property="Opacity" Value="0.55"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
+    <Style x:Key="ModelPickerKindLabelStyle" TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource NeutralSecondaryBrush}"/><Style.Triggers><DataTrigger Binding="{Binding Path=(local:ModelPickerPresentation.Kind),RelativeSource={RelativeSource AncestorType=ComboBox}}" Value="Local GGUF"><Setter Property="Foreground" Value="{StaticResource ModelLocalTextBrush}"/></DataTrigger><DataTrigger Binding="{Binding Path=(local:ModelPickerPresentation.Kind),RelativeSource={RelativeSource AncestorType=ComboBox}}" Value="OpenAI API"><Setter Property="Foreground" Value="{StaticResource ModelApiTextBrush}"/></DataTrigger></Style.Triggers></Style>
     <Style x:Key="ModelPickerStyle" TargetType="ComboBox" BasedOn="{StaticResource OrfenComboBoxStyle}">
-      <Setter Property="Height" Value="28"/>
-      <Setter Property="Background" Value="Transparent"/>
-      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Height" Value="{x:Static local:UiLayout.ComboBoxHeight}"/>
+      <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource BorderBrush383643}"/><Setter Property="BorderThickness" Value="2"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="ComboBox">
             <Grid>
-              <ToggleButton Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}">
+              <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4"/><ToggleButton Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}">
                 <ToggleButton.Template>
                   <ControlTemplate TargetType="ToggleButton">
                     <Grid Background="Transparent">
-                      <Path Data="M 0 0 L 4 4 L 8 0" Stroke="{StaticResource TextBrush7AB6D2}" StrokeThickness="1.4" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                      <Path Data="M 0 0 L 4 4 L 8 0" Stroke="{StaticResource TextBrushFFFFFF}" StrokeThickness="1.4" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"/>
                     </Grid>
                   </ControlTemplate>
                 </ToggleButton.Template>
               </ToggleButton>
-              <ContentPresenter IsHitTestVisible="False" Margin="9,0,28,0" VerticalAlignment="Center" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" TextElement.Foreground="{TemplateBinding Foreground}"/>
+              <Grid IsHitTestVisible="False" Margin="11,0,28,0" VerticalAlignment="Center">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding Path=(local:ModelPickerPresentation.Kind),RelativeSource={RelativeSource TemplatedParent}}" Style="{StaticResource ModelPickerKindLabelStyle}" FontSize="12" FontWeight="Normal" VerticalAlignment="Center"/>
+                <Border Grid.Column="1" Width="1" Height="14" Background="{StaticResource BorderBrush595365}" Margin="8,0"/>
+                <TextBlock Grid.Column="2" Text="{Binding SelectionBoxItem,RelativeSource={RelativeSource TemplatedParent}}" Foreground="{TemplateBinding Foreground}" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Grid.Column="2" x:Name="PickerPlaceholder" Visibility="Collapsed" Text="{TemplateBinding Uid}" Foreground="{StaticResource ModelMutedTextBrush}" FontWeight="Normal" TextTrimming="CharacterEllipsis"/>
+              </Grid>
               <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
-                <Border Background="{StaticResource SurfaceBrush1B1B23}" BorderBrush="{StaticResource BorderBrush383643}" BorderThickness="{x:Static local:UiLayout.StandardBorderThickness}" CornerRadius="{x:Static local:UiLayout.ButtonCorners}" MinWidth="{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="300" Padding="3">
-                  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><ItemsPresenter/></ScrollViewer>
+                <Border Background="{StaticResource SurfaceBrush1B1B23}" BorderBrush="{StaticResource BorderBrush383643}" BorderThickness="{x:Static local:UiLayout.StandardBorderThickness}" CornerRadius="{x:Static local:UiLayout.ButtonCorners}" Width="{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="300" Padding="3">
+                  <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="{TemplateBinding Tag}" Foreground="{StaticResource ModelMutedTextBrush}" FontSize="12" Margin="8,4" TextWrapping="Wrap">
+                      <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger><Trigger Property="Text" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style></TextBlock.Style>
+                    </TextBlock>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><ItemsPresenter/></ScrollViewer>
+                  </DockPanel>
                 </Border>
               </Popup>
             </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="SelectedIndex" Value="-1"><Setter TargetName="PickerPlaceholder" Property="Visibility" Value="Visible"/></Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush24242E}"/></Trigger>
+            </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
       </Setter>
     </Style>
 
-    <Style x:Key="ApiModelButtonStyle" TargetType="Button" BasedOn="{StaticResource OrfenButtonBaseStyle}"><Setter Property="Width" Value="132"/><Setter Property="MinWidth" Value="132"/><Setter Property="Height" Value="{x:Static local:UiLayout.ButtonHeight}"/><Setter Property="Background" Value="{StaticResource SurfaceBrush283842}"/><Setter Property="Foreground" Value="{StaticResource TextBrushA9D4E5}"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush324650}"/><Setter Property="Foreground" Value="{StaticResource TextBrushD2EDF5}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush222F39}"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.55"/></Trigger></Style.Triggers></Style>
+    <Style x:Key="ApiModelButtonStyle" TargetType="Button" BasedOn="{StaticResource OrfenButtonBaseStyle}"><Setter Property="Width" Value="132"/><Setter Property="MinWidth" Value="132"/><Setter Property="Height" Value="{x:Static local:UiLayout.ButtonHeight}"/><Setter Property="Background" Value="{StaticResource SurfaceBrush17171E}"/><Setter Property="Foreground" Value="{StaticResource NeutralHeadingBrush}"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush24242E}"/><Setter Property="Foreground" Value="{StaticResource NeutralActiveBrush}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush14141B}"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.55"/></Trigger></Style.Triggers></Style>
     <Style TargetType="ToggleButton"><Setter Property="Foreground" Value="{StaticResource TextBrushE2E2E2}"/><Setter Property="TextElement.Foreground" Value="{StaticResource TextBrushE2E2E2}"/></Style>
 
 
@@ -42,15 +119,15 @@
     <Style TargetType="Button" BasedOn="{StaticResource OrfenButtonBaseStyle}"><Setter Property="Margin" Value="4,0,0,0"/></Style>
 
     <Style x:Key="SendMessageButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Background" Value="{StaticResource SurfaceBrush1D1D27}"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Foreground" Value="{StaticResource TextBrushC6C6C6}"/><Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush373342}"/><Setter Property="Foreground" Value="{StaticResource TextBrushE0E0E0}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush16161E}"/></Trigger></Style.Triggers></Style>
-    <Style x:Key="LoadModelButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Background" Value="{StaticResource SurfaceBrushCACACA}"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Foreground" Value="{StaticResource TextBrush15151B}"/><Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrushD9D9D9}"/><Setter Property="Foreground" Value="{StaticResource TextBrush15151C}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrushB8B8B8}"/></Trigger></Style.Triggers></Style>
-    <Style x:Key="UnloadModelButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Background" Value="#303036"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Foreground" Value="{StaticResource TextBrushFFFFFF}"/><Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#39393F"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="#28282E"/></Trigger></Style.Triggers></Style>
+    <Style x:Key="LoadModelButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Background" Value="{StaticResource SurfaceBrushB8B8B8}"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Foreground" Value="{StaticResource TextBrush15151B}"/><Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrushCACACA}"/><Setter Property="Foreground" Value="{StaticResource TextBrush15151C}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrushB8B8B8}"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.55"/></Trigger></Style.Triggers></Style>
+    <Style x:Key="UnloadModelButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Background" Value="{StaticResource SurfaceBrush2C2B36}"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Foreground" Value="{StaticResource NeutralActiveBrush}"/><Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush393943}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush1B1B23}"/></Trigger></Style.Triggers></Style>
     <Style x:Key="NewChatButtonStyle" TargetType="Button" BasedOn="{StaticResource PrimaryButton}"><Setter Property="Background" Value="{StaticResource SurfaceBrush1D1D27}"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Foreground" Value="{StaticResource TextBrushC4C4C4}"/><Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush373342}"/><Setter Property="Foreground" Value="{StaticResource TextBrushD8D8D8}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush16161E}"/></Trigger></Style.Triggers></Style>
 
 
     <Style x:Key="CopyChatButtonStyle" TargetType="Button" BasedOn="{StaticResource QuietButton}"><Setter Property="Background" Value="{StaticResource SurfaceBrush}"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Foreground" Value="{StaticResource TextBrushC8C8C8}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush36333F}"/><Setter Property="Foreground" Value="{StaticResource TextBrushE0E0E0}"/></Trigger></Style.Triggers></Style>
     <Style x:Key="SidebarButtonStyle" TargetType="Button" BasedOn="{StaticResource QuietButton}"><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush36333F}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush16161D}"/></Trigger></Style.Triggers></Style>
-    <Style x:Key="TopUtilityButton" TargetType="Button" BasedOn="{StaticResource QuietButton}"><Setter Property="MinWidth" Value="{x:Static local:UiLayout.StandardButtonMinWidth}"/><Setter Property="Height" Value="{x:Static local:UiLayout.ButtonHeight}"/><Setter Property="Padding" Value="{x:Static local:UiLayout.UtilityButtonPadding}"/><Setter Property="Margin" Value="{x:Static local:UiLayout.LeadingButtonMargin}"/><Setter Property="Foreground" Value="{StaticResource TextBrushB9D1DA}"/><Setter Property="Background" Value="{StaticResource SurfaceBrush1B272C}"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush223137}"/><Setter Property="Foreground" Value="{StaticResource TextBrushCADDE4}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush172126}"/></Trigger></Style.Triggers></Style>
-    <Style x:Key="ModelSettingsAccentButton" TargetType="Button" BasedOn="{StaticResource QuietButton}"><Setter Property="Foreground" Value="{StaticResource TextBrushA9CBD8}"/><Setter Property="Background" Value="{StaticResource SurfaceBrush172126}"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush1D2B31}"/><Setter Property="Foreground" Value="{StaticResource TextBrushC0DFE9}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush131C20}"/></Trigger></Style.Triggers></Style>
+    <Style x:Key="TopUtilityButton" TargetType="Button" BasedOn="{StaticResource QuietButton}"><Setter Property="MinWidth" Value="{x:Static local:UiLayout.StandardButtonMinWidth}"/><Setter Property="Height" Value="{x:Static local:UiLayout.ButtonHeight}"/><Setter Property="Padding" Value="{x:Static local:UiLayout.UtilityButtonPadding}"/><Setter Property="Margin" Value="{x:Static local:UiLayout.LeadingButtonMargin}"/><Setter Property="Foreground" Value="{StaticResource NeutralHeadingBrush}"/><Setter Property="Background" Value="{StaticResource SurfaceBrush1B1B23}"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush29292F}"/><Setter Property="Foreground" Value="{StaticResource NeutralActiveBrush}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush191922}"/></Trigger></Style.Triggers></Style>
+    <Style x:Key="ModelSettingsAccentButton" TargetType="Button" BasedOn="{StaticResource QuietButton}"><Setter Property="Foreground" Value="{StaticResource NeutralHeadingBrush}"/><Setter Property="Background" Value="{StaticResource SurfaceBrush1B1B23}"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush29292F}"/><Setter Property="Foreground" Value="{StaticResource NeutralActiveBrush}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush191922}"/></Trigger></Style.Triggers></Style>
     <Style x:Key="TopUtilityAccentButton" TargetType="Button" BasedOn="{StaticResource QuietButton}"><Setter Property="MinWidth" Value="{x:Static local:UiLayout.StandardButtonMinWidth}"/><Setter Property="Height" Value="{x:Static local:UiLayout.ButtonHeight}"/><Setter Property="Padding" Value="{x:Static local:UiLayout.UtilityButtonPadding}"/><Setter Property="Margin" Value="{x:Static local:UiLayout.LeadingButtonMargin}"/><Setter Property="Foreground" Value="{StaticResource TextBrushCACACA}"/><Setter Property="Background" Value="{StaticResource SurfaceBrush17171E}"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush22222C}"/><Setter Property="Foreground" Value="{StaticResource TextBrushDEDEDE}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush121218}"/></Trigger></Style.Triggers></Style>
     <Style x:Key="BrowseModelButtonStyle" TargetType="Button" BasedOn="{StaticResource TopUtilityAccentButton}"><Setter Property="Background" Value="{StaticResource SurfaceBrush121218}"/><Setter Property="Foreground" Value="{StaticResource TextBrushC6C6C6}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush1D1D26}"/><Setter Property="Foreground" Value="{StaticResource TextBrushE0E0E0}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush14141B}"/></Trigger></Style.Triggers></Style>
     <Style x:Key="CopyIconButton" TargetType="Button" BasedOn="{StaticResource QuietButton}"><Setter Property="Width" Value="28"/><Setter Property="MinWidth" Value="28"/><Setter Property="Height" Value="26"/><Setter Property="Padding" Value="0"/><Setter Property="Margin" Value="0"/><Setter Property="FontSize" Value="{x:Static local:UiTypography.SectionTitle}"/><Setter Property="Foreground" Value="{StaticResource TextBrush9EA8AC}"/><Setter Property="Background" Value="{StaticResource SurfaceBrush1A1A22}"/></Style>
@@ -64,40 +141,39 @@
   </Window.Resources>
   <shell:WindowChrome.WindowChrome><shell:WindowChrome CaptionHeight="42" ResizeBorderThickness="6" CornerRadius="0" GlassFrameThickness="0" UseAeroCaptionButtons="False"/></shell:WindowChrome.WindowChrome>
   <Grid x:Name="ShellRoot" SizeChanged="LayoutChanged" UseLayoutRounding="True" SnapsToDevicePixels="True"><Grid.RowDefinitions><RowDefinition Height="42"/><RowDefinition Height="*"/><RowDefinition Height="32"/></Grid.RowDefinitions>
-    <Border Grid.Row="0" Background="{StaticResource SurfaceBrush111116}" BorderBrush="{StaticResource BorderBrush24242D}" BorderThickness="0,0,0,1"><Grid Margin="14,0,8,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Image Source="pack://siteoforigin:,,,/Assets/OrfenIcon.png" Width="25" Height="25" Stretch="Uniform" Margin="0,0,9,0" SnapsToDevicePixels="True"/><Image Source="{StaticResource OrfenWordmark}" Height="14.45" Stretch="Uniform" VerticalAlignment="Center" AutomationProperties.Name="Orfen"/></StackPanel><StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"><Button x:Name="LanguageToggleButton" shell:WindowChrome.IsHitTestVisibleInChrome="True" Content="EN" Click="LanguageToggle_Click" Width="36" MinWidth="36" Height="28" Padding="0" Margin="0,4,0,0" FontSize="{x:Static local:UiTypography.Technical}" FontWeight="{x:Static local:UiTypography.Emphasis}" ToolTip="Switch to English"><Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Background" Value="{StaticResource SurfaceBrush18181F}"/><Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Foreground" Value="{StaticResource TextBrushB8B8B8}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush36333F}"/><Setter Property="BorderBrush" Value="{StaticResource BorderBrush4A4856}"/><Setter Property="Foreground" Value="{StaticResource TextBrushE0E0E0}"/></Trigger></Style.Triggers></Style></Button.Style></Button><Button shell:WindowChrome.IsHitTestVisibleInChrome="True" Content="—" Click="MainMinimize_Click" Width="{x:Static local:UiLayout.HeaderActionWidth}" MinWidth="{x:Static local:UiLayout.HeaderActionWidth}" Height="{x:Static local:UiLayout.CloseHeight}" Padding="0" Background="Transparent" BorderBrush="Transparent" Foreground="{StaticResource TextBrushBEBEBE}" Style="{StaticResource OrfenChromeButtonStyle}"></Button><Button shell:WindowChrome.IsHitTestVisibleInChrome="True" Content="□" Click="MainMaximize_Click" Width="{x:Static local:UiLayout.HeaderActionWidth}" MinWidth="{x:Static local:UiLayout.HeaderActionWidth}" Height="{x:Static local:UiLayout.CloseHeight}" Padding="0" Margin="3,0,0,0" Style="{StaticResource OrfenChromeButtonStyle}"></Button><Button shell:WindowChrome.IsHitTestVisibleInChrome="True" Content="×" Click="MainClose_Click" Width="{x:Static local:UiLayout.HeaderActionWidth}" MinWidth="{x:Static local:UiLayout.HeaderActionWidth}" Height="{x:Static local:UiLayout.CloseHeight}" Padding="0" Margin="3,0,0,0" Style="{StaticResource OrfenCloseButtonStyle}"></Button></StackPanel></Grid></Border>
+    <Border Grid.Row="0" Background="{StaticResource SurfaceBrush111116}" BorderBrush="{StaticResource BorderBrush24242D}" BorderThickness="0,0,0,1"><Grid Margin="14,0,8,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Image Source="pack://siteoforigin:,,,/Assets/OrfenIcon.png" Width="25" Height="25" Stretch="Uniform" Margin="0,0,9,0" SnapsToDevicePixels="True"/><Image Source="{StaticResource OrfenWordmark}" Height="14.45" Stretch="Uniform" VerticalAlignment="Center" AutomationProperties.Name="Orfen"/></StackPanel><StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"><Button x:Name="ModelSettingsButton" Tag="5,0,0,5" shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="ModelSettings_Click" Width="40" MinWidth="40" Height="32" Padding="0" Margin="0" Style="{StaticResource HeaderUtilityButtonStyle}" ToolTip="Settings" AutomationProperties.Name="Settings">
+      <Path Width="18" Height="18" Stretch="Uniform" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="M19.14,12.94 C19.18,12.64 19.2,12.32 19.2,12 C19.2,11.68 19.18,11.36 19.13,11.06 L21.16,9.47 C21.34,9.33 21.39,9.07 21.27,8.86 L19.35,5.54 C19.23,5.33 18.98,5.25 18.77,5.33 L16.38,6.29 C15.88,5.91 15.36,5.59 14.78,5.35 L14.42,2.81 C14.39,2.57 14.18,2.4 13.94,2.4 L10.1,2.4 C9.86,2.4 9.66,2.57 9.62,2.81 L9.26,5.35 C8.69,5.59 8.15,5.92 7.66,6.29 L5.27,5.33 C5.05,5.24 4.81,5.33 4.69,5.54 L2.77,8.86 C2.65,9.07 2.7,9.32 2.88,9.47 L4.91,11.06 C4.86,11.36 4.84,11.69 4.84,12 C4.84,12.31 4.86,12.64 4.91,12.94 L2.88,14.53 C2.7,14.67 2.65,14.93 2.77,15.14 L4.69,18.46 C4.81,18.67 5.06,18.75 5.27,18.67 L7.66,17.71 C8.16,18.09 8.69,18.41 9.26,18.65 L9.62,21.19 C9.66,21.43 9.86,21.6 10.1,21.6 L13.94,21.6 C14.18,21.6 14.39,21.43 14.42,21.19 L14.78,18.65 C15.35,18.41 15.89,18.09 16.38,17.71 L18.77,18.67 C18.99,18.76 19.23,18.67 19.35,18.46 L21.27,15.14 C21.39,14.93 21.34,14.67 21.16,14.53 Z M12,15.5 A3.5,3.5 0 1 1 12,8.5 A3.5,3.5 0 1 1 12,15.5 Z"/>
+    </Button><Button x:Name="LanguageToggleButton" Tag="0,5,5,0" shell:WindowChrome.IsHitTestVisibleInChrome="True" Content="EN" Click="LanguageToggle_Click" Width="40" MinWidth="40" Height="32" Padding="0" Margin="0" FontSize="{x:Static local:UiTypography.Control}" FontWeight="{x:Static local:UiTypography.Emphasis}" ToolTip="Switch to English" Style="{StaticResource HeaderUtilityButtonStyle}"></Button><Button shell:WindowChrome.IsHitTestVisibleInChrome="True" Content="—" Click="MainMinimize_Click" Width="{x:Static local:UiLayout.HeaderActionWidth}" MinWidth="{x:Static local:UiLayout.HeaderActionWidth}" Height="{x:Static local:UiLayout.CloseHeight}" Padding="0" Background="Transparent" BorderBrush="Transparent" Foreground="{StaticResource TextBrushBEBEBE}" Style="{StaticResource OrfenChromeButtonStyle}"></Button><Button shell:WindowChrome.IsHitTestVisibleInChrome="True" Content="□" Click="MainMaximize_Click" Width="{x:Static local:UiLayout.HeaderActionWidth}" MinWidth="{x:Static local:UiLayout.HeaderActionWidth}" Height="{x:Static local:UiLayout.CloseHeight}" Padding="0" Margin="3,0,0,0" Style="{StaticResource OrfenChromeButtonStyle}"></Button><Button shell:WindowChrome.IsHitTestVisibleInChrome="True" Content="×" Click="MainClose_Click" Width="{x:Static local:UiLayout.HeaderActionWidth}" MinWidth="{x:Static local:UiLayout.HeaderActionWidth}" Height="{x:Static local:UiLayout.CloseHeight}" Padding="0" Margin="3,0,0,0" Style="{StaticResource OrfenCloseButtonStyle}"></Button></StackPanel></Grid></Border>
 <Grid x:Name="MainContentGrid" Grid.Row="1" Margin="12" SizeChanged="LayoutChanged">
  <Grid.ColumnDefinitions><ColumnDefinition x:Name="ChatContentColumn" Width="11*"/><ColumnDefinition x:Name="GripColumn" Width="8"/><ColumnDefinition x:Name="LaboratoryContentColumn" Width="9*"/></Grid.ColumnDefinitions>
  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
- <Border x:Name="ModelFrame" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0" CornerRadius="{x:Static local:UiLayout.ContentPanelCorners}" Padding="10" Margin="{x:Static local:UiLayout.SectionGapMargin}">
-  <Grid>
-   <Grid.RowDefinitions><RowDefinition Height="32"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-   <DockPanel LastChildFill="True">
-
-    <Button Width="128" MinWidth="0" Margin="{x:Static local:UiLayout.TrailingActionGap}"  x:Name="BrowseModelButton" Content="Выбрать модель" Click="Browse_Click" Style="{StaticResource BrowseModelButtonStyle}"/>
-    <Button Width="128" MinWidth="0" Margin="{x:Static local:UiLayout.TrailingActionGap}"  x:Name="RefreshOpenAiModelsButton" Content="↻  Обновить модели" Click="RefreshOpenAiModels_Click" Style="{StaticResource QuietButton}" Visibility="Collapsed"/>
-    <Button DockPanel.Dock="Right" Width="76" Margin="{x:Static local:UiLayout.HorizontalActionGap}" x:Name="More" Visibility="Collapsed" Click="ShowMore"/>
-    <Grid DockPanel.Dock="Right" Width="144" Margin="{x:Static local:UiLayout.HorizontalActionGap}">
-     <Button Width="144" MinWidth="0" Margin="0"  x:Name="ModelSettingsButton" Content="Настройки" Click="ModelSettings_Click" Style="{StaticResource QuietButton}"/>
-     <TextBlock  TextTrimming="CharacterEllipsis" x:Name="OpenAiModeHint" Text="OpenAI API: нажмите «Обновить модели» после настройки OPENAI_API_KEY." Foreground="{StaticResource TextBrush8E8E8E}" FontSize="{x:Static local:UiTypography.Control}" VerticalAlignment="Center" Visibility="Collapsed"/>
-    </Grid>
-    <Button Width="{x:Static local:UiLayout.ModelPowerWidth}" MinWidth="0" Margin="{x:Static local:UiLayout.HorizontalActionGap}" DockPanel.Dock="Right" x:Name="LoadButton" Content="Загрузить" Click="ModelPower_Click" Style="{StaticResource LoadModelButtonStyle}" Height="32"/>
-    <Grid>
-     <Border MouseLeftButtonUp="ModelInfo" x:Name="ModelSelectionPanel" Height="32" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush383643}" BorderThickness="2" CornerRadius="4">
-      <Grid>
-       <TextBlock x:Name="ModelPathBox" Style="{StaticResource OrfenPathTextStyle}" Margin="9,0" Text="Модель не выбрана" Foreground="{StaticResource TextBrushA8A8A8}" FontSize="{x:Static local:UiTypography.Body}" FontWeight="{x:Static local:UiTypography.Emphasis}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-       <ComboBox x:Name="OpenAiModelBox" Style="{StaticResource ModelPickerStyle}" FontSize="15" FontWeight="{x:Static local:UiTypography.Emphasis}" SelectionChanged="OpenAiModel_SelectionChanged" Visibility="Collapsed"/>
-      </Grid>
-     </Border>
-    </Grid>
-   </DockPanel>
-   <WrapPanel x:Name="Utilities" Grid.Row="1" Margin="{x:Static local:UiLayout.SectionTopMargin}" Orientation="Horizontal">
-    <TextBlock Visibility="Collapsed" x:Name="ModelSourceLabel" Text="Источник" Foreground="{StaticResource TextBrushA0A0A0}" VerticalAlignment="Center" Margin="{x:Static local:UiLayout.ActionMargin}"/>
-    <ComboBox  x:Name="ModelSourceBox" Margin="{x:Static local:UiLayout.TrailingActionGap}" Width="156" DisplayMemberPath="Title" Foreground="{StaticResource TextBrushE2E2E2}" SelectionChanged="ModelSource_SelectionChanged"/>
-
-   </WrapPanel>
+ <Border x:Name="ModelFrame" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0" CornerRadius="{x:Static local:UiLayout.ContentPanelCorners}" Padding="{x:Static local:UiLayout.PanelPadding}" Margin="{x:Static local:UiLayout.SectionGapMargin}">
+  <Grid x:Name="Utilities">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="8"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <Grid Grid.Column="0" Grid.RowSpan="3" Margin="0,0,12,0">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Grid.RowDefinitions><RowDefinition Height="32"/><RowDefinition Height="8"/><RowDefinition Height="32"/></Grid.RowDefinitions>
+    <TextBlock x:Name="LocalModelLabel" Grid.RowSpan="3" Text="Chat" VerticalAlignment="Center" Margin="4,0,20,0" FontSize="{x:Static local:UiTypography.AuxiliaryTitle}" FontWeight="{x:Static local:UiTypography.Strong}" Foreground="{StaticResource TextBrushA0A0A0}"/>
+    <StackPanel x:Name="LocalOrderControls" Grid.Column="1" VerticalAlignment="Center" Margin="0,0,6,0">
+      <Button x:Name="LocalUpButton" Tag="local-gguf" Content="▲" Click="ModelOrderUp_Click" Style="{StaticResource ModelOrderButtonStyle}"/>
+      <Button x:Name="LocalDownButton" Tag="local-gguf" Content="▼" Click="ModelOrderDown_Click" Style="{StaticResource ModelOrderButtonStyle}"/>
+    </StackPanel>
+    <StackPanel x:Name="ApiOrderControls" Grid.Row="2" Grid.Column="1" VerticalAlignment="Center" Margin="0,0,6,0">
+      <Button x:Name="ApiUpButton" Tag="openai-api" Content="▲" Click="ModelOrderUp_Click" Style="{StaticResource ModelOrderButtonStyle}"/>
+      <Button x:Name="ApiDownButton" Tag="openai-api" Content="▼" Click="ModelOrderDown_Click" Style="{StaticResource ModelOrderButtonStyle}"/>
+    </StackPanel>
+    <ToggleButton Grid.Column="2" x:Name="LocalParticipation" Style="{StaticResource ModelParticipationSwitchStyle}" AutomationProperties.Name="Local GGUF" Click="Participation_Click" VerticalAlignment="Center"/>
+    <ToggleButton Grid.Row="2" Grid.Column="2" x:Name="ApiParticipation" Style="{StaticResource ModelParticipationSwitchStyle}" AutomationProperties.Name="OpenAI API" Click="Participation_Click" VerticalAlignment="Center"/>
+   </Grid>
+   <ComboBox Grid.Column="1" Margin="0,0,8,0" x:Name="ModelSelectionPanel" local:ModelPickerPresentation.Kind="Local GGUF" Style="{StaticResource ModelPickerStyle}" FontSize="15" FontWeight="{x:Static local:UiTypography.Emphasis}" DropDownOpened="LocalPicker_Opened" SelectionChanged="LocalPicker_SelectionChanged"/>
+   <Button Grid.Column="2" Width="{x:Static local:UiLayout.ModelPowerWidth}" MinWidth="0" Margin="0" x:Name="LoadButton" Content="Load" Click="ModelPower_Click" Style="{StaticResource LoadModelButtonStyle}" Height="{x:Static local:UiLayout.ButtonHeight}"/>
+   <ComboBox Grid.Row="2" Grid.Column="1" Margin="0,0,8,0" x:Name="OpenAiModelBox" local:ModelPickerPresentation.Kind="OpenAI API" Style="{StaticResource ModelPickerStyle}" FontSize="15" FontWeight="{x:Static local:UiTypography.Emphasis}" DropDownOpened="OpenAiPicker_Opened" SelectionChanged="OpenAiModel_SelectionChanged"/>
+   <Button Grid.Row="2" Grid.Column="2" Width="{x:Static local:UiLayout.ModelPowerWidth}" MinWidth="0" Margin="0" x:Name="ApiPowerButton" Content="Connect API" Click="ModelPower_Click" Style="{StaticResource ApiModelButtonStyle}" Height="{x:Static local:UiLayout.ButtonHeight}"/>
   </Grid>
  </Border>
  <DockPanel x:Name="CompactNav" Grid.Row="1" Height="32" Margin="{x:Static local:UiLayout.SectionGapMargin}" Visibility="Collapsed">
+  <Button x:Name="More" DockPanel.Dock="Right" Width="76" MinWidth="0" Margin="4,0,0,0" Click="ShowMore" Visibility="Collapsed"/>
   <Button x:Name="Folder" DockPanel.Dock="Right" Width="120" Click="ShowAccess"/>
   <Button x:Name="Access" DockPanel.Dock="Right" Width="216" Margin="{x:Static local:UiLayout.HorizontalActionGap}" Click="ShowAccess"/>
   <ToggleButton x:Name="CompactMode" DockPanel.Dock="Right" Style="{StaticResource ModeToggleStyle}" Width="160" Click="SwitchMode"/>
@@ -113,7 +189,8 @@
      <Border x:Name="Handle" Width="8" Height="38" CornerRadius="4" BorderThickness="1" BorderBrush="{StaticResource BorderBrush24242D}" Background="{StaticResource SurfaceBrush101016}" HorizontalAlignment="Center" VerticalAlignment="Center">
       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" TextElement.Foreground="{StaticResource TextBrush8E8E8E}" TextElement.FontSize="10"/>
      </Border>
-    </Grid>
+
+   </Grid>
     <ControlTemplate.Triggers>
      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Handle" Property="BorderBrush" Value="{StaticResource BorderBrush4D4B59}"/></Trigger>
      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Handle" Property="BorderBrush" Value="{StaticResource BorderBrush4D4B59}"/></Trigger>
@@ -121,9 +198,9 @@
     </ControlTemplate.Triggers>
    </ControlTemplate>
   </Button.Template>
- </Button><Border x:Name="ChatAreaBorder" Grid.Column="2" Background="{StaticResource SurfaceBrush0E0E14}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0" CornerRadius="{x:Static local:UiLayout.ContentPanelCorners}" Padding="12"><Grid><RichTextBox x:Name="ConversationBox" IsReadOnly="True" IsDocumentEnabled="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" SizeChanged="ConversationBox_SizeChanged" BorderThickness="0" Background="Transparent" Foreground="{StaticResource TextBrushCACACA}" FontSize="{x:Static local:UiTypography.Body}" Padding="2"/><Button x:Name="ChatJumpToEnd" Content="↓" Width="32" Height="32" MinWidth="0" Padding="0" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,8" Style="{StaticResource QuietButton}" Visibility="Collapsed" Click="ChatJumpToEnd_Click"/></Grid></Border></Grid>
+ </Button><Border x:Name="ChatAreaBorder" Grid.Column="2" Background="{StaticResource SurfaceBrush0E0E14}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0" CornerRadius="{x:Static local:UiLayout.ContentPanelCorners}" Padding="12"><Grid><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><RichTextBox Grid.Row="0" x:Name="ConversationBox" IsReadOnly="True" IsUndoEnabled="False" IsDocumentEnabled="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" SizeChanged="ConversationBox_SizeChanged" BorderThickness="0" Background="Transparent" Foreground="{StaticResource TextBrushCACACA}" FontSize="{x:Static local:UiTypography.Body}" Padding="2"/><Button Grid.Row="1" x:Name="ChatJumpToEnd" Content="↓" Width="32" Height="32" MinWidth="0" Padding="0" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,4,0,0" Style="{StaticResource QuietButton}" Visibility="Collapsed" Click="ChatJumpToEnd_Click"/></Grid></Border></Grid>
  <Border x:Name="Composer" Grid.Row="3" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0" CornerRadius="{x:Static local:UiLayout.ContentPanelCorners}" Padding="10" Margin="{x:Static local:UiLayout.SectionTopMargin}">
-  <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <Grid x:Name="ComposerAreaGrid"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
    <DockPanel x:Name="ComposerActions" Margin="{x:Static local:UiLayout.SectionGapMargin}">
     <Button Width="{x:Static local:UiLayout.SendWidth}" MinWidth="0" Margin="{x:Static local:UiLayout.HorizontalActionGap}" DockPanel.Dock="Right" x:Name="SendButton" Content="Отправить" Click="Send_Click" IsEnabled="False" Style="{StaticResource SendMessageButtonStyle}" Height="64"/>
     <TextBox  x:Name="PromptBox" MinHeight="64" MaxHeight="160" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" PreviewKeyDown="PromptBox_PreviewKeyDown" IsEnabled="False"/>
@@ -131,7 +208,7 @@
    <DockPanel Grid.Row="1" LastChildFill="True">
     <Border x:Name="ActivityStatusBorder" Background="{StaticResource SurfaceBrush1E1E26}" BorderBrush="{StaticResource BorderBrush383643}" BorderThickness="{x:Static local:UiLayout.StandardBorderThickness}" CornerRadius="{x:Static local:UiLayout.ToggleCorners}" Height="30" Width="216" Padding="12,0" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="16,0,0,0"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Ellipse x:Name="ActivityStatusDot" Style="{StaticResource OrfenStatusDotStyle}" Grid.Column="0" Width="9" Height="9" Fill="{StaticResource IndicatorFillBrush666666}" Margin="{x:Static local:UiLayout.DotGap}" VerticalAlignment="Center"/><TextBlock x:Name="ActivityStatus" Grid.Column="1" Text="Нет модели" Foreground="{StaticResource TextBrush909090}" FontSize="{x:Static local:UiTypography.Control}" FontWeight="{x:Static local:UiTypography.Emphasis}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/></Grid></Border>
     <WrapPanel VerticalAlignment="Center">
-    <ToggleButton Width="100" MinWidth="0" Margin="{x:Static local:UiLayout.ActionMargin}" x:Name="HistoryCheck" Content="История" IsChecked="True" Tag="#70A383" Style="{StaticResource PillModeToggleStyle}" Checked="ModePreference_Changed" Unchecked="ModePreference_Changed"/>
+    <ToggleButton Width="190" MinWidth="0" Margin="{x:Static local:UiLayout.ActionMargin}" x:Name="HistoryCheck" Content="История чата включена" IsChecked="True" Tag="{StaticResource NeutralActiveBrush}" Style="{StaticResource PillModeToggleStyle}" Checked="ModePreference_Changed" Unchecked="ModePreference_Changed"/>
     <Button Width="144" MinWidth="0" Margin="{x:Static local:UiLayout.ActionMargin}" x:Name="CopyChatButton" Content="⧉  Копировать чат" Click="CopyConversation_Click" IsEnabled="False" Style="{StaticResource CopyChatButtonStyle}" ToolTip="Копировать весь чат"/>
     <Button Width="{x:Static local:UiLayout.StopActionWidth}" Height="{x:Static local:UiLayout.StopActionHeight}" MinWidth="0" Margin="{x:Static local:UiLayout.ActionMargin}" x:Name="StopButton" Content="Остановить ответ" Click="Stop_Click" IsEnabled="False" Style="{StaticResource StopActionButton}"/>
     </WrapPanel>
@@ -157,24 +234,23 @@
    </Grid>
   </StackPanel>
  </Border>
- <StackPanel Grid.Column="1" x:Name="ContextSettingsHost" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-  <Border Background="{StaticResource SurfaceBrush17171E}" CornerRadius="5" Height="26" Padding="8,1" VerticalAlignment="Center">
-  <Grid Width="350">
+ <Border Grid.Column="1" x:Name="ContextSettingsHost" Background="{StaticResource SurfaceBrush17171E}" CornerRadius="5" Height="26" Padding="8,1" Margin="8,0" MaxWidth="720" VerticalAlignment="Center" ClipToBounds="True">
+  <Grid ClipToBounds="True">
    <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="4"/></Grid.RowDefinitions>
-   <Grid>
+   <Grid ClipToBounds="True">
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
     <Border x:Name="ContextStatusBadge" Background="Transparent" Margin="0,0,8,0" VerticalAlignment="Center" Visibility="Collapsed">
      <TextBlock x:Name="ContextStatusText" Foreground="{StaticResource TextBrush909090}" FontSize="{x:Static local:UiTypography.Technical}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="190"/>
     </Border>
-    <Grid Grid.Column="1">
-     <StackPanel x:Name="ComposerLeftPanel" VerticalAlignment="Center"/>
-     <TextBlock Name="Budget" Foreground="{StaticResource TextBrushE0E0E0}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+    <Grid Grid.Column="1" ClipToBounds="True">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+     <TextBlock Name="Budget" Grid.Column="0" Foreground="{StaticResource TextBrushE0E0E0}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ClipToBounds="True"/>
+     <StackPanel x:Name="ComposerLeftPanel" Grid.Column="1" VerticalAlignment="Center" ClipToBounds="True"/>
     </Grid>
    </Grid>
    <ProgressBar x:Name="ContextScale" Grid.Row="1" Visibility="{Binding Visibility, ElementName=Budget}" Style="{StaticResource OrfenProgressStyle}" Background="{StaticResource SurfaceBrush36333F}" Foreground="{StaticResource MonitoringContextBrush}" Height="4" Maximum="100"/>
   </Grid>
  </Border>
- </StackPanel>
  <Border Grid.Column="2" HorizontalAlignment="Center" Background="{StaticResource SurfaceBrush17171E}" CornerRadius="5" Height="26" Padding="8,1" VerticalAlignment="Center">
   <StackPanel Orientation="Horizontal">
    <Grid Width="100" Margin="0,0,8,0">

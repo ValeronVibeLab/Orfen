@@ -40,5 +40,57 @@ static class StageTwoChecks
         Check(TaskMonitor.Current==null,"Monitor scope restored");
         var old=new ModelResponseMeasurement{InputTokens=24751,ContextTokens=24751,ContextWindow=32768,GenerationSeconds=223};
         Check(ChatStatisticsFormatter.Format([old])!.Contains("неполные")||ChatStatisticsFormatter.Format([old])!.Contains("incomplete"),"Legacy flag");
+        string originalStatisticsLanguage=AppText.Language;
+        AppText.Language="ru";
+        var local=new ModelResponseMeasurement{ModelKey="C:\\models\\local.gguf",InputTokens=100,OutputTokens=20,CachedTokens=40,ReasoningTokens=5};
+        var cloud=new ModelResponseMeasurement{ModelKey="openai:gpt-example",InputTokens=50,OutputTokens=15,CacheWriteTokens=3,ReasoningTokens=4};
+        string localLine=ChatStatisticsFormatter.FormatMessage(local)!;string cloudLine=ChatStatisticsFormatter.FormatMessage(cloud)!;
+        Check(localLine=="GGUF · Вход 100 · Выход 20 · Кеш 40 · Рассуждение 5"&&
+            cloudLine=="API · Вход 50 · Выход 15 · Запись 3 · Рассуждение 4","Compact per-response RU statistics: "+localLine+" / "+cloudLine);
+        string? details=ChatStatisticsFormatter.FormatMessageDetails(local);
+        Check(details!=null&&details.Contains("Кешированные токены (в составе входа)")&&details.Contains("Токены рассуждения (в составе выхода)"),"Detailed tooltip should explain cache and reasoning token composition");
+        var noExtras=new ModelResponseMeasurement{ModelKey="C:\\models\\plain.gguf",InputTokens=0,OutputTokens=0,CachedTokens=0,CacheWriteTokens=0,ReasoningTokens=0};
+        Check(ChatStatisticsFormatter.FormatMessage(noExtras)=="GGUF · Вход 0 · Выход 0","Present zero input/output stay visible while zero optional metrics are hidden");
+        Check(ChatStatisticsFormatter.FormatMessage(new ModelResponseMeasurement{ModelKey="openai:model",InputTokens=17})=="API · Вход 17","Missing output stays hidden without hiding present input");
+        Check(ChatStatisticsFormatter.FormatMessage(new ModelResponseMeasurement{ModelKey="openai:model"})==null,"Empty message statistics stay hidden");
+        string savedLanguage=AppText.Language;
+        try
+        {
+            AppText.Language="en";
+            var english=new ModelResponseMeasurement{ModelKey="openai:gpt-example",InputTokens=8240,OutputTokens=396,CachedTokens=6144,CacheWriteTokens=1024,ReasoningTokens=126};
+            Check(ChatStatisticsFormatter.FormatMessage(english)=="API · Input 8240 · Output 396 · Cache 6144 · Write 1024 · Reasoning 126","Compact per-response EN statistics");
+            string? englishDetails=ChatStatisticsFormatter.FormatMessageDetails(english);
+            Check(englishDetails!=null&&englishDetails.Contains("Cached tokens (included in input)")&&englishDetails.Contains("Reasoning tokens (included in output)"),"Detailed tooltip EN token composition");
+        }
+        finally{AppText.Language=savedLanguage;}
+        string summary=ChatStatisticsFormatter.FormatConversationSummary([local,cloud])!;
+        Check(summary.Contains("GGUF")&&summary.Contains("API")&&summary.Contains("100")&&summary.Contains("50"),"Conversation summary omitted engine totals");
+        Check(!ChatStatisticsFormatter.FormatConversationSummary([local,new ModelResponseMeasurement{ModelKey=local.ModelKey,OutputTokens=4}])!.Contains("100"),"Incomplete data was summed as a complete total");
+        var activityLabels=new[]{
+            (ModelActivityPhase.NotConnected,"Не подключена","Not connected"),(ModelActivityPhase.NotLoaded,"Не загружена","Not loaded"),
+            (ModelActivityPhase.Connecting,"Подключение","Connecting"),(ModelActivityPhase.Loading,"Загрузка","Loading"),
+            (ModelActivityPhase.Disconnecting,"Отключение","Disconnecting"),(ModelActivityPhase.Unloading,"Выгрузка","Unloading"),
+            (ModelActivityPhase.Ready,"Готова","Ready"),(ModelActivityPhase.NotParticipating,"Не участвует","Not in chat"),
+            (ModelActivityPhase.Queued,"Ожидает очереди","Queued"),(ModelActivityPhase.PreparingContext,"Подготовка контекста","Preparing context"),
+            (ModelActivityPhase.Processing,"Обработка запроса","Processing"),(ModelActivityPhase.Thinking,"Размышление","Thinking"),
+            (ModelActivityPhase.Generating,"Генерация","Generating"),(ModelActivityPhase.RunningTools,"Выполнение инструментов","Running tools"),
+            (ModelActivityPhase.Stopping,"Остановка","Stopping"),(ModelActivityPhase.Error,"Ошибка","Error")};
+        var savedActivityLanguage=AppText.Language;
+        try
+        {
+            foreach(var item in activityLabels)
+            {
+                AppText.Language="ru";Check(ModelActivityPresentation.Label(item.Item1)==item.Item2,"RU model activity label "+item.Item1);
+                AppText.Language="en";Check(ModelActivityPresentation.Label(item.Item1)==item.Item3,"EN model activity label "+item.Item1);
+            }
+            AppText.Language="ru";
+            var activityTooltip=ModelActivityPresentation.Tooltip(ModelSourceKind.OpenAiApi,"openai:gpt-example",ModelActivityPhase.Generating,
+                ModelSourceKind.LocalGguf,"C:\\models\\Qwen-Example.gguf");
+            Check(activityTooltip.Contains("OpenAI API · gpt-example · Генерация")&&activityTooltip.Contains("Local GGUF · Qwen-Example · Ожидает очереди"),"Joint-response activity tooltip must identify active and queued participants");
+        }
+        finally{AppText.Language=savedActivityLanguage;}
+        var reasoningMetrics=m with{Models=[new(Guid.NewGuid(),"work",1,now,1,32768,null,new(10,4,0,10,1,1){ReasoningTokens=2},null,null)]};
+        Check(reasoningMetrics.ReasoningSum==2&&reasoningMetrics.OutputSum==4,"Reasoning subset was double counted or omitted");
+        AppText.Language=originalStatisticsLanguage;
     }
 }

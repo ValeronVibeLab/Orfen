@@ -7,6 +7,7 @@ namespace Orfen;
 
 public sealed class AgentHistoryArchive
 {
+    internal sealed record ArchivedOperation(string ArchiveId,int Sequence,string? ModelKey,string Tool,string Arguments,string Result,bool Success);
     internal const string RegistryHeader="Operation registry (id action object params count result)\n";
     sealed record Operation(int Number,string Tool,JsonElement Arguments,string Result,string? Outcome=null);
     int cycleStart;
@@ -18,6 +19,61 @@ public sealed class AgentHistoryArchive
     public string DirectoryPath=>directory;
     public string MemoryFilePath=>Path.Combine(directory,"memory-current.json");
     public string MemoryRevisionsPath=>Path.Combine(directory,"memory-revisions.jsonl");
+    internal static IReadOnlyList<ArchivedOperation> ReadDialogueOperations(string root,Guid chatId,IReadOnlyList<ChatMessage>? chatMessages=null)
+    {
+        var result=new List<ArchivedOperation>();
+        if(!Directory.Exists(root))return result;
+        foreach(string folder in Directory.EnumerateDirectories(root))
+        {
+            string archiveId=Path.GetFileName(folder);
+            if(archiveId.Equals("Tasks",StringComparison.OrdinalIgnoreCase))continue;
+            string file=Path.Combine(folder,"history.jsonl");if(!File.Exists(file))continue;
+            try
+            {
+                var lines=File.ReadLines(file).ToArray();string? modelKey=null;bool linked=false;
+                foreach(string line in lines)
+                {
+                    using var entry=JsonDocument.Parse(line);var data=entry.RootElement.GetProperty("data");
+                    if(entry.RootElement.GetProperty("kind").GetString()!="dialogue-link")continue;
+                    if(!data.TryGetProperty("chatId",out var id)||id.GetGuid()!=chatId)break;
+                    linked=true;modelKey=data.TryGetProperty("modelKey",out var key)?key.GetString():null;break;
+                }
+                if(!linked)continue;
+                var calls=new Dictionary<string,(string Name,string Arguments)>();
+                foreach(string line in lines)
+                {
+                    using var entry=JsonDocument.Parse(line);var item=entry.RootElement;
+                    string kind=item.GetProperty("kind").GetString()??string.Empty;var data=item.GetProperty("data");
+                    if(kind=="dialogue-assistant"&&data.TryGetProperty("tool_calls",out var toolCalls)&&toolCalls.ValueKind==JsonValueKind.Array)
+                    {
+                        foreach(var call in toolCalls.EnumerateArray())
+                        {
+                            string? id=call.TryGetProperty("id",out var idValue)?idValue.GetString():null;
+                            var function=call.TryGetProperty("function",out var fn)?fn:default;
+                            string? name=function.ValueKind==JsonValueKind.Object&&function.TryGetProperty("name",out var nameValue)?nameValue.GetString():null;
+                            string arguments=function.ValueKind==JsonValueKind.Object&&function.TryGetProperty("arguments",out var args)?args.GetRawText():"{}";
+                            if(id!=null&&name!=null)calls[id]=(name,arguments);
+                        }
+                    }
+                    else if(kind=="dialogue-tool"&&data.TryGetProperty("id",out var toolId)&&calls.TryGetValue(toolId.GetString()??string.Empty,out var callInfo))
+                    {
+                        string resultText=data.TryGetProperty("message",out var message)&&message.TryGetProperty("content",out var content)?content.GetString()??content.GetRawText():string.Empty;
+                        bool success=data.TryGetProperty("success",out var succeeded)&&succeeded.ValueKind==JsonValueKind.True;
+                        int sequence=item.TryGetProperty("sequence",out var seq)&&seq.TryGetInt32(out int n)?n:0;
+                        result.Add(new(archiveId,sequence,modelKey,callInfo.Name,callInfo.Arguments,resultText,success));
+                    }
+                }
+            }
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException or ArgumentException){}
+        }
+        if(chatMessages!=null)
+        {
+            var order=chatMessages.Select((message,index)=>(message.Id,index)).ToDictionary(x=>x.Id,x=>x.index);
+            return result.OrderBy(operation=>Guid.TryParse(operation.ArchiveId,out var id)&&order.TryGetValue(id,out int index)?index:int.MaxValue)
+                .ThenBy(operation=>operation.Sequence).ToArray();
+        }
+        return result;
+    }
     public void SaveMemoryDocument(string document)
     {
         Directory.CreateDirectory(directory);
@@ -54,16 +110,40 @@ public sealed class AgentHistoryArchive
                     item.GetProperty("result").TryGetProperty("IsError",out var error)&&error.ValueKind==JsonValueKind.True?"Failed":"Completed"));
         }
     }
+    internal static string? DialogueOwner(string root,Guid chatId,Guid messageId)
+    {
+        string file=Path.Combine(root,messageId.ToString("N"),"history.jsonl");
+        if(!File.Exists(file))return null;
+        try
+        {
+            foreach(var line in File.ReadLines(file))
+            {
+                if(!line.Contains("\"kind\":\"dialogue-link\"",StringComparison.Ordinal))continue;
+                using var doc=JsonDocument.Parse(line);
+                var data=doc.RootElement.GetProperty("data");
+                if(data.GetProperty("chatId").GetGuid()==chatId&&data.GetProperty("messageId").GetGuid()==messageId&&
+                   data.TryGetProperty("modelKey",out var key))return key.GetString();
+                return null;
+            }
+        }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException){}
+        return null;
+    }
     public sealed record DialogueHistory(List<object> Messages,List<bool> Outcomes);
     // Only archives explicitly linked to this chat and its persisted user message are eligible.
-    public static DialogueHistory RestoreDialogue(string root,Guid chatId,IReadOnlyList<ChatMessage> source)
+    public static DialogueHistory RestoreDialogue(string root,Guid chatId,IReadOnlyList<ChatMessage> source,
+        string? recipientKey=null,bool recipientCloud=false)
     {
         var result=new List<object>();var outcomes=new List<bool>();var included=new HashSet<Guid>();
         foreach(var message in source)
         {
             if(message.role is "system" or "activity" || included.Contains(message.Id))continue;
-            result.Add(new {message.role,message.content});
-            if(message.role!="user")continue;
+            if(recipientKey!=null&&message.role=="assistant"&&!string.IsNullOrEmpty(message.ModelKey)&&
+               !string.Equals(message.ModelKey,recipientKey,StringComparison.OrdinalIgnoreCase))
+                result.Add(new {role="user",content=$"[Model {message.ModelName} response]\n{message.content}"});
+            else result.Add(new {message.role,message.content});
+            // A handoff can link the next agent run to an assistant response.
+            if(message.role is not ("user" or "assistant"))continue;
             string file=Path.Combine(root,message.Id.ToString("N"),"history.jsonl");
             if(!File.Exists(file))continue;
             try
@@ -76,12 +156,16 @@ public sealed class AgentHistoryArchive
                         d.RootElement.GetProperty("data").TryGetProperty("chatId",out var c)&&c.GetGuid()==chatId &&
                         d.RootElement.GetProperty("data").GetProperty("messageId").GetGuid()==message.Id);
                     if(!linked)continue;
+                    string? author=entries.Select(d=>d.RootElement).Where(e=>e.GetProperty("kind").GetString()=="dialogue-link")
+                        .Select(e=>e.GetProperty("data").TryGetProperty("modelKey",out var key)?key.GetString():null).FirstOrDefault();
+                    bool foreign=recipientKey!=null&&author!=null&&!string.Equals(author,recipientKey,StringComparison.OrdinalIgnoreCase);
                     JsonElement? assistant=null;var replies=new List<(string Id,JsonElement Message,bool Success)>();
                     void Flush()
                     {
                         if(assistant is not { } a||replies.Count==0)return;
                         var node=JsonNode.Parse(a.GetRawText())!.AsObject();
                         if(node["tool_calls"] is not JsonArray calls)return;
+                        NormalizeCallArguments(calls);
                         var ids=replies.Select(r=>r.Id).ToHashSet();
                         for(int i=calls.Count-1;i>=0;i--)
                             if(!ids.Contains(calls[i]?["id"]?.GetValue<string>()??""))calls.RemoveAt(i);
@@ -93,12 +177,20 @@ public sealed class AgentHistoryArchive
                             for(int i=output.Count-1;i>=0;i--)
                                 if(output[i] is JsonObject item && item["type"]?.GetValue<string>()=="function_call" &&
                                    !retained.Contains(item["call_id"]?.GetValue<string>()))output.RemoveAt(i);
+                        // Responses reasoning is opaque and only reusable by its originating transport.
+                        if(recipientKey!=null&&(!recipientCloud||foreign))node.Remove("_responses_output");
                         result.Add(node);
                         var deliveredIds=new HashSet<string>();
                         foreach(var reply in replies)
                         {
                             if(!retained.Contains(reply.Id)||!deliveredIds.Add(reply.Id))continue;
-                            result.Add(reply.Message);
+                            if(foreign)
+                            {
+                                var projected=JsonNode.Parse(reply.Message.GetRawText())!.AsObject();
+                                projected["content"]=$"[Executed by {author}]\n"+(projected["content"]?.GetValue<string>()??"");
+                                result.Add(projected);
+                            }
+                            else result.Add(reply.Message);
                             var call=calls.First(c=>c?["id"]?.GetValue<string>()==reply.Id);
                             string? name=call?["function"]?["name"]?.GetValue<string>();
                             if(name is not ("history_search" or "memory_read" or "memory_write" or "task_manage"))outcomes.Add(reply.Success);
@@ -124,7 +216,56 @@ public sealed class AgentHistoryArchive
             catch(Exception e) when(e is IOException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
             {throw new IOException("Cannot restore full history for task "+message.Id+".",e);}
         }
+        if(recipientKey!=null)
+        {
+            // Some local chat templates require alternating roles. Merge adjacent
+            // plain user messages while keeping tool-call groups untouched.
+            var merged=new List<object>();
+            foreach(var item in result)
+            {
+                var node=JsonSerializer.SerializeToElement(item);
+                if(merged.Count>0&&node.TryGetProperty("role",out var role)&&role.GetString()=="user"&&
+                   node.TryGetProperty("content",out var content)&&content.ValueKind==JsonValueKind.String)
+                {
+                    var previous=JsonSerializer.SerializeToElement(merged[^1]);
+                    if(previous.TryGetProperty("role",out var pr)&&pr.GetString()=="user"&&
+                       previous.TryGetProperty("content",out var pc)&&pc.ValueKind==JsonValueKind.String)
+                    {
+                        merged[^1]=new {role="user",content=pc.GetString()+"\n\n"+content.GetString()};
+                        continue;
+                    }
+                }
+                merged.Add(item);
+            }
+            result=merged;
+        }
         return new(result,outcomes);
+    }
+    internal sealed record CompletedAction(string Name,JsonNode? Arguments,string Result);
+    // Only successful actions that can change external state are reused during a handoff.
+    internal static List<CompletedAction> CompletedActions(DialogueHistory history)
+    {
+        var result=new List<CompletedAction>();
+        var calls=new Dictionary<string,(string Name,JsonNode? Arguments)>();
+        int outcome=0;
+        foreach(var item in history.Messages)
+        {
+            var node=JsonSerializer.SerializeToNode(item);
+            if(node?["tool_calls"] is JsonArray list)
+                foreach(var call in list)
+                {
+                    var fn=call?["function"];var id=call?["id"]?.GetValue<string>();
+                    if(id==null||fn==null)continue;
+                    try{calls[id]=(fn["name"]!.GetValue<string>(),JsonNode.Parse(fn["arguments"]!.GetValue<string>()));}
+                    catch(JsonException){}
+                }
+            if(node?["role"]?.GetValue<string>()!="tool"||node["tool_call_id"]?.GetValue<string>() is not { } key||
+               !calls.TryGetValue(key,out var callInfo)||callInfo.Name is "history_search" or "memory_read" or "memory_write" or "task_manage")continue;
+            bool success=outcome<history.Outcomes.Count&&history.Outcomes[outcome++];
+            if(success&&callInfo.Name is "write_file" or "replace_text" or "replace_file" or "apply_patch" or "delete_file" or "delete_directory" or "move_file" or "move_path" or "copy_path" or "create_directory" or "run_process" or "python_environment" or "stop_process" or "process_stdin")
+                result.Add(new(callInfo.Name,callInfo.Arguments,node["content"]?.GetValue<string>()??""));
+        }
+        return result;
     }
     // Compact projection of the current cycle. The operation archive remains untouched.
     internal string OperationRegistry()
@@ -162,6 +303,7 @@ public sealed class AgentHistoryArchive
             int count=entries.TryGetValue(key,out var prior)?prior.Count+1:1;
             entries[key]=(op.Number,op.Tool,target,signature,count,outcome);
         }
+        if(entries.Count==0)return string.Empty;
         const string header=RegistryHeader;
         var lines=entries.Values.OrderByDescending(e=>e.Id).Take(50).Select(e=>
             $"{e.Id} {e.Tool} {Quote(Compact(e.Object,140))} {Quote(e.Parameters)} {e.Count} {Quote(Compact(e.Result,60))}\n").ToList();
@@ -205,13 +347,23 @@ public sealed class AgentHistoryArchive
         }
         cycleStart=operations.Count;
     }
+    static void NormalizeCallArguments(JsonArray calls)
+    {
+        foreach(var call in calls)
+            if(call?["function"] is JsonObject function&&function["arguments"] is { } args&&
+               args is not JsonValue)
+                function["arguments"]=args.ToJsonString();
+    }
     public static object ReadableAssistantMessage(JsonElement message)
     {
         var node=JsonNode.Parse(message.GetRawText())!;
         if(node["tool_calls"] is JsonArray calls)
+        {
+            NormalizeCallArguments(calls);
             foreach(var call in calls)
                 if(call?["function"] is JsonObject function&&function["arguments"] is JsonValue value&&value.TryGetValue<string>(out var raw))
                     try{function["arguments"]=JsonSerializer.Serialize(JsonNode.Parse(raw),JsonOptions);}catch(JsonException){}
+        }
         return node;
     }
     public string Execute(string name,JsonElement args)

@@ -12,6 +12,35 @@
           "Stfu": "0.1.1"
         }
       },
+      "Markdig": {
+        "type": "Direct",
+        "requested": "[0.41.3, )",
+        "resolved": "0.41.3",
+        "contentHash": "i3vSTyGpBGWbJB04aJ3cPJs0T3BV2e1nduW3EUHK/i+xUupYbym75iZPss/XjqhS5JlBErwQYnx7ofK3Zcsozg=="
+      },
+      "TextMateSharp": {
+        "type": "Direct",
+        "requested": "[3.0.2, )",
+        "resolved": "3.0.2",
+        "contentHash": "+6Np1Vv5r1Yj88JBDsAO7kce0E835wF+X1BAvAGWWCfD52obS5pHrfvJC/LFd0GJBr4IQzuBKAWiUAWOoSA8Kg==",
+        "dependencies": {
+          "GregsEx": "0.7.2"
+        }
+      },
+      "TextMateSharp.Grammars": {
+        "type": "Direct",
+        "requested": "[3.0.2, )",
+        "resolved": "3.0.2",
+        "contentHash": "zV58RfFu1TGkToRfOOzt9poR1U0puLRbI/sGSbYTtSDkIuRjDx/FKJwAd9/Xn0zoH7mq7L2hbDlzX4MJF1WpLw==",
+        "dependencies": {
+          "TextMateSharp": "3.0.2"
+        }
+      },
+      "GregsEx": {
+        "type": "Transitive",
+        "resolved": "0.7.2",
+        "contentHash": "JjOQMc0m3GgrwTD+EFyTShE+pJnHSle2rAt3wnAo4ULfLbZOriiMFHHbvI9XxtXZaTKGtMqJnynP1sYWkYbFdg=="
+      },
       "JeremyAnsel.HLSL.Targets": {
         "type": "Transitive",
         "resolved": "1.0.13",

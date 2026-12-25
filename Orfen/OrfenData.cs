@@ -8,6 +8,7 @@ public static class OrfenData
 {
     // Stable product identity for data storage and single-instance activation.
     public const string ProductId = "Orfen";
+    public const string Edition = "Public";
     public static bool IsPortable => File.Exists(Path.Combine(AppContext.BaseDirectory, "portable-profile.enabled"));
     public static string LocalRoot => IsPortable ? Path.Combine(AppContext.BaseDirectory, "Profile") : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     private const string ProfileName = ProductId + ".Public";

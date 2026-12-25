@@ -8,7 +8,7 @@
     <Setter Property="Margin" Value="{x:Static local:UiLayout.SectionGapMargin}"/>
   </Style>
   <Style x:Key="OrfenSettingsCaptionStyle" TargetType="TextBlock" BasedOn="{StaticResource SectionTextStyle}">
-    <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+    <Setter Property="Foreground" Value="{StaticResource NeutralHeadingBrush}"/>
     <Setter Property="Margin" Value="0,0,0,10"/>
   </Style>
   <Style x:Key="OrfenSettingsHintStyle" TargetType="TextBlock" BasedOn="{StaticResource HintTextStyle}">

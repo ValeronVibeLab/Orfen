@@ -9,5 +9,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Orfen/Orfen.csproj" AdditionalProperties="OrfenEdition=Public;ExcludeLlamaRuntime=true" />
+    <None Update="ui-resource-inventory.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

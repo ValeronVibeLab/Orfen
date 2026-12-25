@@ -38,9 +38,15 @@ internal sealed class MonitoringWindow : Window
         b.Click+=(_,_)=>click();return b;
     }
     static StackPanel Stack()=>new(){Orientation=System.Windows.Controls.Orientation.Vertical};
-    static ScrollViewer Scroll(UIElement child)=>new(){Content=child,Style=S("OrfenScrollViewerStyle"),
-        Margin=UiLayout.AuxiliarySectionTopSpacing,VerticalScrollBarVisibility=ScrollBarVisibility.Visible,
-        HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+    readonly List<ScrollViewer> contentScrollers=[];
+    Grid? monitoringRoot,diagnosticLayout;
+    ScrollViewer Scroll(UIElement child)
+    {
+        var viewer=new ScrollViewer{Content=child,Style=S("OrfenScrollViewerStyle"),
+            Margin=UiLayout.AuxiliarySectionTopSpacing,VerticalScrollBarVisibility=ScrollBarVisibility.Visible,
+            HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+        contentScrollers.Add(viewer);return viewer;
+    }
     static Grid Pair()
     {
         var g=new Grid();g.ColumnDefinitions.Add(new ColumnDefinition());g.ColumnDefinitions.Add(new ColumnDefinition());return g;
@@ -53,9 +59,9 @@ internal sealed class MonitoringWindow : Window
             :new Thickness(UiLayout.AuxiliarySectionGap/2,0,0,UiLayout.AuxiliarySectionGap);
         g.Children.Add(e);
     }
-    Border Card(string title,UIElement body,TextBlock? heading=null,string? color=null)
+    Border Card(string title,UIElement body,TextBlock? heading=null)
     {
-        var p=Stack();var titleBlock=heading??Label(title,true);if(color!=null)titleBlock.Foreground=B(color);p.Children.Add(titleBlock);p.Children.Add(new Border{Height=UiLayout.SectionGap});p.Children.Add(body);
+        var p=Stack();var titleBlock=heading??Label(title,true);titleBlock.TextWrapping=TextWrapping.Wrap;titleBlock.ToolTip=title;p.Children.Add(titleBlock);p.Children.Add(new Border{Height=UiLayout.SectionGap});p.Children.Add(body);
         if(body is MonitorChart chart && chart.ShowSummary)p.Children.Add(chart.SummaryTable);
         return new Border{Style=(Style)Resources["MonitoringCard"],Child=p};
     }
@@ -109,6 +115,7 @@ internal sealed class MonitoringWindow : Window
     readonly CheckBox snapshots=new(){Content=L("Включить полные запросы и ответы","Include full requests and responses")};
     Button? raw;
     bool archive, binding;
+    bool hostedUpdates;
     IReadOnlyList<MonitoringArchiveItem> archiveItems=[];
     MonitoringArchiveItem? selected;
     MonitoringView? live;
@@ -142,30 +149,13 @@ internal sealed class MonitoringWindow : Window
         overviewFill=new TextBlock{Style=(Style)Resources["MonitoringMetricCaption"]};
         session=new MetricGroup(Resources,[],[L("Запросы","Requests"),L("Входные токены","Input tokens"),
             L("Выходные токены","Output tokens"),L("Операции инструментов","Tool operations")]);
-        // Category colors apply to labels; values and units retain their standard styles.
-        void Tint(MetricGroup group,params string?[] keys)
-        {
-            var labels=group.Children.Cast<UIElement>().SelectMany(child=>child switch
-            {
-                MetricRow row=>new[]{(TextBlock)row.Children[0]},
-                Grid grid=>grid.Children.OfType<MetricHeadline>().Select(h=>(TextBlock)h.Children[0]),
-                _=>Enumerable.Empty<TextBlock>()
-            }).ToArray();
-            for(int i=0;i<Math.Min(labels.Length,keys.Length);i++)
-                if(keys[i] is {} key)labels[i].Foreground=B(key);
-        }
-        const string cpuColor="MonitoringCpuBrush",ramColor="MonitoringRamBrush",contextColor="MonitoringContextBrush",
-            speedColor="MonitoringSpeedBrush",latencyColor="MonitoringLatencyBrush",kvColor="MonitoringKvReuseBrush";
-        Tint(perf,speedColor,latencyColor,speedColor,latencyColor);
-        Tint(resources,ramColor,cpuColor,ramColor,ramColor);
-        Tint(performanceExtra,ramColor,ramColor,ramColor,ramColor,ramColor);
-        Tint(timeDistribution,latencyColor,latencyColor,null);
-        Tint(kvStats,kvColor,kvColor);
-        overviewContext.Children[0].SetValue(TextBlock.ForegroundProperty,B(contextColor));
-        contextHeadline.Children[0].SetValue(TextBlock.ForegroundProperty,B(contextColor));
-        overviewReuse.Children[0].SetValue(TextBlock.ForegroundProperty,B(kvColor));
-        overviewReuseExcluding.Children[0].SetValue(TextBlock.ForegroundProperty,B(kvColor));
-        overviewProgress.Foreground=B(contextColor);contextFill.Foreground=B(contextColor);
+        perf.SetCategoryColors(["MonitoringSpeedBrush","MonitoringLatencyBrush"],[null,null]);
+        resources.SetCategoryColors(["MonitoringRamBrush"],["MonitoringCpuBrush",null,null]);
+        kvStats.SetCategoryColors(["MonitoringKvReuseBrush"],[null]);
+        overviewProgress.SetCategoryColor(B("MonitoringContextBrush"));
+        contextFill.SetCategoryColor(B("MonitoringContextBrush"));
+        overviewReuse.SetCategoryColor(B("MonitoringKvReuseBrush"));
+        // Labels and secondary numbers stay neutral; only the selected primary values and fills use category colors.
         requestMetrics=new MetricGroup(Resources,[],[L("Тип","Type"),L("Статус","Status"),L("Время","Timestamp"),
             L("Длительность","Duration"),"TTFT","Prefill","Decode","Input","Output","Cached","Processed"]);
         toolMetrics=new MetricGroup(Resources,[],[L("Инструмент","Tool"),L("Объект","Target"),L("Статус","Status"),
@@ -199,7 +189,7 @@ internal sealed class MonitoringWindow : Window
         Title=L("Мониторинг","Monitoring");Width=UiLayout.MonitoringWindowWidth;Height=UiLayout.MonitoringWindowHeight;
         MinWidth=UiLayout.MonitoringMinWidth;MinHeight=UiLayout.MonitoringMinHeight;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;
-        var root=new Grid{Margin=UiLayout.AuxiliaryContentPadding};Content=root;
+        var root=monitoringRoot=new Grid{Margin=UiLayout.AuxiliaryContentPadding};Content=root;
         foreach(var height in new[]{GridLength.Auto,GridLength.Auto,GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto})
             root.RowDefinitions.Add(new RowDefinition{Height=height});
         void Region(UIElement element,int index){Grid.SetRow(element,index);root.Children.Add(element);}
@@ -269,17 +259,17 @@ internal sealed class MonitoringWindow : Window
         DockPanel.SetDock(overviewFill,Dock.Right);fillLine.Children.Add(overviewFill);
         fillLine.Children.Add(overviewProgress);contextBody.Children.Add(fillLine);
         contextBody.Children.Add(overviewReuse);contextBody.Children.Add(overviewReuseExcluding);
-        var b=Pair();OverviewPlace(b,Card(L("Контекст","Context"),contextBody,color:contextColor),0);
+        var b=Pair();OverviewPlace(b,Card(L("Контекст","Context"),contextBody),0);
         OverviewPlace(b,Card("",session,sessionHeading),1);overview.Children.Add(b);
-        var graphs=Pair();OverviewPlace(graphs,Card(L("История CPU","CPU History"),cpu,color:cpuColor),0);
-        OverviewPlace(graphs,Card(L("История RAM","RAM History"),ram,color:ramColor),1);overview.Children.Add(graphs);
+        var graphs=Pair();OverviewPlace(graphs,Card(L("История CPU","CPU History"),cpu),0);
+        OverviewPlace(graphs,Card(L("История RAM","RAM History"),ram),1);overview.Children.Add(graphs);
         Tab(tabs,L("Обзор","Overview"),Scroll(overview));
         var performance=Stack();
-        void ChartRow(string l,MonitorChart x,string r,MonitorChart y,string leftColor,string rightColor)
-        {var g=Pair();Place(g,Card(l,x,color:leftColor),0);Place(g,Card(r,y,color:rightColor),1);performance.Children.Add(g);}
+        void ChartRow(string l,MonitorChart x,string r,MonitorChart y)
+        {var g=Pair();Place(g,Card(l,x),0);Place(g,Card(r,y),1);performance.Children.Add(g);}
         foreach(var chart in new[]{cpuDetail,ramDetail,speed,latency})chart.ShowSummary=true;
-        ChartRow("CPU",cpuDetail,"RAM",ramDetail,cpuColor,ramColor);
-        ChartRow(L("Скорость","Speed"),speed,L("Задержка","Latency"),latency,speedColor,latencyColor);
+        ChartRow("CPU",cpuDetail,"RAM",ramDetail);
+        ChartRow(L("Скорость","Speed"),speed,L("Задержка","Latency"),latency);
         var timingRow=Pair();
         Place(timingRow,Card(L("Время · последняя задача","Time · last task"),timeDistribution),0);
         Place(timingRow,Card(L("Дополнительные ресурсы","Additional resources"),performanceExtra),1);
@@ -289,17 +279,17 @@ internal sealed class MonitoringWindow : Window
         var contextFillLine=new DockPanel{Height=UiLayout.CompactButtonHeight};
         DockPanel.SetDock(contextFillText,Dock.Right);contextFillLine.Children.Add(contextFillText);
         contextFillLine.Children.Add(contextFill);fillBody.Children.Add(contextFillLine);
-        cp.Children.Add(Card(L("Заполнение · последнее измерение входа","Fill · last input measurement"),fillBody,color:contextColor));
+        cp.Children.Add(Card(L("Заполнение · последнее измерение входа","Fill · last input measurement"),fillBody));
         var stats=Pair();
         Place(stats,Card(L("Статистика токенов · последний запрос","Token statistics · last request"),tokenStats),0);
-        Place(stats,Card("KV reuse",kvStats,color:kvColor),1);cp.Children.Add(stats);
+        Place(stats,Card("KV reuse",kvStats),1);cp.Children.Add(stats);
         BuildCompositionRows();
         cp.Children.Add(Card(L("Состав контекста · символы JSON","Context composition · JSON characters"),composition));
         cp.Children.Add(Card(L("История запросов","Request history"),DiagnosticContent(history)));Tab(tabs,L("Контекст","Context"),Scroll(cp));
         Tab(diagnosticTabs,L("Запросы","Requests"),DiagnosticContent(reqTable));Tab(diagnosticTabs,L("Инструменты","Tools"),DiagnosticContent(toolTable));Tab(diagnosticTabs,L("События","Events"),DiagnosticContent(eventTable));
         foreach(var table in new[]{reqTable,toolTable,eventTable})table.SelectionChanged+=(_,_)=>{if(!updatingDiagnostics)Detail();};
         diagnosticTabs.SelectionChanged+=(_,e)=>{if(e.Source==diagnosticTabs&&!updatingDiagnostics)Detail();};
-        var diag=new Grid{Margin=UiLayout.AuxiliarySectionTopSpacing};
+        var diag=diagnosticLayout=new Grid{Margin=UiLayout.AuxiliarySectionTopSpacing};
         diag.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star),MinHeight=130});
         diag.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
         Border DiagnosticSurface(UIElement content)=>new(){Style=(Style)Resources["MonitoringCard"],Margin=new Thickness(0),Child=content};
@@ -319,8 +309,25 @@ internal sealed class MonitoringWindow : Window
         OrfenAuxiliaryTheme.Apply(this,true);
         if(Content is Border frame)frame.BorderThickness=new Thickness(0);
         timer.Tick+=(_,_)=>{if(!archive)Render();};
-        Loaded+=(_,_)=>{WindowPlacementSettings.FitWindowToMonitor(this,1,1);Refresh();timer.Start();};Closed+=(_,_)=>timer.Stop();
+        Loaded+=(_,_)=>{WindowPlacementSettings.FitWindowToMonitor(this,1,1);StartHostedUpdates();};Closed+=(_,_)=>StopHostedUpdates();
     }
+    internal UIElement DetachHostedContent()
+    {
+        var body=OrfenAuxiliaryTheme.DetachHostedBody(this);
+        // The modal layout used an outer inset plus another margin on each tab
+        // scroller. In the chat host those margins compound with the chat inset.
+        if(monitoringRoot!=null)monitoringRoot.Margin=new Thickness(0);
+        foreach(var viewer in contentScrollers)viewer.Margin=new Thickness(0);
+        if(diagnosticLayout!=null)diagnosticLayout.Margin=new Thickness(0);
+        var hosted=new Border{Background=Background,ClipToBounds=true,Child=body};
+        System.Windows.Documents.TextElement.SetForeground(hosted,Foreground);
+        if(FontFamily!=null)System.Windows.Documents.TextElement.SetFontFamily(hosted,FontFamily);
+        hosted.Resources.MergedDictionaries.Add(Resources);
+        return hosted;
+    }
+    internal void StartHostedUpdates(){hostedUpdates=true;Refresh();timer.Start();}
+    internal void StopHostedUpdates(){hostedUpdates=false;timer.Stop();}
+    Window DialogOwner=>Window.GetWindow(tabs)??this;
     sealed record ContextRow(string Number,string Input,string Cached,string Processed,string Output,string Reuse);
     static DataGrid ContextTable()
     {
@@ -343,8 +350,9 @@ internal sealed class MonitoringWindow : Window
             var label=Label(name);label.Width=160;label.TextTrimming=TextTrimming.CharacterEllipsis;label.ToolTip=name;
             line.Children.Add(label);
             var count=Label("—");count.Width=UiLayout.MetricValueWidth;count.TextAlignment=TextAlignment.Right;
+            count.Foreground=B("NeutralSecondaryBrush");
             DockPanel.SetDock(count,Dock.Right);line.Children.Add(count);
-            var bar=new MetricProgress(Resources){VerticalAlignment=VerticalAlignment.Center};
+            var bar=new MetricProgress(Resources){VerticalAlignment=VerticalAlignment.Center,Foreground=B("MonitoringContextBrush")};
             line.Children.Add(bar);composition.Children.Add(line);compositionRows.Add((count,bar));
         }
     }
@@ -395,9 +403,9 @@ internal sealed class MonitoringWindow : Window
         {
             string key=(value as string) switch
             {
-                "OK" or "Success" or "Succeeded" or "Completed"=>"SuccessBrush",
-                "Error" or "Ошибка" or "Failed" or "TestsFailed" or "InvalidArguments"=>"DialogError",
-                "Blocked" or "Denied" or "Cancelled" or "NotFound" or "Warning"=>"DialogWarning",
+                "OK" or "Success" or "Succeeded" or "Completed"=>"StatusSuccessBrush",
+                "Error" or "Ошибка" or "Failed" or "TestsFailed" or "InvalidArguments"=>"StatusErrorBrush",
+                "Blocked" or "Denied" or "NotFound" or "Warning"=>"StatusWarningBrush",
                 _=>"TextBrushC8C8C8"
             };
             return B(key);
@@ -465,21 +473,30 @@ internal sealed class MonitoringWindow : Window
     async void Refresh()
     {
         if(!archive){Render();return;}
+        var dispatcher=Dispatcher;
         try
         {
             var data=await MonitoringData.ArchiveAsync();
-            if(!archive||!IsLoaded)return;
-            var titles=await Task.Run(ReadChatTitles);
-            if(!archive||!IsLoaded)return;
-            var chatId=(chats.SelectedItem as Choice)?.Id;
-            var taskId=(tasks.SelectedItem as Choice)?.Id;
-            var requestId=(requests.SelectedItem as Choice)?.Id;
-            archiveItems=data;binding=true;
-            archiveNotice.Visibility=data.Count==0?Visibility.Visible:Visibility.Collapsed;
-            chats.ItemsSource=data.Select(x=>x.ChatId).Distinct().Select(id=>new Choice(id,ChatName(id,titles))).ToArray();
-            SelectChoice(chats,chatId);binding=false;BindTasks(taskId,requestId);
+            var titles=await Task.Run(ReadChatTitles).ConfigureAwait(false);
+            if(dispatcher.HasShutdownStarted||dispatcher.HasShutdownFinished)return;
+            await dispatcher.InvokeAsync(() =>
+            {
+                if(!archive||!hostedUpdates&&!IsLoaded)return;
+                var chatId=(chats.SelectedItem as Choice)?.Id;
+                var taskId=(tasks.SelectedItem as Choice)?.Id;
+                var requestId=(requests.SelectedItem as Choice)?.Id;
+                archiveItems=data;binding=true;
+                archiveNotice.Visibility=data.Count==0?Visibility.Visible:Visibility.Collapsed;
+                chats.ItemsSource=data.Select(x=>x.ChatId).Distinct().Select(id=>new Choice(id,ChatName(id,titles))).ToArray();
+                SelectChoice(chats,chatId);binding=false;BindTasks(taskId,requestId);
+            });
         }
-        catch(Exception e){identity.Text=e.Message;}
+        catch(Exception e)
+        {
+            if(dispatcher.HasShutdownStarted||dispatcher.HasShutdownFinished)return;
+            if(dispatcher.CheckAccess())identity.Text=e.Message;
+            else await dispatcher.InvokeAsync(()=>identity.Text=e.Message);
+        }
     }
     static Dictionary<Guid,string> ReadChatTitles()
     {
@@ -547,8 +564,7 @@ internal sealed class MonitoringWindow : Window
             report?.RepeatedOperations??0,report?.InputSum,report?.OutputSum):live?.Session??new(0,0,0,0,0,null,null);
         var sec=MonitoringData.Sections(model,live?.State??MonitoringState.Unloaded,res,totals,report,request,archive?null:live?.CurrentOrLastAgentTask);
         identity.Text=ModelCaption(model,sec.Overview.State,archive);
-        identity.Foreground=B(!archive&&sec.Overview.State==MonitoringState.Ready?"SuccessBrush":
-            !archive&&sec.Overview.State==MonitoringState.Loading?"DialogWarning":"TextBrushC8C8C8");
+        identity.Foreground=B("NeutralHeadingBrush");
         export.IsEnabled=report!=null;
         perf.Set([MonitoringNumbers.Read(sec.Performance.DecodeTokensPerSecond,"tok/s",2),
                   MonitoringNumbers.Read(sec.Performance.TimeToFirstTokenMs,"ms")],
@@ -559,6 +575,8 @@ internal sealed class MonitoringWindow : Window
         overviewContext.Set(MonitoringNumbers.Ratio(sec.Context.Input,sec.Context.Window));
         overviewProgress.Set(sec.Context.FillPercent);
         overviewFill.Text=Q(sec.Context.FillPercent,"%");
+        overviewFill.Foreground=sec.Context.FillPercent.Value is double overviewPercent&&double.IsFinite(overviewPercent)
+            ?B("MonitoringContextBrush"):B("NeutralSecondaryBrush");
         overviewReuse.Set(MonitoringNumbers.Read(sec.Context.CacheReusePercent,"%",2));
         overviewReuseExcluding.Set(MonitoringNumbers.Read(report?.CacheRate(true),"%",2));
         sessionHeading.Text=archive?L("Выбранная задача","Selected task"):L("Сессия модели","Model session");
@@ -574,6 +592,8 @@ internal sealed class MonitoringWindow : Window
         contextHeadline.Set(new((estimatedInput?"≈ ":"")+MonitoringNumbers.Number(displayedInput,0)+" / "+MonitoringNumbers.Number(measured?.Metric.Window,0)));
         contextFill.Set(measured?.ContextFillPercent??Measurement.Reported(null));
         contextFillText.Text=Q(measured?.ContextFillPercent??Measurement.Reported(null),"%");
+        contextFillText.Foreground=measured?.ContextFillPercent.Value is double contextPercent&&double.IsFinite(contextPercent)
+            ?B("MonitoringContextBrush"):B("NeutralSecondaryBrush");
         var budget=report?.Status is "context-limit" or "generation-limit"?report.Budget:request?.Budget;
         string source=budget?.WindowSource switch
         {
@@ -616,8 +636,8 @@ internal sealed class MonitoringWindow : Window
         cpu.SetTime("%",100,null,cp);ram.SetTime("GiB",capacity,ramNote,rp);
         cpuDetail.SetTime("%",100,null,cp);ramDetail.SetTime("GiB",capacity,ramNote,rp);
         MonitorChart.Series Req(string name,string color,Func<MonitoringRequest,double?> fn)=>new(name,color,list.Select(r=>(r.Metric.Start,fn(r))).ToArray());
-        speed.SetRequests("tok/s",Req("Prefill",MonitorChart.Colors.Prefill,r=>r.PrefillTokensPerSecond.Value),Req("Decode",MonitorChart.Colors.Decode,r=>r.DecodeTokensPerSecond.Value));
-        latency.SetRequests("ms",Req("TTFT",MonitorChart.Colors.Ttft,r=>r.TimeToFirstTokenMs.Value),Req("HTTP",MonitorChart.Colors.Http,r=>r.Metric.HttpMs));
+        speed.SetRequests("tok/s",Req("Prefill",MonitorChart.Colors.Speed,r=>r.PrefillTokensPerSecond.Value),Req("Decode",MonitorChart.Colors.Speed,r=>r.DecodeTokensPerSecond.Value));
+        latency.SetRequests("ms",Req("TTFT",MonitorChart.Colors.Latency,r=>r.TimeToFirstTokenMs.Value),Req("HTTP",MonitorChart.Colors.Latency,r=>r.Metric.HttpMs));
         composition.Children.Clear();
         if(sec.Context.Composition is {} comp)
         {
@@ -717,7 +737,7 @@ internal sealed class MonitoringWindow : Window
             bodies.Items.Add(new TabItem{Header=name=="request.json"?L("Запрос","Request"):L("Ответ","Response"),Style=(Style)Resources["MonitoringCompactTabStyle"],
                 Content=new TextBox{Text=body,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,AcceptsReturn=true,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}});
         }
-        var w=new Window{Title=L("Запрос и ответ","Request and response"),Owner=this,Width=850,Height=600,Content=bodies,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+        var w=new Window{Title=L("Запрос и ответ","Request and response"),Owner=DialogOwner,Width=850,Height=600,Content=bodies,WindowStartupLocation=WindowStartupLocation.CenterOwner};
         OrfenAuxiliaryTheme.Apply(w,true);w.Show();
     }
     void Export()
@@ -727,8 +747,8 @@ internal sealed class MonitoringWindow : Window
         if(include&&!OrfenDialog.Confirm(this,Title,L("Полные запросы и ответы","Full requests and responses"),
             L("Экспорт может содержать конфиденциальные данные. Продолжить?","Export may contain sensitive data. Continue?")))return;
         var dialog=new SaveFileDialog{Filter="Markdown + JSON|*.md",FileName="Orfen-"+m.TaskId.ToString("N")};
-        if(dialog.ShowDialog(this)!=true)return;
+        if(dialog.ShowDialog(DialogOwner)!=true)return;
         try{MonitoringExport.Save(m,dialog.FileName,include);}
-        catch(Exception e){OrfenDialog.Show(this,Title,L("Ошибка экспорта","Export failed"),e.Message,OrfenDialogKind.Error);}
+        catch(Exception e){OrfenDialog.Show(DialogOwner,Title,L("Ошибка экспорта","Export failed"),e.Message,OrfenDialogKind.Error);}
     }
 }

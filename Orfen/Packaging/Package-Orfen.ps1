@@ -33,6 +33,12 @@ try {
     if(!(Test-OrfenWithinPath $check ([IO.Path]::GetTempPath()))){throw 'Invalid archive check path.'}
     Remove-Item -LiteralPath $check -Recurse -Force
 }
+$duplicate=Find-OrfenDuplicateArchive $archive
+if($duplicate){
+    Remove-Item -LiteralPath $archive -Force -ErrorAction Stop
+    Write-Host "Identical validated archive already exists: $duplicate"
+    return
+}
 "$((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()) *$([IO.Path]::GetFileName($archive))" |
     Set-Content -LiteralPath "$archive.sha256" -Encoding ascii
 Write-Host "Local archive validated: $archive"

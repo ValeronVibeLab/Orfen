@@ -46,22 +46,41 @@ internal sealed record MonitoringSections(OverviewSection Overview, PerformanceS
 internal static class MonitoringData
 {
     static readonly object gate = new();
-    static Guid? session;
-    static DateTimeOffset? started;
-    static MonitoringModel? model;
-    static MonitoringState state;
-    static Func<AgentResourceSample>? sample;
-    static readonly Queue<ResourcePoint> history = new();
-    static readonly Dictionary<Guid, TaskMetrics> active = new();
-    static readonly HashSet<Guid> completed = new();
-    static readonly Queue<Guid> completedOrder = new();
-    static TaskMetrics? last, lastAgent;
-    static MonitoringTotals totals = Empty();
-    static (DateTimeOffset Time, TimeSpan Cpu, TimeSpan? ModelCpu, ulong Idle, ulong Total)? previous;
+    sealed class SessionState
+    {
+        internal Guid? Id;
+        internal DateTimeOffset? Started;
+        internal MonitoringModel? Model;
+        internal MonitoringState State;
+        internal Func<AgentResourceSample>? Sample;
+        internal readonly Queue<ResourcePoint> History=new();
+        internal readonly Dictionary<Guid,TaskMetrics> Active=new();
+        internal readonly HashSet<Guid> Completed=new();
+        internal readonly Queue<Guid> CompletedOrder=new();
+        internal TaskMetrics? Last,LastAgent;
+        internal MonitoringTotals Totals=Empty();
+        internal (DateTimeOffset Time,TimeSpan Cpu,TimeSpan? ModelCpu,ulong Idle,ulong Total)? Previous;
+    }
+    static readonly Dictionary<Guid,SessionState> sessions=new();
+    static SessionState current=new();
+    static Guid? session=>current.Id;
+    static DateTimeOffset? started=>current.Started;
+    static MonitoringModel? model=>current.Model;
+    static MonitoringState state {get=>current.State;set=>current.State=value;}
+    static Func<AgentResourceSample>? sample=>current.Sample;
+    static Queue<ResourcePoint> history=>current.History;
+    static Dictionary<Guid,TaskMetrics> active=>current.Active;
+    static HashSet<Guid> completed=>current.Completed;
+    static Queue<Guid> completedOrder=>current.CompletedOrder;
+    static TaskMetrics? last {get=>current.Last;set=>current.Last=value;}
+    static TaskMetrics? lastAgent {get=>current.LastAgent;set=>current.LastAgent=value;}
+    static MonitoringTotals totals {get=>current.Totals;set=>current.Totals=value;}
+    static (DateTimeOffset Time,TimeSpan Cpu,TimeSpan? ModelCpu,ulong Idle,ulong Total)? previous
+        {get=>current.Previous;set=>current.Previous=value;}
     const int HistoryLimit = 120, CompletedLimit = 4096;
     static MonitoringTotals Empty() => new(0, 0, 0, 0, 0, null, null);
 
-    internal static Guid Loading(string source, string name, Func<AgentResourceSample> sampler)
+    internal static Guid Loading(string source, string name, Func<AgentResourceSample> sampler,bool activate=true)
     {
         long? bytes = null;
         if (source == "llama-server")
@@ -69,24 +88,30 @@ internal static class MonitoringData
         var identity = ModelIdentity.FromPath(source == "OpenAI API" ? "openai:" + name : name);
         lock (gate)
         {
-            session = Guid.NewGuid(); started = DateTimeOffset.UtcNow;
-            model = new(source, identity.Name, identity.Size, identity.Quantization, bytes);
-            state = MonitoringState.Loading; sample = sampler;
-            active.Clear(); completed.Clear(); completedOrder.Clear(); history.Clear();
-            previous = null; last = lastAgent = null; totals = Empty();
-            return session.Value;
+            var id=Guid.NewGuid();
+            var created=new SessionState{Id=id,Started=DateTimeOffset.UtcNow,Model=new(source,identity.Name,identity.Size,identity.Quantization,bytes),
+                State=MonitoringState.Loading,Sample=sampler};
+            sessions[id]=created;
+            if(activate)current=created;
+            return id;
         }
     }
 
-    internal static void Ready(Guid id) { lock (gate) if (session == id) state = MonitoringState.Ready; }
-    internal static void Unloaded(Guid? id = null)
+    internal static void Activate(Guid? id)
     {
-        lock (gate)
+        lock(gate)current=id is Guid key&&sessions.TryGetValue(key,out var found)?found:new();
+    }
+    internal static void Ready(Guid id) { lock(gate)if(sessions.TryGetValue(id,out var found))found.State=MonitoringState.Ready; }
+    internal static void Unloaded(Guid? id=null)
+    {
+        lock(gate)
         {
-            if (id.HasValue && session != id) return;
-            session = null; started = null; model = null; sample = null;
-            state = MonitoringState.Unloaded; active.Clear(); completed.Clear(); completedOrder.Clear();
-            history.Clear(); previous = null; last = lastAgent = null; totals = Empty();
+            if(id is Guid key)
+            {
+                sessions.Remove(key);
+                if(current.Id==key)current=new();
+            }
+            else {sessions.Clear();current=new();}
         }
     }
     internal static (Guid? Id, MonitoringModel? Model) Binding()
@@ -116,38 +141,38 @@ internal static class MonitoringData
 
     internal static void Observe(Guid? id, TaskMetrics task, bool finished)
     {
-        lock (gate)
+        lock(gate)
         {
-            if (id == null || session != id || completed.Contains(task.TaskId)) return;
-            last = task;
-            if (task.Configuration != null) lastAgent = task;
-            if (finished)
+            if(id is not Guid key||!sessions.TryGetValue(key,out var sessionState)||sessionState.Completed.Contains(task.TaskId))return;
+            sessionState.Last=task;
+            if(task.Configuration!=null)sessionState.LastAgent=task;
+            if(finished)
             {
-                active.Remove(task.TaskId);
-                totals = Add(totals, task);
-                completed.Add(task.TaskId); completedOrder.Enqueue(task.TaskId);
-                if (completedOrder.Count > CompletedLimit) completed.Remove(completedOrder.Dequeue());
+                sessionState.Active.Remove(task.TaskId);
+                sessionState.Totals=Add(sessionState.Totals,task);
+                sessionState.Completed.Add(task.TaskId);sessionState.CompletedOrder.Enqueue(task.TaskId);
+                if(sessionState.CompletedOrder.Count>CompletedLimit)sessionState.Completed.Remove(sessionState.CompletedOrder.Dequeue());
             }
             else
             {
-                active[task.TaskId] = task;
-                // The application normally runs one task at a time.
-                if (active.Count > 32) active.Remove(active.Keys.First());
+                sessionState.Active[task.TaskId]=task;
+                if(sessionState.Active.Count>32)sessionState.Active.Remove(sessionState.Active.Keys.First());
             }
-            state = active.Count == 0 ? MonitoringState.Ready :
-                active.Values.Any(t => t.Configuration != null) ? MonitoringState.AgentTask : MonitoringState.Generating;
+            sessionState.State=sessionState.Active.Count==0?MonitoringState.Ready:
+                sessionState.Active.Values.Any(t=>t.Configuration!=null)?MonitoringState.AgentTask:MonitoringState.Generating;
         }
     }
 
     internal static void RecordResource(Guid? id, ResourcePoint point)
     {
-        lock (gate)
+        lock(gate)
         {
-            if (id == null || session != id) return;
-            if (history.Count != 0 && point.Time <= history.Last().Time) return;
-            history.Enqueue(point);
-            if (history.Count > HistoryLimit) history.Dequeue();
-            previous = null;
+            if(id is not Guid key||!sessions.TryGetValue(key,out var sessionState))return;
+            var queue=sessionState.History;
+            if(queue.Count!=0&&point.Time<=queue.Last().Time)return;
+            queue.Enqueue(point);
+            if(queue.Count>HistoryLimit)queue.Dequeue();
+            sessionState.Previous=null;
         }
     }
 

@@ -10,13 +10,36 @@ namespace Orfen;
 
 public sealed class HybridModelEngine
 {
-    readonly LlamaServer local; readonly OpenAiApiEngine cloud=new(); bool useCloud;
+    readonly LlamaServer local; readonly OpenAiApiEngine cloud=new();
+    string selectedTransport=ModelSourceKind.LocalGguf;
+    bool useCloud=>selectedTransport==ModelSourceKind.OpenAiApi;
+    internal void SelectTransport(string source)
+    {
+        var next=ModelSourceKind.Normalize(source);
+        if(next==selectedTransport)return;
+        selectedTransport=next;
+        MonitoringData.Activate(useCloud?cloudSession:localSession);
+    }
     public event EventHandler<string>? StatusChanged;
     public HybridModelEngine():this(null){}
     public HybridModelEngine(string? runtimeDirectory){local=new LlamaServer(runtimeDirectory);local.StatusChanged+=(s,e)=>StatusChanged?.Invoke(this,e);cloud.StatusChanged+=(s,e)=>StatusChanged?.Invoke(this,e);}
+    internal HybridModelEngine(string? runtimeDirectory,HttpClient cloudClient):this(runtimeDirectory)
+    {cloud=new OpenAiApiEngine(cloudClient);cloud.StatusChanged+=(s,e)=>StatusChanged?.Invoke(this,e);}
     internal AgentResourceSample ResourceSample()=>useCloud?AgentResourceSample.Capture(null):local.ResourceSample();
-    internal void UseDiagnosticClient(HttpClient client,int contextSize=131072)=>local.UseDiagnosticClient(client,contextSize);
-    public ThinkingSupport ThinkingSupport=>useCloud?ThinkingSupport.Unknown:local.ThinkingSupport; public bool SupportsThinking=>ThinkingSupport==ThinkingSupport.Supported; public bool SupportsSystemRole=>useCloud||local.SupportsSystemRole; public bool SupportsTools=>useCloud||local.SupportsTools; public int ContextSize=>useCloud?cloud.ContextSize:local.ContextSize; public bool IsCloud=>useCloud; internal string ProviderName=>useCloud?"OpenAI API":"llama-server"; internal string? CloudReasoningEffort=>cloud.ReasoningEffort; internal void SetCloudReasoningEffort(string? effort)=>cloud.SetReasoningEffort(effort);
+    internal void UseDiagnosticClient(HttpClient client,int contextSize=131072,string? model=null)
+    {
+        local.UseDiagnosticClient(client,contextSize);
+        if(model!=null)
+        {
+            localName=model;
+            localSession=MonitoringData.Loading("llama-server",model,local.ResourceSample,activate:!useCloud);
+            MonitoringData.Ready(localSession.Value);
+        }
+    }
+    public ThinkingSupport ThinkingSupport=>useCloud?ThinkingSupport.Unknown:local.ThinkingSupport; public bool SupportsThinking=>ThinkingSupport==ThinkingSupport.Supported; public bool SupportsSystemRole=>useCloud||local.SupportsSystemRole; public bool SupportsTools=>useCloud||local.SupportsTools; public int ContextSize=>useCloud?cloud.ContextSize:local.ContextSize; public bool IsCloud=>useCloud; internal string ProviderName=>useCloud?"OpenAI API":"llama-server";
+    internal string? ActiveModelKey=>useCloud
+        ?(cloudName==null?null:ModelIdentity.FromPath("openai:"+cloudName).Key)
+        :(localName==null?null:ModelIdentity.FromPath(localName).Key); internal string? CloudReasoningEffort=>cloud.ReasoningEffort; internal void SetCloudReasoningEffort(string? effort)=>cloud.SetReasoningEffort(effort);
     internal void SetCloudMaxTokens(int value)=>cloud.MaxTokens=Math.Max(0,value);
     internal int MinimumOutput=>LaboratoryGenerationBudget.Minimum(useCloud?cloud.MaxTokens:local.ActiveMaxTokens);
     internal ModelProfile? ActiveLocalProfile=>useCloud?null:local.ActiveProfile;
@@ -25,35 +48,85 @@ public sealed class HybridModelEngine
     public async Task<string?> TryAttachExistingAsync()
     {
         var path=await local.TryAttachExistingAsync();
-        if(path!=null){useCloud=false;localContextSource=null;var id=MonitoringData.Loading("llama-server",path,ResourceSample);MonitoringData.Ready(id);}
+        if(path!=null)
+        {
+            localContextSource=null;localName=path;
+            var id=MonitoringData.Loading("llama-server",path,local.ResourceSample,activate:!useCloud);localSession=id;MonitoringData.Ready(id);
+        }
         return path;
     }
-    public async Task StartAsync(string model,ModelProfile? profile=null)
+    public Task StartAsync(string model,ModelProfile? profile=null)
     {
-        useCloud=false;localContextSource=null;var id=MonitoringData.Loading("llama-server",model,ResourceSample);
-        try{await local.StartAsync(model,profile);MonitoringData.Ready(id);}catch{MonitoringData.Unloaded(id);throw;}
+        SelectTransport(ModelSourceKind.LocalGguf);
+        return ConnectLocalAsync(model,profile);
     }
-    public async Task StartOpenAiAsync(string model,string? effort=null)
+    public Task StartOpenAiAsync(string model,string? effort=null)
     {
-        useCloud=true;var id=MonitoringData.Loading("OpenAI API",model,ResourceSample);
-        try{await cloud.StartAsync(model,effort);MonitoringData.Ready(id);}catch{MonitoringData.Unloaded(id);throw;}
+        SelectTransport(ModelSourceKind.OpenAiApi);
+        return ConnectCloudAsync(model,effort);
     }
-    public async Task StopAsync()
+    Guid? localSession,cloudSession;
+    string? localName,cloudName;
+    internal async Task ConnectLocalAsync(string model,ModelProfile? profile=null)
     {
-        MonitoringData.Unloaded();
-        if(useCloud)await cloud.StopAsync();else await local.StopAsync();
-    } public void UpdateGenerationSettings(ModelProfile profile){if(!useCloud)local.UpdateGenerationSettings(profile);}
+        localContextSource=null;
+        Guid? id=MonitoringData.Loading("llama-server",model,local.ResourceSample,activate:!useCloud);
+        try
+        {
+            await local.StartAsync(model,profile);localName=model;localSession=id;
+            if(id is Guid active)MonitoringData.Ready(active);
+        }
+        catch { if(id is Guid failed)MonitoringData.Unloaded(failed);throw; }
+    }
+    internal async Task ConnectCloudAsync(string model,string? effort=null)
+    {
+        Guid? id=MonitoringData.Loading("OpenAI API",model,()=>AgentResourceSample.Capture(null),activate:useCloud);
+        try
+        {
+            await cloud.StartAsync(model,effort);cloudName=model;cloudSession=id;
+            if(id is Guid active)MonitoringData.Ready(active);
+        }
+        catch { if(id is Guid failed)MonitoringData.Unloaded(failed);throw; }
+    }
+    internal async Task DisconnectLocalAsync()
+    {
+        try { await local.StopAsync(); }
+        finally { if(localSession is Guid id)MonitoringData.Unloaded(id);localSession=null;localName=null; }
+    }
+    internal async Task DisconnectCloudAsync()
+    {
+        try { await cloud.StopAsync(); }
+        finally { if(cloudSession is Guid id)MonitoringData.Unloaded(id);cloudSession=null;cloudName=null; }
+    }
+    public Task StopAsync()=>useCloud?DisconnectCloudAsync():DisconnectLocalAsync();
+    internal async Task StopAllAsync()
+    {
+        try { await DisconnectCloudAsync(); }
+        finally { await DisconnectLocalAsync(); MonitoringData.Unloaded(); }
+    }
+    internal void UpdateLocalGenerationSettings(ModelProfile profile)=>local.UpdateGenerationSettings(profile);
+    public void UpdateGenerationSettings(ModelProfile profile){if(!useCloud)local.UpdateGenerationSettings(profile);}
     internal int ApiWorkingContextLimit {get;set;}=8192;
     internal int GgufWorkingContextLimit {get;set;}=32768;
     internal int WorkingContextLimit=>Math.Max(1,useCloud?ApiWorkingContextLimit:GgufWorkingContextLimit);
-    long? workingTokens;
-    int? excludedWorkingBlocks;
+    sealed class ContextState
+    {
+        internal long? WorkingTokens,HistoryTokens;
+        internal int? ExcludedWorking,ExcludedHistory,ExcludedChat;
+        internal string CountMethod="unknown";
+        internal string? ReductionReason;
+        internal IReadOnlyList<ChatMessage>? SelectedChat;
+    }
+    readonly ContextState localState=new(),cloudState=new();
+    ContextState Context=>useCloud?cloudState:localState;
+    long? workingTokens {get=>Context.WorkingTokens;set=>Context.WorkingTokens=value;}
+    int? excludedWorkingBlocks {get=>Context.ExcludedWorking;set=>Context.ExcludedWorking=value;}
     internal long? LastWorkingTokens=>workingTokens;
     internal int? ExcludedWorkingBlocks=>excludedWorkingBlocks;
     internal void WorkingStatistics(long tokens,int excluded){workingTokens=tokens;excludedWorkingBlocks=excluded;if(tokens==0)WorkingCountMethod="empty";}
     internal void ResetWorkingStatistics(){workingTokens=null;excludedWorkingBlocks=null;}
-    internal string WorkingCountMethod {get;private set;}="unknown";
-    internal string? WorkingReductionReason {get;private set;}
+    internal string WorkingCountMethod {get=>Context.CountMethod;private set=>Context.CountMethod=value;}
+    internal string? WorkingReductionReason {get=>Context.ReductionReason;private set=>Context.ReductionReason=value;}
     internal async Task<long> CountAgentWorkingAsync(IReadOnlyList<object> items,IReadOnlyList<object> prefix,IReadOnlyList<object> tools,CancellationToken token)
     {
         if(!useCloud)
@@ -84,12 +157,12 @@ public sealed class HybridModelEngine
     internal bool LocalFullHistory {get;set;}
     internal int HistoryTokenLimit {get;set;}=8192;
     internal int? EffectiveHistoryLimit=>!useCloud&&LocalFullHistory?null:Math.Max(1,HistoryTokenLimit);
-    internal long? IncludedHistoryTokens {get;private set;}
-    internal int? ExcludedHistory {get;private set;}
+    internal long? IncludedHistoryTokens {get=>Context.HistoryTokens;private set=>Context.HistoryTokens=value;}
+    internal int? ExcludedHistory {get=>Context.ExcludedHistory;private set=>Context.ExcludedHistory=value;}
     internal void HistoryStatistics(long tokens,int excluded){IncludedHistoryTokens=tokens;ExcludedHistory=excluded;}
     internal void ResetHistoryStatistics(){IncludedHistoryTokens=null;ExcludedHistory=null;}
-    IReadOnlyList<ChatMessage>? selectedChat;
-    int? excludedChat;
+    IReadOnlyList<ChatMessage>? selectedChat {get=>Context.SelectedChat;set=>Context.SelectedChat=value;}
+    int? excludedChat {get=>Context.ExcludedChat;set=>Context.ExcludedChat=value;}
     string? localContextSource;
     internal void MarkContextFallback()=>localContextSource="gguf_fallback";
     internal string WindowSource=>useCloud?(cloud.Capabilities.IsConfirmed?"openai_catalog":"orfen_estimate"):
@@ -101,11 +174,11 @@ public sealed class HybridModelEngine
             WorkingContextLimit=workingTokens.HasValue?WorkingContextLimit:null,WorkingContextTokens=workingTokens,
             ExcludedWorkingBlocks=excludedWorkingBlocks,WorkingCountMethod=WorkingCountMethod,
             WorkingReductionReason=WorkingReductionReason});
-    public async Task<IReadOnlyList<ChatMessage>> BuildContextAsync(IReadOnlyList<ChatMessage> m,bool h,string c,string i,CancellationToken t)
+    public async Task<IReadOnlyList<ChatMessage>> BuildContextAsync(IReadOnlyList<ChatMessage> m,bool h,string c,string i,CancellationToken t,string? participantInstructions=null)
     {
         IncludedHistoryTokens=null;ExcludedHistory=null;ResetWorkingStatistics();
-        var selected=useCloud?await cloud.BuildContextAsync(m,h,c,i,t,EffectiveHistoryLimit,HistoryStatistics):
-            await local.BuildContextAsync(m,h,c,i,t,EffectiveHistoryLimit,HistoryStatistics);
+        var selected=useCloud?await cloud.BuildContextAsync(m,h,c,i,t,EffectiveHistoryLimit,HistoryStatistics,participantInstructions):
+            await local.BuildContextAsync(m,h,c,i,t,EffectiveHistoryLimit,HistoryStatistics,participantInstructions);
         var included=new HashSet<ChatMessage>(selected,ReferenceEqualityComparer.Instance);
         excludedChat=m.Count(x=>x.role is not ("system" or "activity")&&!included.Contains(x));
         selectedChat=selected;
@@ -115,11 +188,18 @@ public sealed class HybridModelEngine
     {
         var clock=System.Diagnostics.Stopwatch.StartNew();
         var at=DateTimeOffset.UtcNow;
+        var previousLogModel=LiveApplicationEvents.Model.Value;
+        LiveApplicationEvents.Model.Value=useCloud?cloudName:localName==null?null:Path.GetFileName(localName);
+        var output=new StringBuilder();
+        var liveText=new LiveApplicationEvents.TextStream("Response");
+        LiveApplicationEvents.Data("Request",new{transport=ProviderName,thinking,context_window=ContextSize,reasoning_effort=useCloud?cloud.ReasoningEffort:null,max_tokens=useCloud?cloud.MaxTokens:local.ActiveMaxTokens,messages=m});
         try
         {
             int? excluded=ReferenceEquals(m,selectedChat)?excludedChat:null;
             Budget(null,excluded);
-            var result=useCloud?await cloud.ChatAsync(m,content,t):await local.ChatAsync(m,thinking,content,state,t);
+            void Receive(string text){output.Append(text);liveText.Append(text);content(text);}
+            var result=useCloud?await cloud.ChatAsync(m,Receive,t,state):await local.ChatAsync(m,thinking,Receive,state,t);
+            LiveApplicationEvents.Data("Usage",new{result.FinishReason,result.PromptTokens,result.CompletionTokens,result.Timing,elapsed_ms=clock.Elapsed.TotalMilliseconds});
             TaskMonitor.Current?.SetPreparedInput(result.PreparedInput);
             if(result.PreparedInput is { } input)
                 Budget(LaboratoryGenerationBudget.Output(ContextSize,input.Count,useCloud?LaboratoryGenerationBudget.CloudReserve:LaboratoryGenerationBudget.LocalChatReserve,
@@ -129,29 +209,45 @@ public sealed class HybridModelEngine
         }
         catch(Exception error)
         {
+            LiveApplicationEvents.Add(error is OperationCanceledException?"Cancelled":"Error",error.GetType().Name+": "+error.Message,"ERROR");
             if(error is LaboratoryContextLimitException)TaskMonitor.Current?.StopBudget("context-limit");
             TaskMonitor.Current?.Model(new(Guid.NewGuid(),"chat",0,at,clock.Elapsed.TotalMilliseconds,
                 ContextSize,null,null,null,error is OperationCanceledException?"Cancelled":error.GetType().Name));
             throw;
         }
+        finally{liveText.Flush();LiveApplicationEvents.Model.Value=previousLogModel;}
     }
     internal async Task<ToolChatResult> ToolChatAsync(IReadOnlyList<object> m,IReadOnlyList<object> tools,bool required,CancellationToken t,int? max=null,ContextSnapshot? snapshot=null)
     {
+        var previousLogModel=LiveApplicationEvents.Model.Value;
+        LiveApplicationEvents.Model.Value=useCloud?cloudName:localName==null?null:Path.GetFileName(localName);
+        LiveApplicationEvents.Data("Request",new{transport=ProviderName,context_window=ContextSize,reasoning_effort=useCloud?cloud.ReasoningEffort:null,messages=m,tools,required,max});
         var monitor=TaskMonitor.Current;
         if(monitor?.PreparedInput is { } prepared)snapshot?.PreparedInput(prepared);
         if(monitor?.Budget is { } budget)snapshot?.Budget(budget);
-        if(monitor==null)return useCloud?await cloud.ToolChatAsync(m,tools,required,t,max,snapshot):await local.ToolChatAsync(m,tools,required,t,max,snapshot);
-        monitor.Starting(snapshot?.Step??0);
+        monitor?.Starting(snapshot?.Step??0);
         var id=Guid.NewGuid();var at=DateTimeOffset.UtcNow;var clock=System.Diagnostics.Stopwatch.StartNew();
         ToolChatResult? result=null;string? error=null;
-        try{return result=useCloud?await cloud.ToolChatAsync(m,tools,required,t,max,snapshot):await local.ToolChatAsync(m,tools,required,t,max,snapshot);}
-        catch(Exception e){error=e.GetType().Name;throw;}
+        try{result=useCloud?await cloud.ToolChatAsync(m,tools,required,t,max,snapshot):await local.ToolChatAsync(m,tools,required,t,max,snapshot);
+            if(result.Message.ValueKind==JsonValueKind.Object&&result.Message.TryGetProperty("reasoning_content",out var reasoning)&&reasoning.ValueKind==JsonValueKind.String)
+                LiveApplicationEvents.Add("Reasoning",reasoning.GetString());
+            if(result.Message.ValueKind==JsonValueKind.Object&&result.Message.TryGetProperty("_responses_output",out var items)&&items.ValueKind==JsonValueKind.Array)
+                foreach(var item in items.EnumerateArray())
+                    if(item.ValueKind==JsonValueKind.Object&&item.TryGetProperty("type",out var type)&&type.ValueKind==JsonValueKind.String&&type.GetString()=="reasoning")
+                        foreach(var field in new[]{"summary","content"})
+                            if(item.TryGetProperty(field,out var parts)&&parts.ValueKind==JsonValueKind.Array)
+                                foreach(var part in parts.EnumerateArray())
+                                    if(part.ValueKind==JsonValueKind.Object&&part.TryGetProperty("text",out var text)&&text.ValueKind==JsonValueKind.String)
+                                        LiveApplicationEvents.Add("Reasoning",text.GetString());
+            LiveApplicationEvents.Data("Response",new{content=result.Content,tool_calls=result.ToolCalls,result.FinishReason,result.PromptTokens,result.CompletionTokens,result.Timing,elapsed_ms=clock.Elapsed.TotalMilliseconds});return result;}
+        catch(Exception e){error=e.GetType().Name;LiveApplicationEvents.Add(e is OperationCanceledException?"Cancelled":"Error",error+": "+e.Message,"ERROR");throw;}
         finally
         {
-            if(result?.FinishReason=="length")monitor.StopBudget("generation-limit");
-            try{monitor.Model(new(id,TaskMonitor.PhaseName,snapshot?.Step??0,at,snapshot?.HttpMilliseconds??result?.HttpMilliseconds??clock.Elapsed.TotalMilliseconds,ContextSize,max,
+            if(result?.FinishReason=="length")monitor?.StopBudget("generation-limit");
+            try{monitor?.Model(new(id,TaskMonitor.PhaseName,snapshot?.Step??0,at,snapshot?.HttpMilliseconds??result?.HttpMilliseconds??clock.Elapsed.TotalMilliseconds,ContextSize,max,
                 result?.Timing??(result==null?null:new ServerTiming(result.PromptTokens,result.CompletionTokens,null,null,null,null)),snapshot?.Folder,error)
                 {ToolCalls=result?.ToolCalls.Count??0,Composition=TaskMonitor.Compose(m,tools)});}catch{}
+            LiveApplicationEvents.Model.Value=previousLogModel;
         }
     }
     public int GetLaboratoryMaxTokens(IReadOnlyList<object> m,IReadOnlyList<object> tools)=>useCloud?cloud.GetLaboratoryMaxTokens(m,tools):local.GetLaboratoryMaxTokens(m,tools);
@@ -221,9 +317,9 @@ sealed partial class OpenAiApiEngine
     public Task StartAsync(string id,string? effort=null){ResetResponsesBudget();if(string.IsNullOrWhiteSpace(ApiKey))throw new InvalidOperationException("Не задана переменная среды OPENAI_API_KEY.");if(string.IsNullOrWhiteSpace(id))throw new InvalidOperationException("Укажите идентификатор модели OpenAI.");model=id.Trim();SetReasoningEffort(effort);StatusChanged?.Invoke(this,"OpenAI API готов");return Task.CompletedTask;}
     public Task StopAsync(){ResetResponsesBudget();model=null;ReasoningEffort=null;StatusChanged?.Invoke(this,AppText.EngineNotLoaded);return Task.CompletedTask;}
     public async Task<IReadOnlyList<ChatMessage>> BuildContextAsync(IReadOnlyList<ChatMessage> saved,bool history,string common,string chat,CancellationToken token,
-        int? historyLimit=null,Action<long,int>? historyStats=null)
+        int? historyLimit=null,Action<long,int>? historyStats=null,string? participantInstructions=null)
     {
-        var text=InstructionComposer.Compose(common,chat);
+        var text=InstructionComposer.Compose(common,chat,participantInstructions);
         var instructions=string.IsNullOrWhiteSpace(text)?Array.Empty<ChatMessage>():new[]{new ChatMessage("system",text)};
         JsonArray Wire(IReadOnlyList<ChatMessage> messages)=>UseResponses
             ? ResponsesInput(messages.Cast<object>().ToArray())
@@ -241,7 +337,32 @@ sealed partial class OpenAiApiEngine
         return await ChatHistorySelection.SelectAsync(saved,history,instructions,ContextSize,
             LaboratoryGenerationBudget.CloudReserve,MaxTokens,Count,token,UseResponses?Verify:null,historyLimit,historyStats);
     }
-    public async Task<ChatResult> ChatAsync(IReadOnlyList<ChatMessage> messages,Action<string> contentToken,CancellationToken token){if(UseResponses) return await ResponsesChatAsync(messages,contentToken,token);var clock=System.Diagnostics.Stopwatch.StartNew();TimeSpan? first=null;var has=false;string? finish=null;int? prompt=null,completion=null;var request=new Dictionary<string,object?>{{"model",RequireModel()},{"messages",messages.Select(m=>new{role=m.role,content=m.content})},{"stream",true},{"stream_options",new{include_usage=true}}};var prepared=EstimateChatInput(ArrayNode(request["messages"]),new System.Text.Json.Nodes.JsonArray());request["max_completion_tokens"]=LaboratoryGenerationBudget.Require(LaboratoryGenerationBudget.Output(ContextSize,prepared.Count,LaboratoryGenerationBudget.CloudReserve,Capabilities.MaximumOutput,MaxTokens),MaxTokens);TaskMonitor.Current?.ChatPrepared(prepared,(int)request["max_completion_tokens"]!);using var response=await SendAsync(request,token,HttpCompletionOption.ResponseHeadersRead);await using var stream=await response.Content.ReadAsStreamAsync(token);using var reader=new StreamReader(stream);while(await reader.ReadLineAsync(token) is { } line){if(!line.StartsWith("data: "))continue;var data=line[6..];if(data=="[DONE]")break;using var json=JsonDocument.Parse(data);ReadUsage(json.RootElement,ref prompt,ref completion);if(!json.RootElement.TryGetProperty("choices",out var choices)||choices.GetArrayLength()==0)continue;var choice=choices[0];if(choice.TryGetProperty("finish_reason",out var reason)&&reason.ValueKind==JsonValueKind.String)finish=reason.GetString();if(choice.TryGetProperty("delta",out var delta)&&delta.TryGetProperty("content",out var content)&&content.ValueKind==JsonValueKind.String){var text=content.GetString();if(!string.IsNullOrEmpty(text)){first??=clock.Elapsed;has=true;contentToken(text);}}}RememberChatInput(request,prompt);return new ChatResult(has,false,finish,prompt,completion,first,first is { } at?clock.Elapsed-at:null){PreparedInput=prepared};}
+    public async Task<ChatResult> ChatAsync(IReadOnlyList<ChatMessage> messages,Action<string> contentToken,CancellationToken token,Action<bool>? reasoningState=null)
+    {
+        if(UseResponses)return await ResponsesChatAsync(messages,contentToken,token,reasoningState);
+        var reasoningLog=new LiveApplicationEvents.TextStream("Reasoning");var clock=System.Diagnostics.Stopwatch.StartNew();TimeSpan? first=null;
+        bool has=false,hadReasoning=false,reasoningActive=false;string? finish=null;int? prompt=null,completion=null;
+        var request=new Dictionary<string,object?>{{"model",RequireModel()},{"messages",messages.Select(m=>new{role=m.role,content=m.content})},{"stream",true},{"stream_options",new{include_usage=true}}};
+        var prepared=EstimateChatInput(ArrayNode(request["messages"]),new System.Text.Json.Nodes.JsonArray());
+        request["max_completion_tokens"]=LaboratoryGenerationBudget.Require(LaboratoryGenerationBudget.Output(ContextSize,prepared.Count,LaboratoryGenerationBudget.CloudReserve,Capabilities.MaximumOutput,MaxTokens),MaxTokens);
+        TaskMonitor.Current?.ChatPrepared(prepared,(int)request["max_completion_tokens"]!);
+        using var response=await SendAsync(request,token,HttpCompletionOption.ResponseHeadersRead);
+        await using var stream=await response.Content.ReadAsStreamAsync(token);using var reader=new StreamReader(stream);
+        while(await reader.ReadLineAsync(token) is { } line)
+        {
+            if(!line.StartsWith("data: "))continue;var data=line[6..];if(data=="[DONE]")break;
+            using var json=JsonDocument.Parse(data);ReadUsage(json.RootElement,ref prompt,ref completion);
+            if(!json.RootElement.TryGetProperty("choices",out var choices)||choices.GetArrayLength()==0)continue;
+            var choice=choices[0];
+            if(choice.TryGetProperty("delta",out var reasoningDelta)&&reasoningDelta.TryGetProperty("reasoning_content",out var reasoningValue)&&reasoningValue.ValueKind==JsonValueKind.String&&!string.IsNullOrEmpty(reasoningValue.GetString()))
+            {if(!hadReasoning){hadReasoning=true;reasoningActive=true;reasoningState?.Invoke(true);}reasoningLog.Append(reasoningValue.GetString());}
+            if(choice.TryGetProperty("finish_reason",out var reason)&&reason.ValueKind==JsonValueKind.String)finish=reason.GetString();
+            if(choice.TryGetProperty("delta",out var delta)&&delta.TryGetProperty("content",out var content)&&content.ValueKind==JsonValueKind.String)
+            {var text=content.GetString();if(!string.IsNullOrEmpty(text)){if(reasoningActive){reasoningState?.Invoke(false);reasoningActive=false;}first??=clock.Elapsed;has=true;contentToken(text);}}
+        }
+        reasoningLog.Flush();RememberChatInput(request,prompt);
+        return new ChatResult(has,hadReasoning,finish,prompt,completion,first,first is { } at?clock.Elapsed-at:null){PreparedInput=prepared};
+    }
     public async Task<ToolChatResult> ToolChatAsync(IReadOnlyList<object> messages,IReadOnlyList<object> tools,bool required,CancellationToken token,int? maxTokens,ContextSnapshot? snapshot=null){if(UseResponses) return await ResponsesToolsAsync(messages,tools,required,token,maxTokens,snapshot);var request=new Dictionary<string,object?>{{"model",RequireModel()},{"messages",ChatCompletionsMessages(messages)},{"tools",tools},{"tool_choice",required?"required":"auto"},{"parallel_tool_calls",false},{"stream",false},{"max_completion_tokens",LaboratoryGenerationBudget.Require(LaboratoryGenerationBudget.Output(int.MaxValue,0,0,Capabilities.MaximumOutput,Math.Min(maxTokens??await GetFullHistoryBudgetAsync(messages,tools,token),MaxTokens>0?MaxTokens:int.MaxValue)),maxTokens is > 0 ? (MaxTokens>0?Math.Min(maxTokens.Value,MaxTokens):maxTokens.Value) : MaxTokens)}};if(tools.Count==0){request.Remove("tools");request.Remove("tool_choice");request.Remove("parallel_tool_calls");}using var response=await SendAsync(request,token,HttpCompletionOption.ResponseContentRead,snapshot);using var json=JsonDocument.Parse(await response.Content.ReadAsStreamAsync(token));var root=json.RootElement;var choice=root.GetProperty("choices")[0];var message=choice.GetProperty("message");var content=message.TryGetProperty("content",out var c)&&c.ValueKind==JsonValueKind.String?c.GetString()??string.Empty:string.Empty;var finish=choice.TryGetProperty("finish_reason",out var f)&&f.ValueKind==JsonValueKind.String?f.GetString():null;int? prompt=null,completion=null;ReadUsage(root,ref prompt,ref completion);RememberChatInput(request,prompt);var calls=new List<ToolCall>();string? incompleteName=null;if(message.TryGetProperty("tool_calls",out var list)&&list.ValueKind==JsonValueKind.Array)foreach(var call in list.EnumerateArray()){var function=call.GetProperty("function");var name=function.GetProperty("name").GetString()??string.Empty;if(finish=="length"){incompleteName=name;continue;}var raw=function.GetProperty("arguments").GetString()??"{}";var args=ToolArgumentDiagnostics.Parse(name,list.GetArrayLength(),raw,finish,prompt,completion,maxTokens??0);calls.Add(new ToolCall(call.GetProperty("id").GetString()??Guid.NewGuid().ToString("N"),name,args));}return new ToolChatResult(content,calls,message.Clone(),finish,prompt,completion){IncompleteToolName=incompleteName};}
     public int GetLaboratoryMaxTokens(IReadOnlyList<object> m,IReadOnlyList<object> tools)=>GetFullHistoryBudget(m,tools);
     internal int GetFullHistoryBudget(IReadOnlyList<object> m,IReadOnlyList<object> tools)

@@ -7,7 +7,7 @@
   <Thickness x:Key="OrfenTableCellPadding">8,0</Thickness>
   <Style x:Key="OrfenTableHeaderStyle" TargetType="DataGridColumnHeader">
     <Setter Property="Height" Value="{StaticResource OrfenTableHeaderHeight}"/>
-    <Setter Property="Background" Value="{StaticResource SurfaceBrush25232F}"/>
+    <Setter Property="Background" Value="{StaticResource SurfaceBrush29292F}"/>
     <Setter Property="Foreground" Value="{StaticResource TextBrushD0D0D0}"/>
     <Setter Property="FontSize" Value="{x:Static local:UiTypography.Control}"/>
     <Setter Property="FontWeight" Value="{x:Static local:UiTypography.Emphasis}"/>
@@ -61,14 +61,14 @@
       </Setter.Value>
     </Setter>
     <Style.Triggers>
-      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush25232F}"/></Trigger>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource SurfaceBrush29292F}"/></Trigger>
       <Trigger Property="IsSelected" Value="True">
-        <Setter Property="Background" Value="{StaticResource SurfaceBrush292735}"/>
+        <Setter Property="Background" Value="{StaticResource SurfaceBrush29292F}"/>
         <Setter Property="Foreground" Value="{StaticResource TextBrushD0D0D0}"/>
       </Trigger>
       <MultiTrigger>
         <MultiTrigger.Conditions><Condition Property="IsSelected" Value="True"/><Condition Property="Selector.IsSelectionActive" Value="False"/></MultiTrigger.Conditions>
-        <Setter Property="Background" Value="{StaticResource SurfaceBrush24212C}"/>
+        <Setter Property="Background" Value="{StaticResource SurfaceBrush24242E}"/>
         <Setter Property="Foreground" Value="{StaticResource TextBrushC8C8C8}"/>
       </MultiTrigger>
     </Style.Triggers>
