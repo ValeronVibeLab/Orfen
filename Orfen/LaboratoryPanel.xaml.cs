@@ -62,6 +62,7 @@ public partial class LaboratoryPanel : System.Windows.Controls.UserControl
         OpenContextFolderButton.Content=AppText.Pick("Запросы и ответы","Requests and responses");
         OpenContextFolderButton.ToolTip=AppText.Pick("Открыть архив запросов и ответов модели","Open the model request and response archive");
         DevelopmentTitle.Text=AppText.Pick("Разработка","Development");
+        Clock.ToolTip=AppText.Pick("Продолжительность текущего хода модели","Duration of the current model turn");
         AgentModeCaption.Text=AppText.Pick("Модульный агент","Modular agent");
         WorkspaceLabel.Text=AppText.Pick("Рабочая папка","Workspace folder");
         ChooseWorkspaceButton.Content=AppText.Pick("Обзор…","Browse…");
@@ -75,7 +76,8 @@ public partial class LaboratoryPanel : System.Windows.Controls.UserControl
         System.Windows.Automation.AutomationProperties.SetName(OpenProjectFolderButton,AppText.Pick("Открыть папку","Open folder"));
         ClearHistoryButton.Content=AppText.Pick("Очистить журнал","Clear log");
         ClearHistoryButton.ToolTip=AppText.Pick("Скрывает текущие записи журнала, в том числе после перезапуска. Архив операций сохраняется.","Hides current log entries across restarts. The operation archive is retained.");
-        CopyMenuButton.Content=AppText.Pick("⧉  Копировать  ▾","⧉  Copy  ▾");
+        CopyMenuButton.Content=AppText.Pick("Копировать","Copy");
+        CopyMenuButton.ToolTip=AppText.Pick("Копировать выбранное действие, запрос или журнал","Copy the selected action, request, or log");
         CopySelectedMenuItem.Header=AppText.Pick("Копировать выбранное действие","Copy selected action");
         CopyLatestMenuItem.Header=AppText.Pick("Копировать действия последнего запроса","Copy latest request actions");
         CopyLogMenuItem.Header=AppText.Pick("Копировать весь журнал","Copy entire log");
@@ -94,12 +96,7 @@ public partial class LaboratoryPanel : System.Windows.Controls.UserControl
     }
     void UpdateMetrics(TaskMetrics m)
     {
-        ShowMetrics(m);if(!slim)ShowLiveText(m);
-    }
-    void ShowLiveText(TaskMetrics m)
-    {
-        string input=m.LastInput?.ToString("N0")??"—",speed=m.DecodeSpeed?.ToString("F1")??"—";
-        LiveMetricsText.Text=$"{AppText.Pick("Шаг","Step")} {m.CurrentStep} · {input}/{m.Window:N0} · {speed} tok/s";
+        ShowMetrics(m);
     }
     void Monitoring_Click(object sender,RoutedEventArgs e)
     {

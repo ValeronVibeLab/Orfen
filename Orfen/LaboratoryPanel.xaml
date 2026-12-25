@@ -29,6 +29,11 @@
   <Setter Property="Background" Value="{StaticResource SurfaceBrush23232D}"/>
   <Setter Property="Foreground" Value="{StaticResource TextBrushD0D0D0}"/>
  </Style>
+ <Style x:Key="TaskSummaryFieldStyle" TargetType="Border">
+  <Setter Property="Background" Value="{StaticResource SurfaceBrush171720}"/>
+  <Setter Property="CornerRadius" Value="4"/>
+  <Setter Property="Padding" Value="10,5"/>
+ </Style>
  <Style x:Key="DetailCommand" TargetType="Button" BasedOn="{StaticResource QuietButton}">
   <Setter Property="Height" Value="{x:Static local:UiLayout.CompactButtonHeight}"/>
   <Setter Property="MinWidth" Value="0"/><Setter Property="Background" Value="Transparent"/>
@@ -60,19 +65,52 @@
  </StackPanel>
  <Border x:Name="DetailsBorder" Grid.Row="1" BorderThickness="0" CornerRadius="5" Padding="8,6" Margin="0,0,0,8" Background="{StaticResource InputBrush}">
   <Grid>
-   <Grid.RowDefinitions><RowDefinition x:Name="SummaryTitleRow" Height="20"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-   <Grid x:Name="SummaryTop">
-    <TextBlock Name="TaskTitle" Text="ЗАДАЧА" TextAlignment="Center" Margin="88,0" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource TextBrush8C8C8C}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-    <TextBlock x:Name="Clock" Width="88" HorizontalAlignment="Right" TextAlignment="Right" Typography.NumeralAlignment="Tabular"/>
-   </Grid>
-   <StackPanel Grid.Row="1">
-    <Border Background="{StaticResource SurfaceBrush1D1D26}" CornerRadius="3" Padding="6,1">
-     <TextBlock x:Name="Phase" FontFamily="{StaticResource OrfenFont}" FontSize="{x:Static local:UiTypography.Body}" FontWeight="Normal" Foreground="{StaticResource TextBrush8C8C8C}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+   <Grid.RowDefinitions><RowDefinition x:Name="SummaryTitleRow" Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <Grid x:Name="SummaryTop" Margin="0,0,0,4">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="5*"/><ColumnDefinition Width="4*"/></Grid.ColumnDefinitions>
+    <Border x:Name="TaskTitleField" Grid.Column="0" Margin="0,0,3,0" Style="{StaticResource TaskSummaryFieldStyle}">
+     <TextBlock Name="TaskTitle" Text="ЗАДАЧА" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource TextBrushD2D2D2}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
     </Border>
-    <TextBlock x:Name="LiveMetricsText" Margin="0,1,0,0" FontSize="{x:Static local:UiTypography.Technical}" FontWeight="Normal" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-   </StackPanel>
-   <StackPanel x:Name="SummaryActions" Grid.Row="2" Margin="0,4,0,0" Orientation="Horizontal" HorizontalAlignment="Right">
+    <Border x:Name="StartedField" Grid.Column="1" Margin="2,0,0,0" Style="{StaticResource TaskSummaryFieldStyle}">
+     <TextBlock x:Name="StartedText" HorizontalAlignment="Right" TextAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" FontSize="{x:Static local:UiTypography.Technical}" Foreground="{StaticResource NeutralSecondaryBrush}" Text="Начало —"/>
+    </Border>
+   </Grid>
+   <Grid x:Name="ModelSummary" Grid.Row="1" Margin="0,0,0,4">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="5*"/><ColumnDefinition Width="4*"/></Grid.ColumnDefinitions>
+    <Border x:Name="TaskModelField" Grid.Column="0" Margin="0,0,3,0" Style="{StaticResource TaskSummaryFieldStyle}">
+     <TextBlock x:Name="TaskModel" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" FontSize="{x:Static local:UiTypography.Body}" FontWeight="SemiBold" Foreground="{StaticResource NeutralTextBrush}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+    </Border>
+    <Border x:Name="ClockField" Grid.Column="1" Margin="2,0,0,0" Style="{StaticResource TaskSummaryFieldStyle}">
+     <TextBlock x:Name="Clock" HorizontalAlignment="Stretch" VerticalAlignment="Center" TextAlignment="Right" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Typography.NumeralAlignment="Tabular" Foreground="{StaticResource NeutralHeadingBrush}" ToolTip="Продолжительность текущего хода модели"/>
+    </Border>
+   </Grid>
+   <Grid x:Name="PhaseSummary" Grid.Row="2">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="5*"/><ColumnDefinition Width="4*"/></Grid.ColumnDefinitions>
+    <Border x:Name="PhaseField" Grid.Column="0" Margin="0,0,3,0" Style="{StaticResource TaskSummaryFieldStyle}">
+     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" MinWidth="0">
+      <Ellipse x:Name="TaskPhaseDot" Width="6" Height="6" Margin="0,0,6,0" VerticalAlignment="Center" Fill="{StaticResource NeutralSecondaryBrush}"/>
+      <TextBlock x:Name="Phase" VerticalAlignment="Center" FontFamily="{StaticResource OrfenFont}" FontSize="{x:Static local:UiTypography.Body}" FontWeight="Normal" Foreground="{StaticResource NeutralHeadingBrush}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+     </StackPanel>
+    </Border>
+    <Border x:Name="RunInfoField" Grid.Column="1" Margin="2,0,0,0" Style="{StaticResource TaskSummaryFieldStyle}">
+     <Grid x:Name="RunInfoGrid" HorizontalAlignment="Stretch" VerticalAlignment="Center">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <TextBlock x:Name="NextPrefixText" Grid.Column="0" Margin="8,0,4,0" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{x:Static local:UiTypography.Technical}" Foreground="{StaticResource NeutralSecondaryBrush}" Text="Далее →" Visibility="Collapsed"/>
+      <TextBlock x:Name="NextModelText" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{x:Static local:UiTypography.Technical}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Foreground="{StaticResource NeutralTextBrush}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Visibility="Collapsed"/>
+      <TextBlock x:Name="StepText" Grid.ColumnSpan="2" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{x:Static local:UiTypography.Technical}" Foreground="{StaticResource NeutralSecondaryBrush}" TextTrimming="CharacterEllipsis" Text="Шаг —" ToolTip="Текущий шаг агента"/>
+     </Grid>
+    </Border>
+   </Grid>
+   <StackPanel x:Name="SummaryActions" Grid.Row="3" Margin="0,7,0,0" Orientation="Horizontal" HorizontalAlignment="Right">
     <Button x:Name="Events" Width="88" Height="26" Margin="0" Click="ToggleEvents"/>
+    <Button Style="{StaticResource WorkspaceActionButton}" x:Name="CopyMenuButton" Width="88" Height="26" MinWidth="0" Padding="4,0" Margin="6,0,0,0" Content="Копировать" ToolTip="Копировать данные журнала" Click="CopyMenu_Click">
+     <Button.ContextMenu><ContextMenu Placement="Bottom">
+      <MenuItem x:Name="CopySelectedMenuItem" Header="Копировать выбранное действие" Click="CopySelectedOperation_Click"/>
+      <MenuItem x:Name="CopyLatestMenuItem" Header="Копировать действия последнего запроса" Click="CopyLatestRequest_Click"/>
+      <MenuItem x:Name="CopyLogMenuItem" Header="Копировать весь журнал" Click="CopyLog_Click"/>
+      <MenuItem x:Name="CopyReportMenuItem" Header="Копировать полный отчёт" Click="CopyReport_Click"/>
+     </ContextMenu></Button.ContextMenu>
+    </Button>
     <Button Style="{StaticResource ClearJournalButtonStyle}" Foreground="{StaticResource TextBrushC79B68}" Width="146" Height="26" MinWidth="0" x:Name="ClearHistoryButton" Content="Очистить журнал" Margin="{x:Static local:UiLayout.HorizontalActionGap}" Click="ClearDisplayedHistory_Click"/>
    </StackPanel>
   </Grid>
@@ -134,7 +172,7 @@
   <WrapPanel>
    <Button Style="{StaticResource WorkspaceActionButton}" x:Name="RawSwitch" Visibility="Collapsed" Click="SwapRaw" Width="100"/>
    <Button Style="{StaticResource WorkspaceActionButton}" x:Name="Back" Click="ToggleEvents" Width="88"/>
-<Button Style="{StaticResource WorkspaceActionButton}" Width="136" MinWidth="0"  x:Name="CopyMenuButton" Content="⧉  Копировать  ▾" Click="CopyMenu_Click"><Button.ContextMenu><ContextMenu Placement="Bottom"><MenuItem x:Name="CopySelectedMenuItem" Header="Копировать выбранное действие" Click="CopySelectedOperation_Click"/><MenuItem x:Name="CopyLatestMenuItem" Header="Копировать действия последнего запроса" Click="CopyLatestRequest_Click"/><MenuItem x:Name="CopyLogMenuItem" Header="Копировать весь журнал" Click="CopyLog_Click"/><MenuItem x:Name="CopyReportMenuItem" Header="Копировать полный отчёт" Click="CopyReport_Click"/></ContextMenu></Button.ContextMenu></Button></WrapPanel><Border x:Name="HistoryWarningBorder" Visibility="Collapsed" Background="{StaticResource SurfaceBrush24212C}" BorderBrush="{StaticResource BorderBrush68513E}" BorderThickness="{x:Static local:UiLayout.StandardBorderThickness}" CornerRadius="4" Padding="8,4"><TextBlock x:Name="HistoryWarningText" Foreground="{StaticResource TextBrushD2A36F}" FontSize="{x:Static local:UiTypography.Technical}" TextWrapping="Wrap"/></Border>
+  </WrapPanel><Border x:Name="HistoryWarningBorder" Visibility="Collapsed" Background="{StaticResource SurfaceBrush24212C}" BorderBrush="{StaticResource BorderBrush68513E}" BorderThickness="{x:Static local:UiLayout.StandardBorderThickness}" CornerRadius="4" Padding="8,4"><TextBlock x:Name="HistoryWarningText" Foreground="{StaticResource TextBrushD2A36F}" FontSize="{x:Static local:UiTypography.Technical}" TextWrapping="Wrap"/></Border>
  </StackPanel>
  </Grid>
  </Grid>

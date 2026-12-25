@@ -15,7 +15,7 @@ public partial class LaboratoryPanel
         var source=workspace.Operations;
         if(rawRows.Count>source.Count||rawRows.Count>0&&rawRows[^1]!=source[rawRows.Count-1])
         {
-            rawRows.Clear();hiddenTask=currentMetrics?.TaskId;currentMetrics=null;LiveMetricsText.Text="";IdlePhase();
+            rawRows.Clear();hiddenTask=currentMetrics?.TaskId;currentMetrics=null;IdlePhase();
         }
         while(rawRows.Count<source.Count)rawRows.Add(source[rawRows.Count]);
     }
@@ -27,16 +27,117 @@ public partial class LaboratoryPanel
     LaboratoryOperation? previous;
     bool slim;
     Guid? hiddenTask;
-    Guid namedTask;
+    Guid currentChatId;
     string taskName="";
+    string modelName="";
+    string? modelSource,modelPath,nextModelSource,nextModelPath;
+    ModelActivityPhase? activePhase;
+    string phaseStatus="";
+    string phaseBrushKey="NeutralSecondaryBrush";
+    long currentStep;
+
+    static string SourceBrushKey(string? source)=>source switch
+    {
+        ModelSourceKind.OpenAiApi=>"ModelApiTextBrush",
+        ModelSourceKind.LocalGguf=>"ModelLocalTextBrush",
+        _=>"NeutralTextBrush"
+    };
+    static string SourceFallback(string? source)=>source switch
+    {
+        ModelSourceKind.OpenAiApi=>"API",
+        ModelSourceKind.LocalGguf=>"GGUF",
+        _=>AppText.Pick("Модель","Model")
+    };
+    void ResetTurn(bool clearModel)
+    {
+        if(currentMetrics!=null)hiddenTask=currentMetrics.TaskId;
+        else if(agent?.LastMetrics is {} last)hiddenTask=last.TaskId;
+        currentMetrics=null;currentStep=0;
+        StartedText.Text=Pick("Начало —","Started —");
+        Clock.Text="—";
+        nextModelSource=nextModelPath=null;
+        if(clearModel){modelName="";modelSource=modelPath=null;}
+        TaskModel.Text=string.IsNullOrEmpty(modelName)?"—":modelName;
+        TaskModel.Foreground=OrfenPalette.Get(SourceBrushKey(modelSource));
+        RenderRunInfo();
+    }
+    void RenderTaskTitle()
+    {
+        TaskTitle.Text=string.IsNullOrWhiteSpace(taskName)?Pick("Задача","Task"):taskName;
+        TaskTitle.ToolTip=TaskTitle.Text;
+    }
+    void RenderRunInfo()
+    {
+        if(nextModelSource!=null)
+        {
+            string name=string.IsNullOrWhiteSpace(nextModelPath)?SourceFallback(nextModelSource):ModelIdentity.FromPath(nextModelPath).Name;
+            NextPrefixText.Text=Pick("Далее →","Next →");
+            NextPrefixText.Visibility=Visibility.Visible;
+            NextModelText.Text=name;
+            NextModelText.Foreground=OrfenPalette.Get(SourceBrushKey(nextModelSource));
+            NextModelText.ToolTip=name;
+            NextModelText.Visibility=Visibility.Visible;
+            StepText.Visibility=Visibility.Collapsed;
+        }
+        else
+        {
+            NextPrefixText.Visibility=NextModelText.Visibility=Visibility.Collapsed;
+            StepText.Text=Pick("Шаг ","Step ")+(currentStep>0?currentStep.ToString():"—");
+            StepText.ToolTip=Pick("Текущий шаг агента","Current agent step");
+            StepText.Visibility=Visibility.Visible;
+        }
+    }
+    void RenderPhase()
+    {
+        Phase.Text=activePhase is ModelActivityPhase phase?ModelActivityPresentation.Label(phase):AppText.TranslateStatus(phaseStatus);
+        Phase.Foreground=OrfenPalette.Get("NeutralHeadingBrush");
+        TaskPhaseDot.Fill=OrfenPalette.Get(phaseBrushKey);
+        Phase.ToolTip=Phase.Text;
+    }
+    void RenderSummary()
+    {
+        RenderTaskTitle();
+        StartedText.Text=Pick("Начало ","Started ")+(currentMetrics!=null?currentMetrics.Start.ToLocalTime().ToString("HH:mm:ss"):"—");
+        StartedText.ToolTip=Pick("Время начала текущего хода модели","Start time of the current model turn");
+        TaskModel.Text=string.IsNullOrWhiteSpace(modelName)?"—":modelName;
+        TaskModel.Foreground=OrfenPalette.Get(SourceBrushKey(modelSource));
+        TaskModel.ToolTip=string.IsNullOrEmpty(modelName)?null:modelName;
+        Clock.ToolTip=Pick("Продолжительность текущего хода модели","Duration of the current model turn");
+        RenderPhase();
+        RenderRunInfo();
+    }
     internal void BeginTask(string title,Guid id)
     {
-        namedTask=id;taskName=title;
+        taskName=title;
+        ResetTurn(true);
+        activePhase=null;phaseStatus=Pick("Подготовка","Preparing");phaseBrushKey="DevelopmentHighlightBrush";
         if(Raw.Visibility==Visibility.Visible)ToggleEvents(this,new RoutedEventArgs());
         Views.SelectedIndex=0;
-        TaskTitle.Text=title;
-        Phase.Text=Pick("Подготовка","Preparing");
-        Phase.Foreground=OrfenPalette.Get("NeutralHeadingBrush");
+        RenderSummary();
+    }
+    internal void SetCurrentChatTitle(string title,Guid chatId)
+    {
+        if(currentMetrics?.Status=="running")return;
+        bool changedChat=currentChatId!=chatId;
+        currentChatId=chatId;taskName=title;
+        if(changedChat)
+        {
+            ResetTurn(true);activePhase=null;
+            phaseStatus=modelLoaded?Pick("Жду задание","Waiting for task"):Pick("Модель не загружена","Model not loaded");
+            phaseBrushKey=modelLoaded?"NeutralSecondaryBrush":"NeutralDisabledBrush";
+        }
+        RenderSummary();
+    }
+    internal void SetModelActivity(string source,string path,ModelActivityPhase phase,string dotBrushKey,string? queuedSource=null,string? queuedPath=null)
+    {
+        var identity=string.IsNullOrWhiteSpace(path)?(Key:"",Name:SourceFallback(source),Size:(string?)null,Quantization:(string?)null):ModelIdentity.FromPath(path);
+        bool newTurn=currentMetrics?.Status!="running"&&(phase==ModelActivityPhase.PreparingContext||
+            !string.Equals(modelSource,source,StringComparison.Ordinal)||!string.Equals(modelPath,path,StringComparison.Ordinal));
+        if(newTurn)ResetTurn(false);
+        modelSource=source;modelPath=path;modelName=identity.Name;
+        nextModelSource=queuedSource;nextModelPath=queuedPath;
+        activePhase=phase;phaseStatus="";phaseBrushKey=dotBrushKey;
+        RenderSummary();
     }
     internal sealed record OperationRow(LaboratoryOperation Op,int Calls=1)
     {
@@ -82,7 +183,7 @@ public partial class LaboratoryPanel
         IssuesTab.Header=Pick("Проблемы","Issues");
         Feed.ItemsSource??=flow;
         Feed.Items.Refresh();
-        if(currentMetrics==null)IdlePhase();else ShowMetrics(currentMetrics);
+        if(currentMetrics==null&&activePhase==null&&string.IsNullOrEmpty(phaseStatus))IdlePhase();else RenderSummary();
     }
     bool modelLoaded;
     internal void SetModelLoaded(bool loaded)
@@ -92,11 +193,10 @@ public partial class LaboratoryPanel
     }
     void IdlePhase()
     {
-        TaskTitle.Text=Pick("ЗАДАЧА","TASK");
-        Phase.Text=modelLoaded?Pick("Жду задание","Waiting for task"):Pick("Модель не загружена","Model not loaded");
-        Phase.ToolTip=null;
-        Clock.Text="—";
-        Phase.Foreground=OrfenPalette.Get("TextBrush8C8C8C");
+        ResetTurn(true);taskName="";activePhase=null;
+        phaseStatus=modelLoaded?Pick("Жду задание","Waiting for task"):Pick("Модель не загружена","Model not loaded");
+        phaseBrushKey=modelLoaded?"NeutralSecondaryBrush":"NeutralDisabledBrush";
+        RenderSummary();
     }
     bool taskRunning;
     internal void SetBusy(bool busy,bool task)
@@ -113,13 +213,11 @@ public partial class LaboratoryPanel
         UpdateTaskSummaryLayout();
         DetailsBorder.Padding=value?new Thickness(6,1,6,1):new Thickness(8,6,8,6);
         JournalBorder.Padding=value?new Thickness(4):new Thickness(8);
-        LiveMetricsText.TextTrimming=TextTrimming.CharacterEllipsis;
         if(currentMetrics!=null)ClockTickCore(currentMetrics);
-        if(!value&&currentMetrics!=null)ShowLiveText(currentMetrics);
     }
     void UpdateTaskSummaryLayout()
     {
-        SummaryTitleRow.Height=slim?new GridLength(0):new GridLength(20);
+        SummaryTitleRow.Height=slim?new GridLength(0):GridLength.Auto;
         DetailsBorder.Height=double.NaN;
     }
     void FooterChanged(object sender,SizeChangedEventArgs e)
@@ -130,7 +228,6 @@ public partial class LaboratoryPanel
     {
         var time=m.Status=="running"?DateTimeOffset.Now-m.Start:TimeSpan.FromMilliseconds(m.DurationMs);
         Clock.Text=$"{(int)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}";
-        if(slim)LiveMetricsText.Text=Clock.Text+" · "+Pick("Шаг ","Step ")+m.CurrentStep;
     }
     internal void ClockTick()
     {
@@ -140,23 +237,30 @@ public partial class LaboratoryPanel
     void ShowMetrics(TaskMetrics m)
     {
         currentMetrics=m;
-        TaskTitle.Text=(m.TaskId==namedTask?taskName:Pick("Задача","Task"))+$" · {m.Start.ToLocalTime():HH:mm:ss} · {m.Model}";
-        TaskTitle.ToolTip=TaskTitle.Text;
-        Phase.Text=m.Status switch{
-            "running"=>Pick("Выполняется","Running"),
-            "cancelled"=>Pick("Остановлено","Cancelled"),
-            "completed" when issues.Count>0=>Pick("Завершено с замечаниями","Finished with issues"),
-            "completed"=>Pick("Цикл завершён","Cycle finished"),
-            "time-limit"=>Pick("Лимит времени","Timed out"),
-            _=>Pick("Ошибка","Error")};
-        Phase.ToolTip=Phase.Text;
-        Phase.Foreground=OrfenPalette.Get(m.Status switch{"running"=>"NeutralHeadingBrush","completed" when issues.Count==0=>"StatusSuccessBrush","completed"=>"StatusWarningBrush","cancelled"=>"NeutralTextBrush","time-limit"=>"StatusWarningBrush",_=>"StatusErrorBrush"});
+        currentStep=m.CurrentStep;
+        if(string.IsNullOrWhiteSpace(modelName)||!string.Equals(modelName,m.Model,StringComparison.Ordinal))
+        {modelName=m.Model;modelSource=null;modelPath=null;}
+        if(m.Status!="running")
+        {
+            activePhase=null;
+            phaseStatus=m.Status switch{
+                "cancelled"=>Pick("Остановлено","Cancelled"),
+                "completed" when issues.Count>0=>Pick("Завершено с замечаниями","Finished with issues"),
+                "completed"=>Pick("Цикл завершён","Cycle finished"),
+                "time-limit"=>Pick("Лимит времени","Timed out"),
+                _=>Pick("Ошибка","Error")};
+            phaseBrushKey=m.Status switch{"completed" when issues.Count==0=>"StatusSuccessBrush","completed"=>"StatusWarningBrush","cancelled"=>"NeutralSecondaryBrush","time-limit"=>"StatusWarningBrush",_=>"StatusErrorBrush"};
+        }
+        else if(activePhase==null)
+        {phaseStatus=Pick("Выполняется","Running");phaseBrushKey="NeutralHeadingBrush";}
         ClockTickCore(m);
+        RenderSummary();
         UpdateFeed();
     }
-    internal void SetPhase(string text)
+    internal void SetPhase(string text,string dotBrushKey)
     {
-        if(taskRunning&&currentMetrics?.Status=="running"){Phase.Text=text;Phase.ToolTip=text;}
+        if(taskRunning){activePhase=null;phaseStatus=text;phaseBrushKey=dotBrushKey;RenderPhase();}
+        else if(nextModelSource!=null){nextModelSource=nextModelPath=null;RenderRunInfo();}
     }
     void ViewChanged(object sender,SelectionChangedEventArgs e)
     {
@@ -187,7 +291,6 @@ public partial class LaboratoryPanel
                 else {fileIndex[path]=files.Count;files.Add(row);}
             }
         }
-        if(currentMetrics==null&&ops.Count>0)TaskTitle.Text=Pick("Архив","Archive")+$" · {ops[^1].Time:g}";
         IssuesTab.Header=Pick("Проблемы","Issues")+(issues.Count>0?" "+(issues.Count>99?"99+":issues.Count.ToString()):"");
         FilesTab.Header=Pick("Файлы","Files")+(files.Count>0?" "+(files.Count>99?"99+":files.Count.ToString()):"");
         if(Feed.SelectedIndex<0&&Feed.Items.Count>0&&Feed.IsVisible)Feed.ScrollIntoView(Feed.Items[^1]);

@@ -373,7 +373,7 @@ public partial class MainWindow : Window
     void InitializeChats(){if(chatStore.Chats.Count==0)chatStore.Chats.Add(new());currentChat=chatStore.Chats.FirstOrDefault(x=>x.Id==chatStore.CurrentChatId)??chatStore.Chats[0];chatStore.CurrentChatId=currentChat.Id;RefreshChatList();RenderCurrentChat();ChatStorage.Save(chatStore);}
     void RefreshChatList(){loadingChats=true;ChatList.ItemsSource=null;ChatList.ItemsSource=chatStore.Chats;ChatList.SelectedItem=currentChat;loadingChats=false;}
 
-    void RenderCurrentChat(){var changedChat=BeginChatRender(currentChat.Id);var scrollOffset=ChatScrollOffset();ConversationBox.Document.Blocks.Clear();messageCards.Clear();cardForBody.Clear();bodyIds.Clear();foreach(var message in currentChat.Messages){if(message.role=="activity"){AddActivityMessage(message);continue;}var fromUser=message.role=="user";AddMessage(fromUser?AppText.UserSender:ChatAttribution.Label(message),message.content,fromUser?"#B7D987":"",fromUser,MessageTokenSummary(message.Id),message.Id,message.ModelKey);}UpdateCopyChatAvailability();UpdateApiTokenSummary();QueueChatScroll(changedChat?null:scrollOffset);}
+    void RenderCurrentChat(){EmbeddedLaboratory.SetCurrentChatTitle(currentChat.Title,currentChat.Id);var changedChat=BeginChatRender(currentChat.Id);var scrollOffset=ChatScrollOffset();ConversationBox.Document.Blocks.Clear();messageCards.Clear();cardForBody.Clear();bodyIds.Clear();foreach(var message in currentChat.Messages){if(message.role=="activity"){AddActivityMessage(message);continue;}var fromUser=message.role=="user";AddMessage(fromUser?AppText.UserSender:ChatAttribution.Label(message),message.content,fromUser?"#B7D987":"",fromUser,MessageTokenSummary(message.Id),message.Id,message.ModelKey);}UpdateCopyChatAvailability();UpdateApiTokenSummary();QueueChatScroll(changedChat?null:scrollOffset);}
     void UpdateCopyChatAvailability()=>CopyChatButton.IsEnabled=currentChat!=null&&currentChat.Messages.Count>0;
     void SaveChats(){var scrollOffset=!followChat?ChatScrollOffset():(double?)null;currentChat.UpdatedAt=DateTime.Now;chatStore.CurrentChatId=currentChat.Id;ChatStorage.Save(chatStore);if(modelText?.Tag is TextBlock tokenInfo&&currentChat.Messages.LastOrDefault(x=>x.role=="assistant") is { } latest){tokenInfo.Text=MessageTokenSummary(latest.Id)??string.Empty;tokenInfo.ToolTip=MessageTokenDetails(latest.Id);}UpdateApiTokenSummary();if(scrollOffset.HasValue)QueueChatScroll(scrollOffset);}
     void SetChatControls(bool enabled){if(!enabled){LoadButton.IsEnabled=ApiPowerButton.IsEnabled=false;LocalParticipation.IsEnabled=ApiParticipation.IsEnabled=ModelSelectionPanel.IsEnabled=OpenAiModelBox.IsEnabled=false;}else UpdateModelSourceUi();HistoryCheck.IsEnabled=enabled;ChatList.IsEnabled=enabled;EmbeddedLaboratory.SetBusy(!enabled,laboratorySupplements!=null);CompactMode.IsEnabled=Access.IsEnabled=Folder.IsEnabled=enabled;ChatList.IsHitTestVisible=enabled;NewChatButton.IsEnabled=enabled;ModelSettingsButton.IsEnabled=enabled&&!powerBusy;UpdateVoiceControls();}
@@ -754,7 +754,7 @@ public partial class MainWindow : Window
         currentActivitySource=source;currentActivityPath=modelPath;currentQueuedSource=queuedSource;currentQueuedPath=queuedPath;
         var display=ModelActivityPresentation.Label(phase);
         if(queuedSource!=null)display+=AppText.Pick($" · очередь {ModelActivityPresentation.SourceLabel(queuedSource)}",$" · {ModelActivityPresentation.SourceLabel(queuedSource)} queued");
-        SetActivityStatusDetailed(display,phase,ModelActivityPresentation.Tooltip(source,modelPath,phase,queuedSource,queuedPath));
+        SetActivityStatusDetailed(display,phase,ModelActivityPresentation.Tooltip(source,modelPath,phase,queuedSource,queuedPath),source,modelPath,queuedSource,queuedPath);
     }
     string IdleStatus()
     {
@@ -767,11 +767,10 @@ public partial class MainWindow : Window
         return interactionPolicy.UseAgent(laboratory.Enabled)?AppText.StatusWaitingTask:ModelActivityPresentation.Label(ModelActivityPhase.Ready);
     }
     void SetActivityStatus(string text)=>SetActivityStatusDetailed(text,null,null);
-    void SetActivityStatusDetailed(string text,ModelActivityPhase? phase,string? fullToolTip)
+    void SetActivityStatusDetailed(string text,ModelActivityPhase? phase,string? fullToolTip,string? panelModelSource=null,string? panelModelPath=null,string? panelQueuedSource=null,string? panelQueuedPath=null)
     {
         var display=AppText.TranslateStatus(text);
         activityError=phase==ModelActivityPhase.Error||display.StartsWith("Ошибка",StringComparison.Ordinal)||display.StartsWith("Error",StringComparison.Ordinal);
-        EmbeddedLaboratory.SetPhase(display);
         var (background,border,dot,foreground)=phase switch
         {
             ModelActivityPhase.PreparingContext=>("SurfaceBrush24242E","BorderBrush4D4B59","MonitoringContextBrush","NeutralHeadingBrush"),
@@ -802,6 +801,9 @@ public partial class MainWindow : Window
                 => ("SurfaceBrush24242E","BorderBrush4D4B59","DevelopmentHighlightBrush","NeutralHeadingBrush"),
             _ => ("SurfaceBrush1E1E26","BorderBrush383643","NeutralDisabledBrush","NeutralSecondaryBrush")
         }};
+        if(panelModelSource!=null&&phase is ModelActivityPhase modelPhase)
+            EmbeddedLaboratory.SetModelActivity(panelModelSource,panelModelPath??string.Empty,modelPhase,dot,panelQueuedSource,panelQueuedPath);
+        else EmbeddedLaboratory.SetPhase(display,dot);
         ActivityStatus.Text=display;ActivityStatus.ToolTip=fullToolTip??display;ActivityStatusBorder.Background=OrfenPalette.Get(background);ActivityStatusBorder.BorderBrush=OrfenPalette.Get(border);ActivityStatusDot.Fill=OrfenPalette.Get(dot);ActivityStatus.Foreground=OrfenPalette.Get(foreground);
     }
     void Window_StateChanged(object? s,EventArgs e){if(WindowState!=WindowState.Minimized)lastNonMinimizedState=WindowState;if(!closing&&WindowState==WindowState.Minimized){Hide();ShowInTaskbar=false;}}

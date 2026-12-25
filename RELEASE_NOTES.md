@@ -1,15 +1,19 @@
-# Orfen 0.8.1-beta METAMORPH
+# Orfen 0.8.2-beta METAMORPH
 
 ## Русский
 
-Исправительное обновление METAMORPH.
+Обновление панели текущей задачи в режиме разработки.
 
-- Исправлено потоковое отображение текста и Markdown. Новые фрагменты больше не вызывают периодическую полную перестройку незавершённого блока; завершённые блоки сохраняются, а итоговая высота сообщения соответствует потоковому представлению.
-- Исправлена сборка Public из общего каталога зависимостей: сборщик автоматически проверяет SHA-256 и изолирует закреплённые 26 файлов llama runtime.
+- Панель задачи показывает название чата, время начала и длительность хода, текущую модель, фазу работы и следующую модель либо номер шага.
+- Показатели разнесены по адаптивным строкам с нейтральными подложками и более удобными интервалами. Сохраняются цветовая идентификация моделей и фаз, подсказки, локализация RU/EN и компактный режим.
+- Убраны повторяющиеся показатели контекста и скорости генерации из панели задачи.
+- Меню кнопки «Копировать» перенесено в основную панель рядом с «Событиями»; четыре существующих действия и их функциональность сохранены.
 
 ## English
 
-A corrective METAMORPH update.
+Updated the current-task panel in Development mode.
 
-- Fixed streaming text and Markdown rendering. Incoming fragments no longer trigger periodic full rebuilds of the unfinished block; completed blocks are preserved, and final message height matches the streamed layout.
-- Fixed Public builds from a combined dependency bundle: the build automatically verifies SHA-256 and isolates the pinned 26 llama runtime files.
+- The task panel shows the chat name, turn start time and duration, current model, work phase, and the next model or step number.
+- Information is arranged in adaptive rows with neutral surfaces and clearer spacing. Model and phase colors, tooltips, RU/EN localization, and compact mode are preserved.
+- Duplicate context and generation-speed indicators were removed from the task panel.
+- The Copy menu moved to the main panel beside Events; all four existing actions and their behavior are preserved.

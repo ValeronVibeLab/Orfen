@@ -261,6 +261,170 @@ internal static class ModelPanelUiCheck
                             setActivity.Invoke(window,new object?[]{ModelSourceKind.LocalGguf,file,phase,null,null});
                             if(!ReferenceEquals(activityDot.Fill,OrfenPalette.Get(brushKey)))throw new Exception($"Activity phase {phase} should use {brushKey}");
                         }
+                    var development=(LaboratoryPanel)Find<LaboratoryPanel>("EmbeddedLaboratory");
+                    AppText.Language="en";development.ApplyLanguage();
+                    var copyMenuButton=(Button)development.FindName("CopyMenuButton")!;
+                    var eventsButton=(Button)development.FindName("Events")!;
+                    var summaryActions=(StackPanel)development.FindName("SummaryActions")!;
+                    var copyMenu=copyMenuButton.ContextMenu;
+                    if(!summaryActions.Children.Contains(copyMenuButton)||copyMenuButton.Width!=eventsButton.Width||
+                       copyMenuButton.Height!=eventsButton.Height||copyMenu?.Items.Count!=4||copyMenuButton.Content?.ToString()!="Copy")
+                        throw new Exception("Copy menu should be beside Events at the same size and retain all four copy actions");
+                    copyMenuButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    if(copyMenu?.IsOpen!=true)throw new Exception("Copy button should still open its existing menu from the main task panel");
+                    copyMenu.IsOpen=false;
+                    var taskTitle=(TextBlock)development.FindName("TaskTitle")!;
+                    var started=(TextBlock)development.FindName("StartedText")!;
+                    var taskModel=(TextBlock)development.FindName("TaskModel")!;
+                    var taskClock=(TextBlock)development.FindName("Clock")!;
+                    var taskPhase=(TextBlock)development.FindName("Phase")!;
+                    var taskDot=(System.Windows.Shapes.Ellipse)development.FindName("TaskPhaseDot")!;
+                    var nextPrefix=(TextBlock)development.FindName("NextPrefixText")!;
+                    var nextModel=(TextBlock)development.FindName("NextModelText")!;
+                    var step=(TextBlock)development.FindName("StepText")!;
+                    AppText.Language="en";development.ApplyLanguage();
+                    typeof(LaboratoryPanel).GetMethod("SetModelLoaded",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(development,new object[]{false});
+                    if(taskPhase.Text!="Model not loaded"||!ReferenceEquals(taskDot.Fill,OrfenPalette.Get("NeutralDisabledBrush")))
+                        throw new Exception("Missing model should keep the task phase neutral and disabled");
+                    typeof(LaboratoryPanel).GetMethod("SetModelLoaded",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(development,new object[]{true});
+                    if(taskPhase.Text!="Waiting for task"||!ReferenceEquals(taskDot.Fill,OrfenPalette.Get("NeutralSecondaryBrush")))
+                        throw new Exception("Idle task panel should show the loaded-model waiting state");
+                    var beginTask=typeof(LaboratoryPanel).GetMethod("BeginTask",BindingFlags.Instance|BindingFlags.NonPublic)!;
+                    beginTask.Invoke(development,new object?[]{"Task panel fixture",Guid.NewGuid()});
+                    setActivity.Invoke(window,new object?[]{ModelSourceKind.OpenAiApi,"openai:gpt-example",ModelActivityPhase.Processing,ModelSourceKind.LocalGguf,file});
+                    if(taskTitle.Text!="Task panel fixture"||taskModel.Text!="gpt-example"||
+                       !ReferenceEquals(taskModel.Foreground,OrfenPalette.Get("ModelApiTextBrush"))||taskPhase.Text!="Processing"||
+                       !ReferenceEquals(taskDot.Fill,OrfenPalette.Get("NeutralHeadingBrush"))||nextPrefix.Text!="Next →"||
+                       nextModel.Text!="synthetic-panel-model"||!ReferenceEquals(nextModel.Foreground,OrfenPalette.Get("ModelLocalTextBrush"))||
+                       step.Visibility!=Visibility.Collapsed||taskClock.Text!="—")
+                        throw new Exception("API-to-GGUF task summary should separate current model, phase, next participant and timer");
+                    setActivity.Invoke(window,new object?[]{ModelSourceKind.LocalGguf,file,ModelActivityPhase.Generating,null,null});
+                    if(taskModel.Text!="synthetic-panel-model"||!ReferenceEquals(taskModel.Foreground,OrfenPalette.Get("ModelLocalTextBrush"))||
+                       taskPhase.Text!="Generating"||!ReferenceEquals(taskDot.Fill,OrfenPalette.Get("AgentGenerationPhaseBrush"))||
+                       nextPrefix.Visibility!=Visibility.Collapsed||step.Text!="Step —")
+                        throw new Exception("GGUF generation without a queued participant should show the model source and step placeholder");
+                    setActivity.Invoke(window,new object?[]{ModelSourceKind.LocalGguf,file,ModelActivityPhase.RunningTools,ModelSourceKind.OpenAiApi,"openai:gpt-example"});
+                    if(taskModel.Text!="synthetic-panel-model"||nextModel.Text!="gpt-example"||
+                       !ReferenceEquals(nextModel.Foreground,OrfenPalette.Get("ModelApiTextBrush"))||taskPhase.Text!="Running tools")
+                        throw new Exception("GGUF-to-API task summary should color the queued API model independently");
+                    setActivity.Invoke(window,new object?[]{ModelSourceKind.LocalGguf,file,ModelActivityPhase.Generating,null,null});
+                    var metricType=typeof(MainWindow).Assembly.GetType("Orfen.TaskMetrics")!;
+                    Type MetricList(string item)=>typeof(List<>).MakeGenericType(typeof(MainWindow).Assembly.GetType("Orfen."+item)!);
+                    object EmptyMetrics(string item)=>Activator.CreateInstance(MetricList(item))!;
+                    object MakeMetrics(string status,double duration,long currentStep)
+                    {
+                        var value=metricType.GetConstructors(BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic).Single(x=>x.GetParameters().Length==14).Invoke(new object?[]{
+                            Guid.NewGuid(),Guid.NewGuid(),"synthetic-panel-model",32768,DateTimeOffset.Now.AddMinutes(-1),duration,status,false,
+                            EmptyMetrics("ModelMetric"),EmptyMetrics("ToolMetric"),EmptyMetrics("TimeMetric"),EmptyMetrics("ResourcePoint"),0,0L});
+                        metricType.GetProperty("CurrentStep")!.SetValue(value,currentStep);
+                        return value;
+                    }
+                    var metric=MakeMetrics("completed",154000d,2);
+                    typeof(LaboratoryPanel).GetMethod("UpdateMetrics",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(development,new[]{metric});
+                    if(!taskTitle.Text.Equals("Task panel fixture",StringComparison.Ordinal)||
+                       !started.Text.StartsWith("Started ",StringComparison.Ordinal)||taskClock.Text!="00:02:34"||
+                       taskPhase.Text!="Cycle finished"||!ReferenceEquals(taskDot.Fill,OrfenPalette.Get("StatusSuccessBrush"))||
+                       step.Text!="Step 2"||nextPrefix.Visibility!=Visibility.Collapsed)
+                        throw new Exception("Completed task summary should freeze duration, keep the chat title and clear queued participants");
+                    typeof(LaboratoryPanel).GetMethod("UpdateMetrics",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(development,new[]{MakeMetrics("cancelled",154000d,2)});
+                    if(taskPhase.Text!="Cancelled"||!ReferenceEquals(taskDot.Fill,OrfenPalette.Get("NeutralSecondaryBrush")))
+                        throw new Exception("Cancelled task should use the existing neutral stop color");
+                    setActivity.Invoke(window,new object?[]{ModelSourceKind.OpenAiApi,"openai:gpt-example",ModelActivityPhase.Error,null,null});
+                    if(taskPhase.Text!="Error"||!ReferenceEquals(taskDot.Fill,OrfenPalette.Get("StatusErrorBrush")))
+                        throw new Exception("Task panel should preserve the existing error color");
+                    setActivity.Invoke(window,new object?[]{ModelSourceKind.LocalGguf,file,ModelActivityPhase.PreparingContext,null,null});
+                    if(taskClock.Text!="—"||started.Text!="Started —"||step.Text!="Step —"||taskPhase.Text!="Preparing context")
+                        throw new Exception("A new model turn should clear prior timing and step values");
+                    string longChat="Long task title "+new string('x',100),longModel=new string('q',100);
+                    var responsive=new LaboratoryPanel();
+                    var setChatTitle=typeof(LaboratoryPanel).GetMethod("SetCurrentChatTitle",BindingFlags.Instance|BindingFlags.NonPublic)!;
+                    var setModelActivity=typeof(LaboratoryPanel).GetMethod("SetModelActivity",BindingFlags.Instance|BindingFlags.NonPublic)!;
+                    setChatTitle.Invoke(responsive,new object?[]{longChat,Guid.NewGuid()});
+                    setModelActivity.Invoke(responsive,new object?[]{ModelSourceKind.OpenAiApi,"openai:"+longModel,ModelActivityPhase.Processing,"NeutralHeadingBrush",ModelSourceKind.LocalGguf,Path.Combine(AppContext.BaseDirectory,longModel+".gguf")});
+                    var responsiveTitle=(TextBlock)responsive.FindName("TaskTitle")!;var responsiveStarted=(TextBlock)responsive.FindName("StartedText")!;
+                    var responsiveModel=(TextBlock)responsive.FindName("TaskModel")!;var responsiveClock=(TextBlock)responsive.FindName("Clock")!;
+                    var responsivePhase=(TextBlock)responsive.FindName("Phase")!;var responsiveNext=(TextBlock)responsive.FindName("NextModelText")!;
+                    var fields=new[]{"TaskTitleField","StartedField","TaskModelField","ClockField","PhaseField","RunInfoField"}
+                        .Select(name=>(Border)responsive.FindName(name)!).ToArray();
+                    var leftFields=new[]{fields[0],fields[2],fields[4]};var rightFields=new[]{fields[1],fields[3],fields[5]};
+                    if(fields.Any(field=>field.Background.ToString()!=OrfenPalette.Get("SurfaceBrush171720").ToString()||
+                        field.BorderThickness!=new Thickness(0)||field.CornerRadius!=new CornerRadius(4)||field.Padding!=new Thickness(10,5,10,5)))
+                        throw new Exception("Task summary values should use the shared quiet local field surface and 10×5 DIP padding");
+                    void CaptureSummary(string name,double width)
+                    {
+                        var dpi=System.Windows.Media.VisualTreeHelper.GetDpi(responsive);
+                        var bitmap=new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(width*dpi.DpiScaleX),
+                            (int)Math.Ceiling(responsive.ActualHeight*dpi.DpiScaleY),96*dpi.DpiScaleX,96*dpi.DpiScaleY,
+                            System.Windows.Media.PixelFormats.Pbgra32);
+                        bitmap.Render(responsive);
+                        var encoder=new System.Windows.Media.Imaging.PngBitmapEncoder();
+                        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+                        using var stream=File.Create(Path.Combine(AppContext.BaseDirectory,name));encoder.Save(stream);
+                    }
+                    void LayoutResponsive(double width)
+                    {
+                        responsive.Measure(new Size(width,800));responsive.Arrange(new Rect(0,0,width,responsive.DesiredSize.Height));responsive.UpdateLayout();
+                    }
+                    string layoutReport=Path.Combine(AppContext.BaseDirectory,"task-summary-layout.txt");
+                    File.WriteAllText(layoutReport,"Width (DIP) | DetailsBorder height (DIP)\n");
+                    AppText.Language="ru";responsive.ApplyLanguage();
+                    typeof(LaboratoryPanel).GetMethod("SetModelLoaded",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(responsive,new object[]{false});
+                    LayoutResponsive(360);CaptureSummary("task-summary-model-not-loaded-ru.png",360);
+                    typeof(LaboratoryPanel).GetMethod("SetModelLoaded",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(responsive,new object[]{true});
+                    LayoutResponsive(360);CaptureSummary("task-summary-waiting-ru.png",360);
+                    AppText.Language="en";responsive.ApplyLanguage();
+                    setChatTitle.Invoke(responsive,new object?[]{longChat,Guid.NewGuid()});
+                    setModelActivity.Invoke(responsive,new object?[]{ModelSourceKind.OpenAiApi,"openai:"+longModel,ModelActivityPhase.Processing,"NeutralHeadingBrush",ModelSourceKind.LocalGguf,Path.Combine(AppContext.BaseDirectory,longModel+".gguf")});
+                    if(responsiveTitle.TextTrimming!=TextTrimming.CharacterEllipsis||responsiveModel.TextTrimming!=TextTrimming.CharacterEllipsis||
+                       responsiveNext.TextTrimming!=TextTrimming.CharacterEllipsis||responsiveTitle.ToolTip?.ToString()!=longChat||responsiveNext.ToolTip?.ToString()!=longModel)
+                        throw new Exception("Long task and model names should trim visually while retaining full tooltips");
+                    foreach(double width in new[]{280d,360d,520d})
+                    {
+                        LayoutResponsive(width);
+                        File.AppendAllText(layoutReport,$"{width:0} | {((FrameworkElement)responsive.FindName("DetailsBorder")!).ActualHeight:0.0}\n");
+                        Rect Bounds(FrameworkElement element)=>new(element.TranslatePoint(new Point(),responsive),element.RenderSize);
+                        if(Bounds(responsiveTitle).IntersectsWith(Bounds(responsiveStarted))||Bounds(responsiveModel).IntersectsWith(Bounds(responsiveClock))||
+                           Bounds(responsivePhase).IntersectsWith(Bounds(responsiveNext))||responsiveClock.ActualWidth<80)
+                            throw new Exception($"Task summary fields overlap or the timer is clipped at panel width {width}");
+                        double rightX=Bounds(rightFields[0]).X,rightWidth=Bounds(rightFields[0]).Width;
+                        if(rightFields.Skip(1).Any(field=>Math.Abs(Bounds(field).X-rightX)>0.5||Math.Abs(Bounds(field).Width-rightWidth)>0.5)||
+                           leftFields.Skip(1).Any(field=>Math.Abs(Bounds(field).Width-Bounds(leftFields[0]).Width)>0.5)||
+                           leftFields.Any(field=>Math.Abs((Bounds(field).Right+Bounds(rightFields[0]).Left)/2-Bounds(rightFields[0]).Left)>3.5))
+                            throw new Exception($"Shared summary columns or consistent center gutter failed at panel width {width}");
+                        if(rightFields.Any(field=>Bounds(field).Right-Bounds((FrameworkElement)field.Child).Right<8))
+                            throw new Exception($"Right values should retain a visible inset from the panel edge at width {width}");
+                        CaptureSummary($"task-summary-{(int)width}.png",width);
+                    }
+                    setModelActivity.Invoke(responsive,new object?[]{ModelSourceKind.LocalGguf,file,ModelActivityPhase.Generating,"AgentGenerationPhaseBrush",null,null});
+                    LayoutResponsive(360);CaptureSummary("task-summary-generating-gguf-en.png",360);
+                    setModelActivity.Invoke(responsive,new object?[]{ModelSourceKind.LocalGguf,file,ModelActivityPhase.RunningTools,"DevelopmentHighlightBrush",ModelSourceKind.OpenAiApi,"openai:gpt-example"});
+                    LayoutResponsive(360);CaptureSummary("task-summary-tools-gguf-api-en.png",360);
+                    setModelActivity.Invoke(responsive,new object?[]{ModelSourceKind.OpenAiApi,"openai:gpt-example",ModelActivityPhase.Processing,"NeutralHeadingBrush",ModelSourceKind.LocalGguf,file});
+                    LayoutResponsive(360);CaptureSummary("task-summary-api-gguf-en.png",360);
+                    typeof(LaboratoryPanel).GetMethod("UpdateMetrics",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(responsive,new[]{MakeMetrics("completed",154000d,2)});
+                    LayoutResponsive(360);CaptureSummary("task-summary-completed-en.png",360);
+                    setModelActivity.Invoke(responsive,new object?[]{ModelSourceKind.OpenAiApi,"openai:gpt-example",ModelActivityPhase.Error,"StatusErrorBrush",null,null});
+                    LayoutResponsive(360);CaptureSummary("task-summary-error-en.png",360);
+                    AppText.Language="ru";responsive.ApplyLanguage();
+                    setModelActivity.Invoke(responsive,new object?[]{ModelSourceKind.OpenAiApi,"openai:gpt-example",ModelActivityPhase.Planning,"DevelopmentHighlightBrush",ModelSourceKind.LocalGguf,file});
+                    LayoutResponsive(360);CaptureSummary("task-summary-planning-ru.png",360);
+                    AppText.Language="en";responsive.ApplyLanguage();
+                    typeof(LaboratoryPanel).GetMethod("SetCompact",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(responsive,new object[]{true});
+                    LayoutResponsive(360);
+                    if(((FrameworkElement)responsive.FindName("SummaryTop")!).Visibility!=Visibility.Collapsed||
+                       ((FrameworkElement)responsive.FindName("ModelSummary")!).Visibility!=Visibility.Visible||
+                       ((FrameworkElement)responsive.FindName("PhaseSummary")!).Visibility!=Visibility.Visible)
+                        throw new Exception("Compact task summary should retain model, timer, phase and right-side status");
+                    File.AppendAllText(layoutReport,$"Compact 360 | {((FrameworkElement)responsive.FindName("DetailsBorder")!).ActualHeight:0.0}\n");
+                    CaptureSummary("task-summary-compact-360.png",360);
+                    AppText.Language="ru";development.ApplyLanguage();
+                    if(copyMenuButton.Content?.ToString()!="Копировать")throw new Exception("Copy menu button should localize with the development panel");
+                    setActivity.Invoke(window,new object?[]{ModelSourceKind.OpenAiApi,"openai:gpt-example",ModelActivityPhase.Planning,ModelSourceKind.LocalGguf,file});
+                    if(taskPhase.Text!="Планирование"||nextPrefix.Text!="Далее →"||started.Text!="Начало —"||
+                       !ReferenceEquals(taskModel.Foreground,OrfenPalette.Get("ModelApiTextBrush"))||
+                       !ReferenceEquals(nextModel.Foreground,OrfenPalette.Get("ModelLocalTextBrush")))
+                        throw new Exception("Russian task summary should localize labels and preserve per-source model colors");
+                    AppText.Language=savedLanguage;development.ApplyLanguage();
                     }
                     finally{AppText.Language=savedLanguage;typeof(MainWindow).GetMethod("SetActivityStatus",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,new object?[]{AppText.StatusNoModel});}
                     File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"model-panel-ui-result.txt"),"PASS: modes, guard, picker geometry, local history selection, order, persistence, generation lock");
