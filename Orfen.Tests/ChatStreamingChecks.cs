@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Threading;
+using System.Reflection;
 using Orfen;
 
 internal static class ChatStreamingChecks
@@ -17,7 +18,7 @@ internal static class ChatStreamingChecks
 
     static void CheckAll()
     {
-        CheckHeightReservation();
+        RunFrameDiagnostic();
         string fence=new string((char)96,3);
         string[] samples=[
             "# Заголовок\n\n**Жирный** и *курсив*\n\n- Один\n  - Два\n\n> Цитата\n\nКонец.",
@@ -30,6 +31,18 @@ internal static class ChatStreamingChecks
             "_слово_ продолжение текста, далее"
         ];
         var font=new FontFamily("Segoe UI");var brush=Brushes.White;
+        var plain=new ChatMessageBody();
+        const string plainSource="A plain streamed response must grow once without replacing its earlier text.";
+        for(int i=1;i<=plainSource.Length;i++)plain.UpdatePlainStreaming(plainSource[..i],font,brush);
+        if(DocumentText(plain.Document).TrimEnd('\r','\n')!=plainSource||plain.CopyText!=plainSource)
+            throw new Exception("Plain streaming duplicated or lost visible/copied text.");
+        var stable=new ChatMessageBody();
+        stable.UpdateStreaming("First completed block\n\nSecond",font,brush);
+        var committedBlock=stable.Document.Blocks.FirstBlock;
+        var buildsBefore=stable.StreamBlockBuildCount;
+        stable.UpdateStreaming("First completed block\n\nSecond continues",font,brush);
+        if(!ReferenceEquals(committedBlock,stable.Document.Blocks.FirstBlock)||stable.StreamBlockBuildCount!=buildsBefore)
+            throw new Exception("A completed Markdown block was rebuilt while its following paragraph streamed.");
         foreach(var sample in samples)
         foreach(int step in sample.Length<200 ? new[]{1,17,256} : new[]{128,512,1024})
         {
@@ -67,10 +80,8 @@ internal static class ChatStreamingChecks
         changing.SetFormatted("Changed\n\nSecond",font,brush);
         if(Signature(changing.Document)!=Signature(ChatMarkdownRenderer.Render("Changed\n\nSecond",font,brush)))
             throw new Exception("Changed prefix was retained.");
-        if(changing.StreamHeightReserveDip!=0)throw new Exception("Formatting completion retained streaming height.");
         var cancelled=new ChatMessageBody();cancelled.UpdateStreaming("Temporary text",font,brush);
         cancelled.SetPlain("Temporary text");
-        if(cancelled.StreamHeightReserveDip!=0)throw new Exception("Cancellation retained streaming height.");
         var dispatcher=Dispatcher.CurrentDispatcher;
         var oldContext=SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dispatcher));
@@ -82,40 +93,115 @@ internal static class ChatStreamingChecks
             if(!AwaitOnDispatcher(asyncBody.FinishStreamingAsync(final,font,brush)) ||
                Signature(asyncBody.Document)!=Signature(ChatMarkdownRenderer.Render(final,font,brush)) ||
                asyncBody.CopyText!=final)throw new Exception("Asynchronous final document differs.");
-            if(asyncBody.StreamHeightReserveDip!=0)throw new Exception("Async completion retained streaming height.");
         }
         finally{SynchronizationContext.SetSynchronizationContext(oldContext);}
     }
 
-    static void CheckHeightReservation()
+    static void RunFrameDiagnostic()
     {
-        const double line=24,width=420;
-        static void Equal(double expected,double actual,string label)
+        string[] samples=[
+            "A streamed sentence whose words must remain in order while the answer grows.",
+            "Русский поток: слова должны оставаться на месте и появляться ровно один раз.",
+            "# Header\n\nParagraph with **bold** and [link](https://example.org).\n\n- first\n- second\n\n```csharp\nint n = 1;\n```\n\n| A | B |\n| --- | --- |\n| x | y |"
+        ];
+        foreach(var sample in samples)
         {
-            if(Math.Abs(expected-actual)>0.01)throw new Exception($"Height reserve {label}: expected {expected}, got {actual}.");
+            var body=new ChatMessageBody{Width=620};
+            using var host=new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("Stream frame diagnostic")
+                {Width=660,Height=440,WindowStyle=unchecked((int)0x80000000)});
+            var root=new ScrollViewer{Width=640,Height=400,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=body};
+            host.RootVisual=root;
+            var font=new FontFamily("Segoe UI");var brush=Brushes.White;
+            int updates=0,visibleRevisions=0,visibleMismatches=0;long blockBuilds=0;
+            string prior="";
+            int step=sample.Length<200?1:8;
+            for(int i=Math.Min(step,sample.Length);;i=Math.Min(i+step,sample.Length))
+            {
+                body.UpdateStreaming(sample[..i],font,brush);root.UpdateLayout();
+                updates++;blockBuilds=Math.Max(blockBuilds,(long)(typeof(ChatMessageBody).GetProperty("StreamBlockBuildCount",BindingFlags.Instance|BindingFlags.NonPublic)?.GetValue(body)??0L));
+                var now=VisibleText(body);
+                if(prior.Length>0&&!now.StartsWith(prior,StringComparison.Ordinal))visibleRevisions++;
+                if(sample==samples[0]||sample==samples[1])
+                    if(!now.TrimEnd('\r','\n').Equals(sample[..i],StringComparison.Ordinal))visibleMismatches++;
+                prior=now;
+                if(i==sample.Length)break;
+            }
+            double streamExtent=InnerScroll(body)?.ExtentHeight??body.ActualHeight;
+            body.SetFormatted(sample,font,brush);root.UpdateLayout();
+            double finalExtent=InnerScroll(body)?.ExtentHeight??body.ActualHeight;
+            if(sample==samples[0]||sample==samples[1])
+            {
+                if(visibleMismatches!=0||visibleRevisions!=0)throw new Exception($"Plain streaming text changed or duplicated across frames: mismatches={visibleMismatches}, revisions={visibleRevisions}.");
+                if(blockBuilds>updates/8)throw new Exception($"Plain streaming tail was rebuilt too often: builds={blockBuilds}, frames={updates}.");
+            }
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{kind="markdown-frame-diagnostic",sourceChars=sample.Length,updates,blockBuilds,visibleRevisions,visibleMismatches,streamExtentDip=Math.Round(streamExtent,1),finalExtentDip=Math.Round(finalExtent,1),extentDeltaDip=Math.Round(finalExtent-streamExtent,1)}));
         }
-        var gradual=new ChatStreamHeightReservation();
-        Equal(0,gradual.Observe(width,5*line,line),"5 lines");
-        Equal(0,gradual.Observe(width,6*line,line),"6 lines");
-        Equal(line,gradual.Observe(width,5*line,line),"6 to 5 lines");
-        Equal(0,gradual.Observe(width,6*line,line),"reserved line consumed");
-        Equal(0,gradual.Observe(width,7*line,line),"7 lines");
+        string resizeSource="A long wrapped paragraph that changes width while it streams, followed by a list.\n\n- first\n- second\n\n";
+        foreach(double width in new[]{420d,620d,880d})
+        {
+            var body=new ChatMessageBody{Width=420};
+            using var host=new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("Stream width diagnostic")
+                {Width=460,Height=440,WindowStyle=unchecked((int)0x80000000)});
+            var root=new ScrollViewer{Width=440,Height=400,Content=body};host.RootVisual=root;
+            var font=new FontFamily("Segoe UI");var brush=Brushes.White;
+            int halfway=resizeSource.Length/2;
+            for(int i=17;i<halfway;i+=17)body.UpdateStreaming(resizeSource[..i],font,brush);
+            body.UpdateStreaming(resizeSource[..halfway],font,brush);
+            body.Width=width;root.Width=width+20;root.UpdateLayout();
+            for(int i=halfway+17;i<resizeSource.Length;i+=17)body.UpdateStreaming(resizeSource[..i],font,brush);
+            body.UpdateStreaming(resizeSource,font,brush);root.UpdateLayout();
+            double streamExtent=InnerScroll(body)?.ExtentHeight??body.ActualHeight;
+            body.SetFormatted(resizeSource,font,brush);root.UpdateLayout();
+            double finalExtent=InnerScroll(body)?.ExtentHeight??body.ActualHeight;
+            if(Math.Abs(finalExtent-streamExtent)>1.0)throw new Exception($"Streaming/final height differs at width {width}: {finalExtent-streamExtent:F1} DIP.");
+        }
+        string unit="## Проверка потока / Streaming\n\nТекст с **жирным** и *курсивом*, [ссылка](https://example.org).\n\n"+
+            "- Первый пункт\n  - Вложенный пункт\n\n> Цитата\n\n```csharp\n  int answer = 42;\n  Console.WriteLine(answer);\n```\n\n"+
+            "| Name | Value |\n| --- | ---: |\n| **Alpha** | 42 |\n\n";
+        var stress=string.Concat(Enumerable.Repeat(unit,45));
+        var stressBody=new ChatMessageBody{Width=620};
+        using(var host=new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("Long Markdown stream diagnostic")
+            {Width=660,Height=440,WindowStyle=unchecked((int)0x80000000)}))
+        {
+            var root=new ScrollViewer{Width=640,Height=400,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=stressBody};host.RootVisual=root;
+            var font=new FontFamily("Segoe UI");var brush=Brushes.White;int updates=0;long builds=0;
+            const int step=256;
+            for(int i=step;i<stress.Length;i+=step){stressBody.UpdateStreaming(stress[..i],font,brush);updates++;builds=Math.Max(builds,stressBody.StreamBlockBuildCount);}
+            stressBody.UpdateStreaming(stress,font,brush);updates++;builds=Math.Max(builds,stressBody.StreamBlockBuildCount);root.UpdateLayout();
+            double streamExtent=InnerScroll(stressBody)?.ExtentHeight??stressBody.ActualHeight;
+            stressBody.SetFormatted(stress,font,brush);root.UpdateLayout();double finalExtent=InnerScroll(stressBody)?.ExtentHeight??stressBody.ActualHeight;
+            if(Math.Abs(finalExtent-streamExtent)>1.0)throw new Exception($"Streaming/final Markdown height differs by {finalExtent-streamExtent:F1} DIP.");
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{kind="markdown-long-frame-diagnostic",sourceChars=stress.Length,updates,blockBuilds=builds,streamExtentDip=Math.Round(streamExtent,1),finalExtentDip=Math.Round(finalExtent,1),extentDeltaDip=Math.Round(finalExtent-streamExtent,1)}));
+        }
+    }
 
-        var restructure=new ChatStreamHeightReservation();
-        restructure.Observe(width,6*line,line);
-        Equal(line,restructure.Observe(width,5*line,line),"restructure reserve");
-        Equal(0,restructure.Observe(width,3*line,line),"large restructure clears reserve");
+    static string VisibleText(DependencyObject root)
+    {
+        if(root is ChatMessageBody body)return DocumentText(body.Document);
+        if(root is TextBox box)return box.Text;
+        if(root is TextBlock block)return string.Concat(block.Inlines.Select(InlineText));
+        if(root is Border border&&border.Child!=null)return VisibleText(border.Child);
+        if(root is Panel panel)return string.Join("",panel.Children.Cast<UIElement>().Select(VisibleText));
+        if(root is ScrollViewer scroll&&scroll.Content is DependencyObject content)return VisibleText(content);
+        return "";
+    }
 
-        var bounded=new ChatStreamHeightReservation();
-        bounded.Observe(width,6*line,line);
-        Equal(line/2,bounded.Observe(width,5.5*line,line),"small shrink");
-        Equal(line,bounded.Observe(width,5*line,line),"cumulative shrink cap");
-        Equal(0,bounded.Observe(width+80,7*line,line),"width change clears reserve");
+    static string DocumentText(FlowDocument document)=>string.Join("",document.Blocks.Cast<Block>().Select(block=>block is BlockUIContainer ui&&ui.Child is DependencyObject child?VisibleText(child):new TextRange(block.ContentStart,block.ContentEnd).Text));
 
-        var lifecycle=new ChatStreamHeightReservation();
-        lifecycle.Observe(width,6*line,line);
-        Equal(line,lifecycle.Observe(width,5*line,line),"lifecycle reserve");
-        lifecycle.Reset();Equal(0,lifecycle.ReservedDip,"completion/cancellation reset");
+    static string InlineText(Inline inline)=>inline switch
+    {
+        Run run=>run.Text,
+        Span span=>string.Concat(span.Inlines.Select(InlineText)),
+        LineBreak=>"\n",
+        _=>inline.ToString()??""
+    };
+
+    static ScrollViewer? InnerScroll(DependencyObject root)
+    {
+        if(root is ScrollViewer viewer&&viewer!=LogicalTreeHelper.GetParent(root))return viewer;
+        for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++)
+        {var result=InnerScroll(VisualTreeHelper.GetChild(root,i));if(result!=null)return result;}
+        return null;
     }
 
     static bool AwaitOnDispatcher(Task<bool> task)

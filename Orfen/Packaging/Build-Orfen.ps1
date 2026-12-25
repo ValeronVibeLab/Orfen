@@ -13,11 +13,14 @@ $version=([string]$projectXml.Project.PropertyGroup.Version).Trim()
 if(!$version){throw 'Project version missing.'}
 $sdk=(dotnet --version).Trim()
 if($LASTEXITCODE -ne 0 -or $sdk -ne (Get-Content (Join-Path $PSScriptRoot 'SDK-VERSION.txt') -Raw).Trim()){throw 'Incorrect .NET SDK version.'}
+if(!(Test-Path -LiteralPath $DependencyRoot -PathType Container)){throw "Incompatible Public dependency root '$DependencyRoot': directory is missing. Run Install-OrfenPublicRuntime.ps1 or pass a compatible -DependencyRoot."}
 $dependencyRoot=(Resolve-Path -LiteralPath $DependencyRoot).Path
-Assert-OrfenDependencyManifest $dependencyRoot (Join-Path $dependencyRoot 'MANIFEST.sha256') @('llama/')
-$llama=Join-Path $dependencyRoot 'llama'
 $pinned=Join-Path $PSScriptRoot 'PUBLIC-LLAMA.sha256'
-if((Get-FileHash -LiteralPath $pinned).Hash -ne (Get-FileHash -LiteralPath (Join-Path $dependencyRoot 'MANIFEST.sha256')).Hash){throw 'Runtime manifest is not the pinned public manifest.'}
+$runtimeSource=Test-OrfenPublicRuntimeSource $dependencyRoot $pinned
+$pinnedEntries=$runtimeSource.Entries
+$llama=$runtimeSource.LlamaRoot
+if($runtimeSource.RequiresIsolation){Write-Host "Public runtime verified; staging $($pinnedEntries.Count) pinned files in temporary build scratch."}
+else{Write-Host "Using exact pinned Public runtime ($($pinnedEntries.Count) files)."}
 $output=[IO.Path]::GetFullPath($OutputPath)
 if(Test-Path -LiteralPath $output){throw 'Output directory must be new.'}
 if(!(Test-OrfenWithinPath $output ([IO.Path]::GetTempPath()))){throw 'Local test output must be under the temporary directory.'}
@@ -26,12 +29,15 @@ New-Item -ItemType Directory -Path $scratch | Out-Null
 $previous=$env:ORFEN_LLAMA_RUNTIME_DIR
 $buildSucceeded=$false
 try {
+    if($runtimeSource.RequiresIsolation){
+        $runtimeStage=New-OrfenPublicRuntimeStage $dependencyRoot $pinned (Join-Path $scratch 'public-runtime')
+        $llama=Join-Path $runtimeStage 'llama'
+    }
     $env:ORFEN_LLAMA_RUNTIME_DIR=$null
     & dotnet publish (Join-Path $projectRoot 'Orfen.csproj') -c Release -r win-x64 --self-contained true --artifacts-path $scratch -p:CoreBuild=true -p:OrfenPackagingBuild=true -p:RestoreLockedMode=true -p:OrfenEdition=Public -p:OrfenLocalTestPackaging=true -p:ExcludeLlamaRuntime=true -p:PublishSingleFile=false -p:DebugType=None -o $output 2>&1 | Tee-Object -FilePath (Join-Path $scratch 'publish.log')
     if($LASTEXITCODE -ne 0){throw 'Publish failed.'}
-    foreach($line in Get-Content -LiteralPath $pinned){
-        if($line -notmatch '^[a-f0-9]{64} \*llama/([A-Za-z0-9_.-]+)$'){throw 'Invalid runtime manifest.'}
-        Copy-Item -LiteralPath (Join-Path $llama $Matches[1]) -Destination $output
+    foreach($entry in $pinnedEntries){
+        Copy-Item -LiteralPath (Join-Path $llama $entry.Name) -Destination $output
     }
     Copy-Item (Join-Path $projectRoot '..\LICENSE') (Join-Path $output 'LICENSE')
     Copy-Item (Join-Path $PSScriptRoot 'PUBLIC-README.txt') (Join-Path $output 'README.txt')

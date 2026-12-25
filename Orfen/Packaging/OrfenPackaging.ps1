@@ -31,6 +31,58 @@ function Assert-OrfenDependencyManifest([string]$Root,[string]$Manifest,[string[
     }
 }
 
+function Get-OrfenPinnedPublicRuntimeEntries([string]$ManifestPath) {
+    if(!(Test-Path -LiteralPath $ManifestPath -PathType Leaf)){throw "Missing pinned Public runtime manifest: $ManifestPath"}
+    $entries=[Collections.Generic.List[object]]::new()
+    $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach($line in Get-Content -LiteralPath $ManifestPath){
+        if($line -notmatch '^([a-fA-F0-9]{64}) \*llama/([A-Za-z0-9_.-]+)$'){throw "Invalid pinned Public runtime entry in $ManifestPath"}
+        $relative="llama/$($Matches[2])"
+        if(!$seen.Add($relative)){throw "Duplicate pinned Public runtime entry: $relative"}
+        $entries.Add([pscustomobject]@{Hash=$Matches[1].ToLowerInvariant();Relative=$relative;Name=$Matches[2]})
+    }
+    if(!$entries.Count){throw "Pinned Public runtime manifest is empty: $ManifestPath"}
+    return ,$entries.ToArray()
+}
+
+function Test-OrfenPublicRuntimeSource([string]$DependencyRoot,[string]$PinnedManifestPath) {
+    $root=(Resolve-Path -LiteralPath $DependencyRoot).Path
+    $entries=Get-OrfenPinnedPublicRuntimeEntries $PinnedManifestPath
+    $manifest=Join-Path $root 'MANIFEST.sha256'
+    if(!(Test-Path -LiteralPath $manifest -PathType Leaf)){throw "Incompatible Public dependency root '$root': MANIFEST.sha256 is missing. Use the installed 26-file Public runtime, or a combined dependency root containing llama/ and its manifest."}
+    $isExact=((Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $PinnedManifestPath -Algorithm SHA256).Hash)
+    if(!$isExact){
+        $llama=Join-Path $root 'llama'
+        if(!(Test-Path -LiteralPath $llama -PathType Container)){throw "Incompatible Public dependency root '$root': expected a Public runtime manifest or a combined root with llama/. Use Install-OrfenPublicRuntime.ps1 or pass a compatible -DependencyRoot."}
+        Assert-OrfenDependencyManifest $root $manifest @('llama/')
+    }
+    $llamaRoot=Join-Path $root 'llama'
+    foreach($entry in $entries){
+        $file=Join-Path $llamaRoot $entry.Name
+        if(!(Test-Path -LiteralPath $file -PathType Leaf)){throw "Public runtime is missing $($entry.Relative). Install the pinned runtime or repair the source dependency root."}
+        if((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $entry.Hash){throw "Public runtime SHA-256 mismatch for $($entry.Relative). Restore the file matching PUBLIC-LLAMA.sha256; no runtime files were substituted."}
+    }
+    return [pscustomobject]@{Root=$root;LlamaRoot=$llamaRoot;Entries=$entries;RequiresIsolation=(!$isExact)}
+}
+
+function New-OrfenPublicRuntimeStage([string]$DependencyRoot,[string]$PinnedManifestPath,[string]$StagePath) {
+    $stage=[IO.Path]::GetFullPath($StagePath)
+    if(!(Test-OrfenWithinPath $stage ([IO.Path]::GetTempPath()))){throw 'Public runtime staging is restricted to the temporary directory.'}
+    if(Test-Path -LiteralPath $stage){throw 'Public runtime staging path must be new.'}
+    $source=Test-OrfenPublicRuntimeSource $DependencyRoot $PinnedManifestPath
+    $llama=Join-Path $stage 'llama'
+    New-Item -ItemType Directory -Path $llama -Force | Out-Null
+    try {
+        foreach($entry in $source.Entries){Copy-Item -LiteralPath (Join-Path $source.LlamaRoot $entry.Name) -Destination (Join-Path $llama $entry.Name)}
+        Copy-Item -LiteralPath $PinnedManifestPath -Destination (Join-Path $stage 'MANIFEST.sha256')
+        Assert-OrfenDependencyManifest $stage (Join-Path $stage 'MANIFEST.sha256') @('llama/')
+        return $stage
+    } catch {
+        if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage -Recurse -Force}
+        throw
+    }
+}
+
 function Get-OrfenFiles([string]$Root) {
     @(Get-ChildItem -LiteralPath $Root -Recurse -File -Force | Sort-Object FullName)
 }

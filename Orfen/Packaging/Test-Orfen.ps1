@@ -31,6 +31,7 @@ if($BuildPath){
     }
     return
 }
+& (Join-Path $PSScriptRoot 'Test-OrfenPublicRuntimeResolution.ps1')
 $scratch=Join-Path ([IO.Path]::GetTempPath()) ('Orfen-tests-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $scratch | Out-Null
 try {

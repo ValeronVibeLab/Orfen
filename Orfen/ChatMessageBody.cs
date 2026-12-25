@@ -15,6 +15,10 @@ internal sealed class ChatMessageBody : Emoji.Wpf.RichTextBox
     string? originalSource;
     ChatMarkdownStream? streaming;
     ChatMarkdownStream? lastStream;
+    FlowDocument? plainStreamDocument;
+    Paragraph? plainStreamParagraph;
+    Run? plainStreamRun;
+    string plainStreamSource="";
     string streamSource="";
     FontFamily? streamFont;
     Brush? streamBrush;
@@ -26,7 +30,6 @@ internal sealed class ChatMessageBody : Emoji.Wpf.RichTextBox
     internal int StreamParseCount => (streaming??lastStream)?.ParseCount ?? 0;
     internal long StreamProcessedChars => (streaming??lastStream)?.ProcessedChars ?? 0;
     internal long StreamBlockBuildCount => (streaming??lastStream)?.BlockBuildCount ?? 0;
-    internal double StreamHeightReserveDip => (streaming??lastStream)?.HeightReserveDip ?? 0;
     internal string? StreamError => (streaming??lastStream)?.LastError;
     internal bool HasActiveSelection => selectionAnchor!=null || !Selection.IsEmpty ||
         (IsKeyboardFocusWithin && System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.TextBox box && box.SelectionLength>0);
@@ -35,6 +38,7 @@ internal sealed class ChatMessageBody : Emoji.Wpf.RichTextBox
     {
         // Read-only documents can still host clickable links and code-copy buttons.
         IsReadOnly = true;
+        IsUndoEnabled = false;
         IsDocumentEnabled = true;
         PreviewMouseLeftButtonDown+=BeginPreviewSelection;
         PreviewMouseMove+=(_,e)=>
@@ -82,7 +86,7 @@ internal sealed class ChatMessageBody : Emoji.Wpf.RichTextBox
     {
         originalSource=text;
         documentVersion++;
-        streaming?.ClearHeightReserve();streaming=null; lastStream=null;
+        streaming=null;lastStream=null;plainStreamDocument=null;plainStreamParagraph=null;plainStreamRun=null;plainStreamSource="";
         if (formattedCopy != null) Text = string.Empty;
         formattedCopy = null;
         Text = text;
@@ -92,9 +96,10 @@ internal sealed class ChatMessageBody : Emoji.Wpf.RichTextBox
     {
         originalSource=source;
         documentVersion++;
+        plainStreamDocument=null;plainStreamParagraph=null;plainStreamRun=null;plainStreamSource="";
         if(streaming is { } current)
         {
-            current.ClearHeightReserve();streaming=null; lastStream=current;
+            streaming=null; lastStream=current;
             current.RecordFullRender(source.Length);
         }
         var document = ChatMarkdownRenderer.Render(source, font, foreground, this);
@@ -132,7 +137,7 @@ internal sealed class ChatMessageBody : Emoji.Wpf.RichTextBox
             }
             if(document.Blocks.Count==0)document.Blocks.Add(new Paragraph());
             if(version!=documentVersion || HasActiveSelection)return false;
-            streaming.ClearHeightReserve();lastStream=streaming;streaming=null;
+            lastStream=streaming;streaming=null;
             lastStream?.RecordFullRender(source.Length);
             formattedCopy=source;Document=document;
             return true;
@@ -149,6 +154,7 @@ internal sealed class ChatMessageBody : Emoji.Wpf.RichTextBox
     {
         originalSource=source;
         documentVersion++;
+        plainStreamDocument=null;plainStreamParagraph=null;plainStreamRun=null;plainStreamSource="";
         if(streaming==null)
         {
             lastStream=null;
@@ -158,5 +164,32 @@ internal sealed class ChatMessageBody : Emoji.Wpf.RichTextBox
         streaming.Update(source);
         streamSource=source; streamFont=font; streamBrush=foreground;
         formattedCopy=source;
+    }
+
+    // The non-Markdown display path also receives cumulative snapshots. Keep
+    // one live WPF run and append only its new suffix instead of replacing the
+    // whole RichTextBox document on each 75 ms display flush.
+    internal void UpdatePlainStreaming(string source,FontFamily font,Brush foreground)
+    {
+        originalSource=source;formattedCopy=source;documentVersion++;
+        if(plainStreamDocument==null||!source.StartsWith(plainStreamSource,StringComparison.Ordinal))
+        {
+            streaming=null;lastStream=null;
+            plainStreamDocument=ChatMarkdownRenderer.CreateDocument(font,foreground);
+            plainStreamParagraph=new Paragraph{Margin=new Thickness(0)};
+            plainStreamRun=new Run(source);plainStreamParagraph.Inlines.Add(plainStreamRun);
+            plainStreamDocument.Blocks.Add(plainStreamParagraph);Document=plainStreamDocument;
+        }
+        else if(source.Length>plainStreamSource.Length)
+        {
+            if(plainStreamRun==null||plainStreamParagraph==null)
+            {
+                plainStreamParagraph=new Paragraph{Margin=new Thickness(0)};
+                plainStreamRun=new Run();plainStreamParagraph.Inlines.Add(plainStreamRun);
+                plainStreamDocument.Blocks.Add(plainStreamParagraph);
+            }
+            plainStreamRun.Text+=source[plainStreamSource.Length..];
+        }
+        plainStreamSource=source;
     }
 }

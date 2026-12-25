@@ -1,4 +1,4 @@
-# Project Orfen 0.8.0-beta — METAMORPH
+# Project Orfen 0.8.1-beta — METAMORPH
 
 <img src="Orfen/Assets/OrfenIcon.png" width="64" height="64" alt="Orfen symbol">
 
@@ -21,6 +21,8 @@ $output = Join-Path $env:TEMP ('Orfen-Public-' + [guid]::NewGuid().ToString('N')
 & ./Orfen/Packaging/Test-Orfen.ps1 -BuildPath $output
 ```
 
+For a combined development dependency directory, pass `-DependencyRoot <path>` to `Build-Orfen.ps1`. The script selects and verifies the pinned Public runtime automatically; do not copy the files manually.
+
 ## English
 
 The Windows 10/11 x64 app supports local GGUF and OpenAI API models, chat, development tools, context inspection and monitoring. Public excludes the voice subsystem.
@@ -32,11 +34,11 @@ See README.txt in the binary package for details. Models are supplied separately
 Build with .NET SDK 10.0.401. Obtain the pinned runtime using [Dependencies](DEPENDENCIES.md), then run the PowerShell commands above.
 
 See LICENSE and THIRD_PARTY_NOTICES.md for licensing. User data is stored locally. Keep models and profiles outside the source tree.
-## METAMORPH 0.8.0-beta
+## METAMORPH 0.8.1-beta
 
-Русский: в чате доступны форматирование Markdown, таблицы, ссылки и подсветка синтаксиса в блоках кода. Форматированный потоковый вывод следует за новым ответом, пока пользователь остаётся у нижнего края. Добавлены поиск по текущему диалогу, экспорт в Markdown и действия редактирования, повторной генерации и удаления сообщений в обычном чате. Настройки, мониторинг и логи можно просматривать в области диалога. Расширены просмотр контекста и редактирование инструкций; улучшены порядок участников совместного чата, авторство и статистика ответов.
+Русский: в чате доступны форматирование Markdown, таблицы, ссылки и подсветка синтаксиса в блоках кода. Потоковая отрисовка сохраняет завершённые блоки, а финальная высота сообщения соответствует потоковому представлению. Добавлены поиск по текущему диалогу, экспорт в Markdown и действия редактирования, повторной генерации и удаления сообщений в обычном чате. Настройки, мониторинг и логи можно просматривать в области диалога. Расширены просмотр контекста и редактирование инструкций; улучшены порядок участников совместного чата, авторство и статистика ответов.
 
-English: chat supports Markdown, tables, links and syntax highlighting in code blocks. Formatted streaming follows new output while the user remains at the bottom. Conversation search, Markdown export, and edit, regenerate and delete actions are available in regular chat. Settings, monitoring and logs can be viewed in the conversation area. Context inspection and instruction editing are expanded; joint-chat ordering, authorship and response statistics are improved.
+English: chat supports Markdown, tables, links and syntax highlighting in code blocks. Streaming rendering preserves completed blocks and aligns final message height with the live layout. Conversation search, Markdown export, and edit, regenerate and delete actions are available in regular chat. Settings, monitoring and logs can be viewed in the conversation area. Context inspection and instruction editing are expanded; joint-chat ordering, authorship and response statistics are improved.
 
 ## SYMBIOSIS 0.7.0
 

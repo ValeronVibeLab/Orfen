@@ -555,7 +555,7 @@ public partial class MainWindow : Window
             var offset=ChatScrollOffset();updatingDisplay=true;try{
                 if(appPreferences.ResponseProcessing.RemoveMarkdown)
                     displayTarget.UpdateStreaming(ResponseTextNormalizer.ForMarkdownDisplay(displayed.ToString(),streamPreferences),streamFont,streamForeground);
-                else displayTarget.SetPlain(ResponseTextNormalizer.ForDisplay(displayed.ToString(),streamPreferences));
+                else displayTarget.UpdatePlainStreaming(ResponseTextNormalizer.ForDisplay(displayed.ToString(),streamPreferences),streamFont,streamForeground);
                 displayTarget.SetOriginalSource(displayed.ToString());
                 displayPending=false;
             }finally{updatingDisplay=false;}if(!followChat)QueueChatScroll(offset);}
