@@ -66,13 +66,9 @@
  <Border x:Name="DetailsBorder" Grid.Row="1" BorderThickness="0" CornerRadius="5" Padding="8,6" Margin="0,0,0,8" Background="{StaticResource InputBrush}">
   <Grid>
    <Grid.RowDefinitions><RowDefinition x:Name="SummaryTitleRow" Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-   <Grid x:Name="SummaryTop" Margin="0,0,0,4">
-    <Grid.ColumnDefinitions><ColumnDefinition Width="5*"/><ColumnDefinition Width="4*"/></Grid.ColumnDefinitions>
-    <Border x:Name="TaskTitleField" Grid.Column="0" Margin="0,0,3,0" Style="{StaticResource TaskSummaryFieldStyle}">
-     <TextBlock Name="TaskTitle" Text="ЗАДАЧА" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource TextBrushD2D2D2}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-    </Border>
-    <Border x:Name="StartedField" Grid.Column="1" Margin="2,0,0,0" Style="{StaticResource TaskSummaryFieldStyle}">
-     <TextBlock x:Name="StartedText" HorizontalAlignment="Right" TextAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" FontSize="{x:Static local:UiTypography.Technical}" Foreground="{StaticResource NeutralSecondaryBrush}" Text="Начало —"/>
+   <Grid x:Name="SummaryTop" Margin="0,0,0,4" HorizontalAlignment="Stretch">
+    <Border x:Name="TaskTitleField" HorizontalAlignment="Stretch" Style="{StaticResource TaskSummaryFieldStyle}">
+     <TextBlock Name="TaskTitle" HorizontalAlignment="Stretch" Text="ЗАДАЧА" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource TextBrush8C8C8C}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
     </Border>
    </Grid>
    <Grid x:Name="ModelSummary" Grid.Row="1" Margin="0,0,0,4">
@@ -87,10 +83,7 @@
    <Grid x:Name="PhaseSummary" Grid.Row="2">
     <Grid.ColumnDefinitions><ColumnDefinition Width="5*"/><ColumnDefinition Width="4*"/></Grid.ColumnDefinitions>
     <Border x:Name="PhaseField" Grid.Column="0" Margin="0,0,3,0" Style="{StaticResource TaskSummaryFieldStyle}">
-     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" MinWidth="0">
-      <Ellipse x:Name="TaskPhaseDot" Width="6" Height="6" Margin="0,0,6,0" VerticalAlignment="Center" Fill="{StaticResource NeutralSecondaryBrush}"/>
-      <TextBlock x:Name="Phase" VerticalAlignment="Center" FontFamily="{StaticResource OrfenFont}" FontSize="{x:Static local:UiTypography.Body}" FontWeight="Normal" Foreground="{StaticResource NeutralHeadingBrush}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-     </StackPanel>
+     <TextBlock x:Name="Phase" HorizontalAlignment="Stretch" VerticalAlignment="Center" FontFamily="{StaticResource OrfenFont}" FontSize="{x:Static local:UiTypography.Body}" FontWeight="Normal" Foreground="{StaticResource NeutralHeadingBrush}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
     </Border>
     <Border x:Name="RunInfoField" Grid.Column="1" Margin="2,0,0,0" Style="{StaticResource TaskSummaryFieldStyle}">
      <Grid x:Name="RunInfoGrid" HorizontalAlignment="Stretch" VerticalAlignment="Center">
@@ -133,7 +126,11 @@
        <Grid.ColumnDefinitions><ColumnDefinition Width="17"/><ColumnDefinition Width="*"/><ColumnDefinition Width="72"/><ColumnDefinition Width="24"/></Grid.ColumnDefinitions>
        <Ellipse Width="9" Height="9" Fill="{Binding Ink}" HorizontalAlignment="Left"/>
        <StackPanel Grid.Column="1" VerticalAlignment="Center">
-        <TextBlock Text="{Binding Heading}" TextTrimming="CharacterEllipsis" FontSize="{x:Static local:UiTypography.Label}" FontWeight="Medium" ToolTip="{Binding Heading}"/>
+        <Grid>
+         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+         <TextBlock Text="{Binding Attribution}" Visibility="{Binding AttributionVisibility}" Foreground="{Binding AttributionBrush}" TextTrimming="CharacterEllipsis" MaxWidth="112" Margin="0,0,5,0" FontSize="{x:Static local:UiTypography.Technical}" FontWeight="SemiBold" ToolTip="{Binding AttributionToolTip}"/>
+         <TextBlock Grid.Column="1" Text="{Binding Heading}" TextTrimming="CharacterEllipsis" FontSize="{x:Static local:UiTypography.Label}" FontWeight="Medium" ToolTip="{Binding Heading}"/>
+        </Grid>
         <TextBlock Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextBrushAFAFAF}" FontSize="{x:Static local:UiTypography.Technical}" FontWeight="Normal"/>
        </StackPanel>
        <TextBlock Grid.Column="2" Text="{Binding Elapsed}" TextAlignment="Right" VerticalAlignment="Center" FontSize="{x:Static local:UiTypography.Technical}" FontWeight="Normal"/>
@@ -166,7 +163,7 @@
  <Grid x:Name="Raw" SizeChanged="FitRaw" PreviewKeyDown="RawKey" Grid.RowSpan="4" Background="{StaticResource PanelBrush}" Visibility="Collapsed">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition x:Name="JournalRow" Height="1.35*" MinHeight="120"/><RowDefinition Height="8"/><RowDefinition x:Name="DetailsRow" Height="1*" MinHeight="110"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Border x:Name="RawJournal" Grid.Row="1" Background="{StaticResource InputBrush}" BorderThickness="0" CornerRadius="{x:Static local:UiLayout.ButtonCorners}" Padding="8"><Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><TextBlock x:Name="JournalTitleText" Text="Действия модели" Foreground="{StaticResource TextBrushC8C8C8}" FontSize="{x:Static local:UiTypography.Label}" FontWeight="{x:Static local:UiTypography.Emphasis}" Margin="3,1,3,8"/><ListBox x:Name="JournalList" Grid.Row="1" DisplayMemberPath="Summary" ItemContainerStyle="{StaticResource LaboratoryJournalItemStyle}" SelectionChanged="JournalList_SelectionChanged"/></Grid></Border>
-    <GridSplitter x:Name="RawGrip" Grid.Row="2" Height="8" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Background="Transparent" ShowsPreview="True"/>
+  <GridSplitter x:Name="RawGrip" Grid.Row="2" Height="8" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Background="Transparent" ShowsPreview="True" DragCompleted="JournalSplit_DragCompleted"/>
     <Border x:Name="RawDetails" Grid.Row="3" Background="{StaticResource InputBrush}" BorderThickness="0" CornerRadius="{x:Static local:UiLayout.ButtonCorners}" Padding="{x:Static local:UiLayout.PanelPadding}" Margin="0,4,0,0"><Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><TextBlock x:Name="DetailsTitleText" Text="Содержание действия" Foreground="{StaticResource TextBrushC8C8C8}" FontSize="{x:Static local:UiTypography.Label}" FontWeight="{x:Static local:UiTypography.Emphasis}" Margin="2,0,2,7"/><ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><TextBlock x:Name="OperationDetails" Text="Выберите действие в журнале, чтобы увидеть команду, параметры, результат и изменения." TextWrapping="Wrap" Foreground="{StaticResource TextBrushBEBEBE}" FontSize="{x:Static local:UiTypography.Control}" LineHeight="18"/></ScrollViewer></Grid></Border>
  <StackPanel>
   <WrapPanel>

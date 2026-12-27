@@ -2,6 +2,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.IO;
 using System.Windows.Documents;
+using System.Diagnostics;
+using System.Windows.Threading;
 using Button = System.Windows.Controls.Button;
 using Orientation = System.Windows.Controls.Orientation;
 using HorizontalAlignment = System.Windows.HorizontalAlignment;
@@ -90,6 +92,8 @@ internal sealed record ModelPanelInfo(
 internal sealed record ContextPanelInfo(string Maximum, string Configured, string Generation,
     string Source, bool HistoryEnabled, string HistoryDescription, string GlobalInstructions, string ChatInstructions);
 internal sealed record MemoryPanelInfo(ChatSession? Chat,string ArchiveRoot);
+internal sealed record InteractionParticipantPanelInfo(string ParticipantId,string ModelName,string SourceKind,
+    string ModelTooltip,bool RuntimeAvailable,bool Connected,bool IsActive,int Order);
 
 internal sealed class ControlPanelView : System.Windows.Controls.UserControl
 {
@@ -110,6 +114,7 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
     AgentModuleSettings moduleOriginal=new();
     readonly Action refreshEnvironment;
     readonly Func<IReadOnlyDictionary<string,ContextComponent>>? contextComponents;
+    readonly CpuCalibrationPanelActions? cpuCalibrationActions;
     TextBox? iterationBox, secondsBox, preparationBox;
     TabItem? agentTab;
     internal ModelProfile? LoadProfile { get; private set; }
@@ -133,8 +138,24 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
     CheckBox? thinkingBox;
     ComboBox? effortBox;
     readonly Dictionary<string, TextBox> loadFields = new();
-    ComboBox? contextMode, loadMode;
+    ComboBox? contextMode, loadMode, kvCacheMode;
+    int manualContextSizeDraft=32768;
     TextBlock? loadError;
+    StackPanel? cpuCalibrationResultHost;
+    TextBlock? cpuCalibrationStatus, cpuCalibrationCurrent, cpuCalibrationElapsed;
+    Button? cpuCalibrationStart, cpuCalibrationCancel, cpuCalibrationUse, cpuCalibrationKeep, cpuCalibrationRepeat;
+    ComboBox? cpuCalibrationBudget;
+    CancellationTokenSource? cpuCalibrationCancellation;
+    Task? cpuCalibrationTask;
+    DispatcherTimer? cpuCalibrationTimer;
+    Stopwatch? cpuCalibrationClock;
+    CpuCalibrationProgress? cpuCalibrationProgress;
+    CpuCalibrationRunOutcome? cpuCalibrationOutcome;
+    CpuCalibrationPreviousResult? cpuCalibrationPrevious;
+    readonly Dictionary<TextBox, bool> cpuCalibrationEditorStates = new();
+    bool cpuCalibrationContextModeEnabled, cpuCalibrationLoadModeEnabled, cpuCalibrationKvCacheEnabled, cpuCalibrationCancellationRequested;
+    bool cpuCalibrationKeepCurrent;
+    internal bool CpuCalibrationRunning => cpuCalibrationTask is not null;
     internal string GlobalInstructions => globalInstructionsBox?.Text ?? "";
     internal string ChatInstructions => chatInstructionsBox?.Text ?? "";
     TextBox? globalInstructionsBox, chatInstructionsBox;
@@ -151,6 +172,7 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
     internal string WorkingMemoryDocument=>workingMemoryBox?.Text??"";
     readonly Dictionary<string,string> instructionDrafts;
     Dictionary<string,string> originalInstructionDrafts;
+    StackPanel? interactionParticipantsPanel;
     string originalGlobalInstructions,originalChatInstructions;
     bool originalCleanMode,originalInspectorEnabled,originalRemoveMarkdown,originalRemoveEmoji;
     bool originalLocalFullHistory;
@@ -207,7 +229,9 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
         AgentModuleSettings modules, bool inspector, ResponseProcessingPreferences display, ModelProfile? loadProfile, ThinkingSupport thinkingSupport, string? cloudEffort, ContextPanelInfo contextInfo,
         AgentExecutionOptions executionOptions, Action refreshEnvironment, int cloudMaxTokens=0, bool cleanMode=false, bool developmentMode=false, bool localFullHistory=false, int historyTokenLimit=8192,
         int apiWorkingContextLimit=8192, int ggufWorkingContextLimit=32768, Func<IReadOnlyDictionary<string,ContextComponent>>? contextComponents=null,
-        IReadOnlyDictionary<string,string>? instructionTemplates=null,MemoryPanelInfo? memoryInfo=null)
+        IReadOnlyDictionary<string,string>? instructionTemplates=null,MemoryPanelInfo? memoryInfo=null,
+        IReadOnlyList<InteractionParticipantPanelInfo>? interactionParticipants=null,
+        CpuCalibrationPanelActions? cpuCalibrationActions=null)
     {
         instructionDrafts=instructionTemplates==null?new():new(instructionTemplates);
         originalInstructionDrafts=new(instructionDrafts);
@@ -229,6 +253,7 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
         executionOriginal = ExecutionOptions = executionOptions;
         this.refreshEnvironment = refreshEnvironment;
         this.contextComponents=contextComponents;
+        this.cpuCalibrationActions=cpuCalibrationActions;
         loadOriginal = loadProfile?.Copy();
         initialCloudEffort = CloudEffort = cloudEffort;
         initialCloudMaxTokens=CloudMaxTokens=cloudMaxTokens;
@@ -249,7 +274,7 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
         var pages = new[]
         {
             ("Модель", "Model"), ("Загрузка", "Loading"), ("Генерация", "Generation"),
-            ("Контекст", "Context"), ("Память", "Memory"), ("Агент", "Agent"),
+            ("Контекст", "Context"), ("Взаимодействие", "Interaction"), ("Память", "Memory"), ("Агент", "Agent"),
             ("Экспериментальные", "Experimental"), ("Отображение", "Display")
         };
         var modeHints=new List<TextBlock>();
@@ -267,6 +292,7 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
             var body = new StackPanel { Margin = UiLayout.PanelPadding };
             if (ru == "Модель") AddModelBlocks(body, model, local);
             else if (ru == "Контекст") AddContextSettings(body, contextInfo, local);
+            else if (ru == "Взаимодействие") AddInteractionSettings(body,interactionParticipants);
             else if (ru == "Память") AddMemorySettings(body,memoryInfo);
             else if (ru == "Загрузка") AddLoadSettings(body);
             else if (ru == "Генерация") AddGenerationSettings(body, local, canReason, thinkingSupport);
@@ -339,6 +365,130 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
         }
         tabs.SelectedIndex = 0;
         OrfenAuxiliaryTheme.ApplySettingsResources(this);
+    }
+
+    internal void UpdateInteractionParticipants(IReadOnlyList<InteractionParticipantPanelInfo> participants)
+    {
+        if(interactionParticipantsPanel is not{} host)return;
+        host.Children.Clear();
+        if(participants.Count==0)
+        {
+            host.Children.Add(new TextBlock{Text=AppText.Pick("Нет настроенных участников.","No configured participants."),
+                Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsHintStyle")});
+            return;
+        }
+        Grid NewRow()
+        {
+            var grid=new Grid{Margin=new Thickness(0,0,0,3)};
+            grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(34)});
+            grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(2.4,GridUnitType.Star)});
+            grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.05,GridUnitType.Star)});
+            grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.25,GridUnitType.Star)});
+            grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.1,GridUnitType.Star)});
+            return grid;
+        }
+        void Cell(Grid row,int column,string text,string brush,string? tooltip=null,bool heading=false)
+        {
+            var label=new TextBlock{Text=text,Foreground=OrfenPalette.Get(brush),TextTrimming=TextTrimming.CharacterEllipsis,
+                TextWrapping=TextWrapping.NoWrap,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(4,4,8,4),
+                ToolTip=tooltip??text,FontWeight=heading?UiTypography.Emphasis:FontWeights.Normal};
+            Grid.SetColumn(label,column);row.Children.Add(label);
+        }
+        var header=NewRow();
+        Cell(header,0,"#","MutedBrush",heading:true);
+        Cell(header,1,AppText.Pick("Модель","Model"),"MutedBrush",heading:true);
+        Cell(header,2,AppText.Pick("Источник","Source"),"MutedBrush",heading:true);
+        Cell(header,3,AppText.Pick("Подключение","Connection"),"MutedBrush",heading:true);
+        Cell(header,4,AppText.Pick("Участие","Participation"),"MutedBrush",heading:true);
+        host.Children.Add(header);
+        foreach(var participant in participants)
+        {
+            string source=participant.SourceKind switch
+            {
+                ModelSourceKind.LocalGguf=>AppText.Pick("Локальная GGUF","Local GGUF"),
+                ModelSourceKind.OpenAiApi=>"OpenAI API",
+                ""=>AppText.Pick("Неизвестный источник","Unknown source"),
+                _=>participant.SourceKind
+            };
+            string connection=!participant.RuntimeAvailable?AppText.Pick("Runtime недоступен","Runtime unavailable"):
+                participant.Connected?AppText.Pick("Подключено","Connected"):AppText.Pick("Не подключено","Not connected");
+            var sourceBrush=participant.SourceKind==ModelSourceKind.LocalGguf?"ModelLocalTextBrush":
+                participant.SourceKind==ModelSourceKind.OpenAiApi?"ModelApiTextBrush":"NeutralTextBrush";
+            var row=NewRow();
+            Cell(row,0,participant.Order.ToString(System.Globalization.CultureInfo.InvariantCulture),"NeutralSecondaryBrush");
+            Cell(row,1,participant.ModelName,sourceBrush,participant.ModelTooltip);
+            Cell(row,2,source,"NeutralTextBrush",participant.SourceKind);
+            Cell(row,3,connection,participant.Connected?"StatusSuccessBrush":"NeutralDisabledBrush");
+            Cell(row,4,participant.IsActive?AppText.Pick("Участвует","Included"):AppText.Pick("Выключено","Off"),
+                participant.IsActive?"NeutralActiveBrush":"NeutralDisabledBrush");
+            host.Children.Add(row);
+        }
+    }
+
+    void AddInteractionSettings(StackPanel body,IReadOnlyList<InteractionParticipantPanelInfo>? participants)
+    {
+        string T(string ru,string en)=>AppText.Pick(ru,en);
+        var participantSection=new StackPanel();
+        participantSection.Children.Add(new TextBlock{Text=T("Участники взаимодействия","Interaction participants"),
+            Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsCaptionStyle")});
+        participantSection.Children.Add(new TextBlock{Text=T("Порядок и участие берутся из основных элементов управления. Состояние подключения отражает текущий runtime.",
+            "Order and participation come from the main controls. Connection status reflects the current runtime."),
+            Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsHintStyle"),Margin=UiLayout.SectionTopMargin});
+        interactionParticipantsPanel=new StackPanel{Margin=UiLayout.SectionTopMargin};
+        participantSection.Children.Add(interactionParticipantsPanel);
+        body.Children.Add(new Border{Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsSectionStyle"),Child=participantSection});
+        UpdateInteractionParticipants(participants??Array.Empty<InteractionParticipantPanelInfo>());
+
+        var instructionSection=new StackPanel();
+        instructionSection.Children.Add(new TextBlock{Text=T("Инструкции взаимодействия","Interaction instructions"),
+            Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsCaptionStyle")});
+        instructionSection.Children.Add(new TextBlock{Text=T("Эти тексты используются для совместного диалога и передачи задачи следующему участнику в режиме разработки.",
+            "These texts are used for joint chat and task handoff to the next participant in development mode."),
+            Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsHintStyle"),Margin=UiLayout.SectionTopMargin});
+        var grid=new Grid{Height=360,Margin=UiLayout.SectionTopMargin};
+        grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(220)});
+        grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+        var list=new ListBox{Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenContextComponentListStyle"),
+            ItemContainerStyle=OrfenAuxiliaryTheme.ResourceStyle("OrfenContextComponentListItemStyle"),
+            Margin=new Thickness(0,0,8,0),HorizontalContentAlignment=HorizontalAlignment.Stretch};
+        list.Items.Add(new ListBoxItem{Content=T("Совместный диалог","Hybrid dialogue"),Tag="hybrid",ToolTip=T("Инструкция для последовательных ответов моделей в чате.","Instruction for sequential model replies in chat.")});
+        list.Items.Add(new ListBoxItem{Content=T("Передача задачи","Task handoff"),Tag="handoff",ToolTip=T("Инструкция при передаче результатов следующему участнику в разработке.","Instruction used when passing results to the next development participant.")});
+        grid.Children.Add(list);
+        var detail=new Grid();
+        detail.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        detail.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        detail.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
+        detail.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        Grid.SetColumn(detail,1);grid.Children.Add(detail);
+        var title=new TextBlock{Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsCaptionStyle"),TextWrapping=TextWrapping.Wrap};
+        detail.Children.Add(title);
+        var description=new TextBlock{Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsHintStyle"),TextWrapping=TextWrapping.Wrap};
+        Grid.SetRow(description,1);detail.Children.Add(description);
+        var editor=new TextBox{AcceptsReturn=true,AcceptsTab=true,TextWrapping=TextWrapping.Wrap,VerticalContentAlignment=VerticalAlignment.Top,
+            VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Margin=UiLayout.SectionGapMargin};
+        Grid.SetRow(editor,2);detail.Children.Add(editor);
+        string? activeKey=null;bool loadingInstruction=false;
+        editor.TextChanged+=(_,_)=>{if(!loadingInstruction&&activeKey!=null)instructionDrafts[activeKey]=editor.Text;};
+        var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
+        Grid.SetRow(actions,3);detail.Children.Add(actions);
+        var clear=new Button{Content=T("Очистить","Clear"),Style=OrfenAuxiliaryTheme.ResourceStyle("QuietButton"),Padding=UiLayout.ButtonPadding,MinHeight=UiLayout.ButtonHeight};
+        var reset=new Button{Content=T("По умолчанию","Default"),Style=OrfenAuxiliaryTheme.ResourceStyle("QuietButton"),Padding=UiLayout.ButtonPadding,
+            MinHeight=UiLayout.ButtonHeight,Margin=UiLayout.TrailingActionGap};
+        actions.Children.Add(clear);actions.Children.Add(reset);
+        void SelectInstruction()
+        {
+            if(list.SelectedItem is not ListBoxItem selected||selected.Tag is not string key)return;
+            activeKey=key;title.Text=selected.Content?.ToString()??"";description.Text=selected.ToolTip?.ToString()??"";
+            loadingInstruction=true;
+            try{editor.Text=instructionDrafts.TryGetValue(key,out var custom)?custom:EditableInstructions.Factory(key)!;}
+            finally{loadingInstruction=false;}
+        }
+        list.SelectionChanged+=(_,_)=>SelectInstruction();
+        clear.Click+=(_,_)=>{if(activeKey!=null){editor.Text="";instructionDrafts[activeKey]="";}};
+        reset.Click+=(_,_)=>{if(activeKey!=null){var key=activeKey;editor.Text=EditableInstructions.Factory(key)!;instructionDrafts.Remove(key);}};
+        list.SelectedIndex=0;
+        instructionSection.Children.Add(grid);
+        body.Children.Add(new Border{Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsSectionStyle"),Child=instructionSection});
     }
 
     internal static (double Min,double Max,double Step) GenerationSliderRange(string key) => key switch
@@ -622,7 +772,7 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
         globalInstructionsBox=Editor(info.GlobalInstructions,false);chatInstructionsBox=Editor(info.ChatInstructions,false);var viewer=Editor("",true);
         editors.Children.Add(globalInstructionsBox);editors.Children.Add(chatInstructionsBox);editors.Children.Add(viewer);
         var templateEditors=new Dictionary<string,TextBox>();
-        foreach(var key in new[]{"hybrid","laboratory","agent_work","comment_actions","handoff","initial_analysis","periodic_analysis","tool_recovery"})
+        foreach(var key in new[]{"laboratory","agent_work","comment_actions","initial_analysis","periodic_analysis","tool_recovery"})
         {
             string value=instructionDrafts.TryGetValue(key,out var custom)?custom:EditableInstructions.Factory(key)!;
             var editor=Editor(value,false);editor.TextChanged+=(_,_)=>instructionDrafts[key]=editor.Text;
@@ -638,8 +788,8 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
         void Item(string key,string name)=>list.Items.Add(new ListBoxItem{Content=name,Tag=key,ToolTip=name});
         Group(T("Инструкции","Instructions"));
         Item("global",T("Общие инструкции","Global instructions"));Item("chat",T("Инструкции текущего чата","Current chat instructions"));
-        Item("hybrid",T("Совместный диалог","Hybrid dialogue"));Item("laboratory",T("Лаборатория","Laboratory"));Item("agent_work",T("Рабочий режим агента","Agent work"));
-        Item("comment_actions",T("Комментирование действий","Action comments"));Item("handoff",T("Передача задачи","Task handoff"));Item("initial_analysis",T("Первичный анализ","Initial analysis"));Item("periodic_analysis",T("Периодический анализ","Periodic analysis"));Item("tool_recovery",T("Восстановление инструментов","Tool recovery"));
+        Item("laboratory",T("Лаборатория","Laboratory"));Item("agent_work",T("Рабочий режим агента","Agent work"));
+        Item("comment_actions",T("Комментирование действий","Action comments"));Item("initial_analysis",T("Первичный анализ","Initial analysis"));Item("periodic_analysis",T("Периодический анализ","Periodic analysis"));Item("tool_recovery",T("Восстановление инструментов","Tool recovery"));
         Group(T("Служебные данные","Operational data"));Item("environment",T("Окружение","Environment"));Item("tools",T("Инструменты","Tools"));Item("task_state",T("Состояние задачи","Task state"));Item("operation_registry",T("Реестр операций","Operation registry"));
         Group(T("Диагностика","Diagnostics"));Item("last_request",T("Итоговый контекст","Final context"));
         list.SelectionChanged+=(_,_)=>{
@@ -781,7 +931,7 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
                 HorizontalAlignment = HorizontalAlignment.Left, Margin = UiLayout.SectionTopMargin };
             reset.Click += (_, _) =>
             {
-                var defaults = new ModelProfile();
+                var defaults = ModelProfile.FactoryDefaults();
                 foreach (var (key, value) in new Dictionary<string, string> {
                     ["temperature"] = N(defaults.Temperature), ["topP"] = N(defaults.TopP), ["topK"] = defaults.TopK.ToString(),
                     ["minP"] = N(defaults.MinP), ["repeat"] = N(defaults.RepeatPenalty), ["frequency"] = N(defaults.FrequencyPenalty),
@@ -827,7 +977,7 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
         TextBox Field(StackPanel parent, string key, string label, int value, string hint)
         {
             var box = new TextBox { Text = value.ToString(System.Globalization.CultureInfo.InvariantCulture) };
-            var defaults = new ModelProfile();
+            var defaults = ModelProfile.FactoryDefaults();
             var policyDefaults = defaults.MemoryPolicy;
             string factory = key switch {
                 "context" => defaults.ContextSize.ToString(), "threads" => "0", "prompt" => "0",
@@ -850,6 +1000,7 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
             return box;
         }
         var context = Section(T("Контекстное окно", "Context window"));
+        manualContextSizeDraft=p.ContextSize;
         contextMode = new ComboBox { Margin = UiLayout.SectionGapMargin };
         contextMode.Items.Add(T("Автоматически (рекомендуется)", "Automatic (recommended)"));
         contextMode.Items.Add(T("Вручную", "Manual"));
@@ -863,6 +1014,18 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
             T("0 — автоматический выбор llama.cpp.", "0 lets llama.cpp choose automatically."));
         Field(perf, "prompt", T("Потоки обработки промпта", "Prompt processing threads"), p.PromptThreads,
             T("0 — использовать настройку CPU.", "0 uses the CPU thread setting."));
+        kvCacheMode = new ComboBox { Margin = UiLayout.SectionGapMargin };
+        kvCacheMode.Items.Add(new ComboBoxItem { Content = T("Стандартный (F16)", "Standard (F16)"), Tag = "f16" });
+        kvCacheMode.Items.Add(new ComboBoxItem { Content = T("Экономичный (Q8, экспериментальный)", "Memory-saving (Q8, experimental)"), Tag = "q8_0" });
+        kvCacheMode.SelectedIndex = string.Equals(p.KvCacheTypeK,"q8_0",StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(p.KvCacheTypeV,"q8_0",StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        kvCacheMode.SelectionChanged += (_, _) => RefreshCpuCalibrationPreviousResult();
+        perf.Children.Add(SettingRow(T("Формат KV-кэша", "KV cache format"),
+            T("Экономичный режим уменьшает размер KV-кэша и может позволить использовать больший контекст при ограниченной оперативной памяти. Влияние на скорость и качество зависит от модели.",
+                "The memory-saving mode reduces KV cache size and may allow a larger context with limited RAM. Its effect on speed and quality depends on the model."), kvCacheMode));
+        Hint(perf,T("Q8 экономит память KV-кэша; влияние на скорость и качество зависит от модели. Перезагрузка очищает KV-кэш, история чата сохраняется.",
+            "Q8 saves KV cache memory; speed and quality impact depends on the model. Reload clears the KV cache while chat history is retained."));
+        if (cpuCalibrationActions != null) AddCpuCalibration(perf, p);
         Field(perf, "batch", "Batch", p.BatchSize, T("Логический пакет промпта, 32–4096.", "Logical prompt batch, 32–4096."));
         Field(perf, "micro", "Microbatch", p.MicroBatchSize, T("Физический пакет, 32–2048, не больше Batch.", "Physical batch, 32–2048, at most Batch."));
         var memory = Section(T("Управление памятью", "Memory management"));
@@ -890,12 +1053,481 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
         void UpdateMode()
         {
             bool automatic = contextMode.SelectedIndex == 0;
+            if(size.IsEnabled&&int.TryParse(size.Text.Trim(),System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture,out int editedManualContext)&&editedManualContext is >=512 and <=1048576)
+                manualContextSizeDraft=editedManualContext;
+            if(!automatic)size.Text=manualContextSizeDraft.ToString(System.Globalization.CultureInfo.InvariantCulture);
             size.IsEnabled = !automatic;
             budget.IsEnabled = automatic;
         }
         contextMode.SelectionChanged += (_, _) => UpdateMode();
         UpdateMode();
+        if (cpuCalibrationActions is not null)
+        {
+            foreach (string key in new[] { "threads", "prompt", "context", "batch", "micro", "maximum", "reserve", "safety", "additional" })
+                loadFields[key].LostFocus += (_, _) => RefreshCpuCalibrationPreviousResult();
+            contextMode.SelectionChanged += (_, _) => RefreshCpuCalibrationPreviousResult();
+            loadMode.SelectionChanged += (_, _) => RefreshCpuCalibrationPreviousResult();
+        }
     }
+
+    void AddCpuCalibration(StackPanel performance, ModelProfile initialProfile)
+    {
+        string T(string ru, string en) => AppText.Pick(ru, en);
+        var content = new StackPanel();
+        content.Children.Add(new TextBlock
+        {
+            Text = T("Калибровка CPU", "CPU calibration"),
+            Style = OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsCaptionStyle")
+        });
+        cpuCalibrationCurrent = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = OrfenPalette.Get("MonitoringCpuBrush"),
+            Margin = UiLayout.SectionGapMargin
+        };
+        content.Children.Add(cpuCalibrationCurrent);
+        var budgetRow = new Grid { Margin = UiLayout.SectionGapMargin };
+        budgetRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        budgetRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
+        budgetRow.Children.Add(new TextBlock
+        {
+            Text = T("Максимальная длительность", "Maximum duration"),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap
+        });
+        cpuCalibrationBudget = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        foreach (int minutes in new[] { 10, 15, 20, 30 })
+            cpuCalibrationBudget.Items.Add(new ComboBoxItem { Content = T($"{minutes} мин", $"{minutes} min"), Tag = minutes });
+        cpuCalibrationBudget.SelectedIndex = 0;
+        Grid.SetColumn(cpuCalibrationBudget, 1);
+        budgetRow.Children.Add(cpuCalibrationBudget);
+        content.Children.Add(budgetRow);
+        content.Children.Add(new TextBlock
+        {
+            Text = T("Калибровка использует локальные ресурсы; ориентировочное оставшееся время не выводится, поскольку план измерений адаптивный.",
+                "Calibration uses local resources. No remaining-time estimate is shown because the measurement plan is adaptive."),
+            Style = OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsHintStyle")
+        });
+
+        var actions = new WrapPanel { Margin = UiLayout.SectionTopMargin };
+        cpuCalibrationStart = new Button
+        {
+            Content = T("Калибровать", "Calibrate"),
+            Style = OrfenAuxiliaryTheme.ResourceStyle("QuietButton"),
+            Padding = UiLayout.ButtonPadding, MinHeight = UiLayout.ButtonHeight,
+            Margin = UiLayout.TrailingActionGap
+        };
+        cpuCalibrationStart.Click += (_, _) => StartCpuCalibration();
+        cpuCalibrationCancel = new Button
+        {
+            Content = T("Отменить", "Cancel"),
+            Style = OrfenAuxiliaryTheme.ResourceStyle("QuietButton"),
+            Padding = UiLayout.ButtonPadding, MinHeight = UiLayout.ButtonHeight,
+            Margin = UiLayout.TrailingActionGap, Visibility = Visibility.Collapsed
+        };
+        cpuCalibrationCancel.Click += (_, _) => RequestCpuCalibrationCancellation();
+        cpuCalibrationUse = new Button
+        {
+            Content = T("Использовать рекомендацию", "Use recommendation"),
+            Style = OrfenAuxiliaryTheme.ResourceStyle("QuietButton"),
+            Padding = UiLayout.ButtonPadding, MinHeight = UiLayout.ButtonHeight,
+            Margin = UiLayout.TrailingActionGap, Visibility = Visibility.Collapsed
+        };
+        cpuCalibrationUse.Click += (_, _) => UseCpuCalibrationRecommendation();
+        cpuCalibrationKeep = new Button
+        {
+            Content = T("Оставить текущие", "Keep current"),
+            Style = OrfenAuxiliaryTheme.ResourceStyle("QuietButton"),
+            Padding = UiLayout.ButtonPadding, MinHeight = UiLayout.ButtonHeight,
+            Margin = UiLayout.TrailingActionGap, Visibility = Visibility.Collapsed
+        };
+        cpuCalibrationKeep.Click += (_, _) =>
+        {
+            cpuCalibrationKeepCurrent = true;
+            RenderCpuCalibration();
+        };
+        cpuCalibrationRepeat = new Button
+        {
+            Content = T("Повторить", "Run again"),
+            Style = OrfenAuxiliaryTheme.ResourceStyle("QuietButton"),
+            Padding = UiLayout.ButtonPadding, MinHeight = UiLayout.ButtonHeight,
+            Margin = UiLayout.TrailingActionGap, Visibility = Visibility.Collapsed
+        };
+        cpuCalibrationRepeat.Click += (_, _) => StartCpuCalibration();
+        actions.Children.Add(cpuCalibrationStart);
+        actions.Children.Add(cpuCalibrationCancel);
+        actions.Children.Add(cpuCalibrationUse);
+        actions.Children.Add(cpuCalibrationKeep);
+        actions.Children.Add(cpuCalibrationRepeat);
+        content.Children.Add(actions);
+
+        cpuCalibrationStatus = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            Margin = UiLayout.SectionGapMargin,
+            Foreground = OrfenPalette.Get("NeutralTextBrush")
+        };
+        cpuCalibrationElapsed = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(UiLayout.SectionGap, 0, UiLayout.SectionGap, UiLayout.SectionGap),
+            Foreground = OrfenPalette.Get("TextBrush8C8C8C"),
+            Visibility = Visibility.Collapsed
+        };
+        cpuCalibrationResultHost = new StackPanel { Margin = UiLayout.SectionGapMargin, Visibility = Visibility.Collapsed };
+        content.Children.Add(cpuCalibrationStatus);
+        content.Children.Add(cpuCalibrationElapsed);
+        content.Children.Add(cpuCalibrationResultHost);
+        performance.Children.Add(new Border
+        {
+            Style = OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsSectionStyle"),
+            Child = content,
+            Margin = UiLayout.SectionGapMargin
+        });
+
+        foreach (string key in new[] { "threads", "prompt" })
+            loadFields[key].TextChanged += (_, _) => UpdateCpuCalibrationCurrentValues();
+        cpuCalibrationPrevious = cpuCalibrationActions?.ReadPrevious(initialProfile);
+        UpdateCpuCalibrationCurrentValues();
+        RenderCpuCalibration();
+    }
+
+    void UpdateCpuCalibrationCurrentValues()
+    {
+        if (cpuCalibrationCurrent is null) return;
+        cpuCalibrationCurrent.Text = AppText.Pick("Текущие поля редактора: потоки CPU {0}; потоки промпта {1}.",
+            "Current editor values: CPU threads {0}; prompt threads {1}.")
+            .Replace("{0}", loadFields.GetValueOrDefault("threads")?.Text ?? "0", StringComparison.Ordinal)
+            .Replace("{1}", loadFields.GetValueOrDefault("prompt")?.Text ?? "0", StringComparison.Ordinal);
+    }
+
+    void RefreshCpuCalibrationPreviousResult()
+    {
+        if (cpuCalibrationActions is null || loadOriginal is null || cpuCalibrationCancellation is not null ||
+            !TryReadLoadSettings() || LoadProfile is null) return;
+        cpuCalibrationPrevious = cpuCalibrationActions.ReadPrevious(LoadProfile);
+        RenderCpuCalibration();
+    }
+
+    void StartCpuCalibration()
+    {
+        if (cpuCalibrationActions is null || cpuCalibrationCancellation is not null ||
+            !TryReadLoadSettings() || LoadProfile is null || cpuCalibrationBudget?.SelectedItem is not ComboBoxItem { Tag: int minutes }) return;
+        string notice = AppText.Pick(
+            $"Калибровка выполняется локально и временно займёт вычислительные ресурсы компьютера. Загруженная локальная модель может быть временно выгружена. Исходные настройки останутся без изменений до отдельного нажатия «Применить». Перезапуск runtime уничтожит физический KV-кэш, но история диалога останется неизменной. Максимальное время: {minutes} мин.",
+            $"Calibration runs locally and temporarily uses this computer's resources. A loaded local model may be unloaded temporarily. Original settings remain unchanged until you separately click Apply. Restarting the runtime loses its physical KV cache; chat history remains unchanged. Maximum duration: {minutes} min.");
+        if (!cpuCalibrationActions.Confirm(notice)) return;
+
+        cpuCalibrationKeepCurrent = false;
+        cpuCalibrationCancellationRequested = false;
+        cpuCalibrationOutcome = null;
+        cpuCalibrationProgress = new(CpuCalibrationPhase.Preparing, 0);
+        cpuCalibrationCancellation = new CancellationTokenSource();
+        cpuCalibrationClock = Stopwatch.StartNew();
+        SetCpuCalibrationEditorBusy(true);
+        cpuCalibrationBudget.IsEnabled = false;
+        cpuCalibrationActions.SetBusy(true);
+        cpuCalibrationTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        cpuCalibrationTimer.Tick += (_, _) => RenderCpuCalibration();
+        cpuCalibrationTimer.Start();
+        var token = cpuCalibrationCancellation.Token;
+        var profile = LoadProfile.Copy();
+        var budget = TimeSpan.FromMinutes(minutes);
+        cpuCalibrationTask = RunCpuCalibrationAsync(profile, budget, token);
+        RenderCpuCalibration();
+    }
+
+    async Task RunCpuCalibrationAsync(ModelProfile profile, TimeSpan budget, CancellationToken token)
+    {
+        await Task.Yield();
+        try
+        {
+            var progress = new Progress<CpuCalibrationProgress>(value =>
+            {
+                void Update()
+                {
+                    cpuCalibrationProgress = value;
+                    RenderCpuCalibration();
+                }
+                if (Dispatcher.CheckAccess()) Update();
+                else Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(Update));
+            });
+            cpuCalibrationOutcome = await cpuCalibrationActions!.RunAsync(profile, budget, progress, token);
+            cpuCalibrationPrevious = cpuCalibrationActions.ReadPrevious(profile);
+        }
+        catch (Exception error)
+        {
+            var failed = new CpuCalibrationStoredRecord(1, "ui-failure", DateTimeOffset.UtcNow,
+                new CpuCalibrationFingerprint("unknown", 0, "unknown", "unknown", "unknown", "unknown", 0, 0, 0, "unknown"),
+                CpuThreadConfiguration.From(profile), [], null, CpuCalibrationStatus.Failed,
+                "Calibration could not start.", false, error.GetType().Name);
+            cpuCalibrationOutcome = new(failed, new(true));
+        }
+        finally
+        {
+            void Complete()
+            {
+                cpuCalibrationTimer?.Stop();
+                cpuCalibrationTimer = null;
+                cpuCalibrationClock?.Stop();
+                cpuCalibrationClock = null;
+                cpuCalibrationCancellation?.Dispose();
+                cpuCalibrationCancellation = null;
+                cpuCalibrationCancellationRequested = false;
+                SetCpuCalibrationEditorBusy(false);
+                cpuCalibrationBudget!.IsEnabled = true;
+                cpuCalibrationActions!.SetBusy(false);
+                cpuCalibrationTask = null;
+                RenderCpuCalibration();
+            }
+            if (Dispatcher.CheckAccess()) Complete();
+            else await Dispatcher.InvokeAsync(Complete);
+        }
+    }
+
+    void RequestCpuCalibrationCancellation()
+    {
+        if (cpuCalibrationCancellation is null) return;
+        cpuCalibrationCancellationRequested = true;
+        RenderCpuCalibration();
+        cpuCalibrationCancellation.Cancel();
+    }
+
+    internal async Task CancelCpuCalibrationAsync()
+    {
+        if (cpuCalibrationCancellation is not null) RequestCpuCalibrationCancellation();
+        if (cpuCalibrationTask is { } task)
+        {
+            try { await task; }
+            catch (OperationCanceledException) { }
+        }
+    }
+
+    void UseCpuCalibrationRecommendation()
+    {
+        var record = cpuCalibrationOutcome?.Result ?? cpuCalibrationPrevious?.Record;
+        if (record is null || record.Status != CpuCalibrationStatus.Completed ||
+            (cpuCalibrationOutcome is null && cpuCalibrationPrevious?.IsStale == true) ||
+            record.Recommendation is not { } recommendation || recommendation == record.CurrentConfiguration ||
+            cpuCalibrationOutcome is { Recovery.Restored: false } || !TryReadLoadSettings() || LoadProfile is null) return;
+        var profile = recommendation.ApplyTo(LoadProfile);
+        loadFields["threads"].Text = profile.Threads.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        loadFields["prompt"].Text = profile.PromptThreads.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        LoadProfile = profile;
+        cpuCalibrationKeepCurrent = false;
+        RenderCpuCalibration();
+    }
+
+    void SetCpuCalibrationEditorBusy(bool busy)
+    {
+        if (busy)
+        {
+            cpuCalibrationEditorStates.Clear();
+            foreach (var box in loadFields.Values)
+            {
+                cpuCalibrationEditorStates[box] = box.IsEnabled;
+                box.IsEnabled = false;
+            }
+            cpuCalibrationContextModeEnabled = contextMode?.IsEnabled == true;
+            cpuCalibrationLoadModeEnabled = loadMode?.IsEnabled == true;
+            cpuCalibrationKvCacheEnabled = kvCacheMode?.IsEnabled == true;
+            if (contextMode is not null) contextMode.IsEnabled = false;
+            if (loadMode is not null) loadMode.IsEnabled = false;
+            if (kvCacheMode is not null) kvCacheMode.IsEnabled = false;
+            return;
+        }
+        foreach (var (box, wasEnabled) in cpuCalibrationEditorStates) box.IsEnabled = wasEnabled;
+        cpuCalibrationEditorStates.Clear();
+        if (contextMode is not null) contextMode.IsEnabled = cpuCalibrationContextModeEnabled;
+        if (loadMode is not null) loadMode.IsEnabled = cpuCalibrationLoadModeEnabled;
+        if (kvCacheMode is not null) kvCacheMode.IsEnabled = cpuCalibrationKvCacheEnabled;
+    }
+
+    void RenderCpuCalibration()
+    {
+        if (cpuCalibrationStatus is null || cpuCalibrationStart is null || cpuCalibrationCancel is null ||
+            cpuCalibrationUse is null || cpuCalibrationKeep is null || cpuCalibrationRepeat is null || cpuCalibrationResultHost is null)
+            return;
+        bool running = cpuCalibrationCancellation is not null;
+        cpuCalibrationStart.IsEnabled = !running;
+        cpuCalibrationStart.Visibility = running ? Visibility.Collapsed : Visibility.Visible;
+        cpuCalibrationCancel.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+        cpuCalibrationCancel.IsEnabled = running && cpuCalibrationProgress?.Phase != CpuCalibrationPhase.RestoringRuntime;
+        cpuCalibrationResultHost.Children.Clear();
+        var record = cpuCalibrationOutcome?.Result ?? cpuCalibrationPrevious?.Record;
+        bool hasResult = record is not null;
+        cpuCalibrationResultHost.Visibility = hasResult ? Visibility.Visible : Visibility.Collapsed;
+        cpuCalibrationUse.Visibility = Visibility.Collapsed;
+        cpuCalibrationKeep.Visibility = Visibility.Collapsed;
+        cpuCalibrationRepeat.Visibility = hasResult && !running ? Visibility.Visible : Visibility.Collapsed;
+        if (running)
+        {
+            var phase = cpuCalibrationProgress?.Phase ?? CpuCalibrationPhase.Preparing;
+            string phaseText = cpuCalibrationCancellationRequested && phase != CpuCalibrationPhase.RestoringRuntime
+                ? AppText.Pick("Остановка калибровки", "Stopping calibration") : CalibrationPhaseText(phase);
+            string configuration = cpuCalibrationProgress?.Configuration is { } config
+                ? $" · Threads {config.Threads}, PromptThreads {config.PromptThreads}" : "";
+            cpuCalibrationStatus.Text = AppText.Pick("{0} · завершено измерений: {1}{2}",
+                "{0} · completed measurements: {1}{2}").Replace("{0}", phaseText, StringComparison.Ordinal)
+                .Replace("{1}", (cpuCalibrationProgress?.CompletedMeasurements ?? 0).ToString(), StringComparison.Ordinal)
+                .Replace("{2}", configuration, StringComparison.Ordinal);
+            cpuCalibrationElapsed!.Visibility = Visibility.Visible;
+            var elapsed = cpuCalibrationClock?.Elapsed ?? TimeSpan.Zero;
+            var selectedMinutes = cpuCalibrationBudget?.SelectedItem is ComboBoxItem { Tag: int value } ? value : 10;
+            cpuCalibrationElapsed.Text = AppText.Pick("Прошло {0} из {1} мин. Оставшееся время не оценивается: число измерений зависит от результатов.",
+                "Elapsed {0} of {1} min. Remaining time is not estimated because the number of measurements depends on results.")
+                .Replace("{0}", FormatDuration(elapsed), StringComparison.Ordinal)
+                .Replace("{1}", selectedMinutes.ToString(), StringComparison.Ordinal);
+            return;
+        }
+        cpuCalibrationElapsed!.Visibility = Visibility.Collapsed;
+        if (!hasResult)
+        {
+            cpuCalibrationStatus.Text = AppText.Pick("Калибровка ещё не выполнялась.", "Calibration has not been run yet.");
+            return;
+        }
+
+        string statusText = CalibrationStatusText(record!, cpuCalibrationOutcome?.Recovery.Restored ?? true,
+            cpuCalibrationPrevious?.IsStale == true);
+        var dateText = record!.UpdatedUtc.ToLocalTime().ToString("g", System.Globalization.CultureInfo.CurrentCulture);
+        cpuCalibrationStatus.Text = AppText.Pick("{0} · последнее измерение: {1}", "{0} · last measurement: {1}")
+            .Replace("{0}", statusText, StringComparison.Ordinal).Replace("{1}", dateText, StringComparison.Ordinal);
+        if (cpuCalibrationOutcome?.StorageFailureCode is { } storageFailure)
+            cpuCalibrationStatus.Text += AppText.Pick($" · не удалось сохранить ({storageFailure})", $" · save failed ({storageFailure})");
+        RenderCpuCalibrationMetrics(record);
+        bool canUse = !cpuCalibrationKeepCurrent && record.Status == CpuCalibrationStatus.Completed &&
+            (cpuCalibrationOutcome is not null || cpuCalibrationPrevious?.IsStale != true) &&
+            record.Recommendation is { } recommendation && recommendation != record.CurrentConfiguration &&
+            (cpuCalibrationOutcome is null || cpuCalibrationOutcome.Recovery.Restored) &&
+            CpuCalibrationScorer.AreComparable(
+                CpuCalibrationScorer.SummarizeConfiguration(record.Measurements, record.CurrentConfiguration),
+                CpuCalibrationScorer.SummarizeConfiguration(record.Measurements, recommendation));
+        cpuCalibrationUse.Visibility = canUse ? Visibility.Visible : Visibility.Collapsed;
+        cpuCalibrationKeep.Visibility = !cpuCalibrationKeepCurrent ? Visibility.Visible : Visibility.Collapsed;
+        if (cpuCalibrationKeepCurrent)
+            cpuCalibrationResultHost.Children.Insert(0, new TextBlock
+            {
+                Text = AppText.Pick("Текущие настройки оставлены без изменений.", "Current settings were kept unchanged."),
+                Foreground = OrfenPalette.Get("NeutralHeadingBrush"),
+                Margin = UiLayout.SectionGapMargin
+            });
+    }
+
+    static string CalibrationPhaseText(CpuCalibrationPhase phase) => AppText.Pick(phase switch
+    {
+        CpuCalibrationPhase.Preparing => "Подготовка",
+        CpuCalibrationPhase.CheckingResources => "Проверка ресурсов",
+        CpuCalibrationPhase.StartingRuntime => "Запуск измерительного runtime",
+        CpuCalibrationPhase.Warming => "Прогрев",
+        CpuCalibrationPhase.Measuring => "Измерение",
+        CpuCalibrationPhase.SavingCheckpoint => "Сохранение результата измерения",
+        CpuCalibrationPhase.RestoringRuntime => "Восстановление исходного runtime",
+        _ => "Завершение"
+    }, phase switch
+    {
+        CpuCalibrationPhase.Preparing => "Preparing",
+        CpuCalibrationPhase.CheckingResources => "Checking resources",
+        CpuCalibrationPhase.StartingRuntime => "Starting measurement runtime",
+        CpuCalibrationPhase.Warming => "Warming up",
+        CpuCalibrationPhase.Measuring => "Measuring",
+        CpuCalibrationPhase.SavingCheckpoint => "Saving measurement result",
+        CpuCalibrationPhase.RestoringRuntime => "Restoring original runtime",
+        _ => "Finishing"
+    });
+
+    static string CalibrationStatusText(CpuCalibrationStoredRecord record, bool recovered, bool stale)
+    {
+        string value = record.Status switch
+        {
+            CpuCalibrationStatus.Completed when record.Recommendation is { } rec && rec != record.CurrentConfiguration => AppText.Pick("Найдено значимое улучшение", "Significant improvement found"),
+            CpuCalibrationStatus.Completed => AppText.Pick("Значимого улучшения не обнаружено", "No significant improvement found"),
+            CpuCalibrationStatus.Partial => AppText.Pick("Частичный результат", "Partial result"),
+            CpuCalibrationStatus.Cancelled => AppText.Pick("Калибровка отменена", "Calibration cancelled"),
+            CpuCalibrationStatus.RecoveryFailed => AppText.Pick("Исходный runtime не удалось восстановить", "Original runtime could not be restored"),
+            CpuCalibrationStatus.Busy => AppText.Pick("Калибровка недоступна при активной работе", "Calibration is unavailable while work is active"),
+            CpuCalibrationStatus.InsufficientMemory => AppText.Pick("Недостаточно свободной памяти", "Not enough available memory"),
+            _ => AppText.Pick("Ошибка калибровки", "Calibration failed")
+        };
+        if (!recovered) value = AppText.Pick("Исходный runtime не удалось восстановить", "Original runtime could not be restored");
+        if (stale) value = AppText.Pick("Результат устарел · ", "Result is outdated · ") + value;
+        return value;
+    }
+
+    void RenderCpuCalibrationMetrics(CpuCalibrationStoredRecord record)
+    {
+        var current = CpuCalibrationScorer.SummarizeConfiguration(record.Measurements, record.CurrentConfiguration);
+        CpuThreadConfiguration? recommendation = record.Status == CpuCalibrationStatus.Completed &&
+            record.Recommendation is { } proposed && proposed != record.CurrentConfiguration ? proposed : null;
+        var proposedMetrics = recommendation is { } configuration
+            ? CpuCalibrationScorer.SummarizeConfiguration(record.Measurements, configuration) : null;
+        bool comparable = CpuCalibrationScorer.AreComparable(current, proposedMetrics);
+        var grid = new Grid { Margin = UiLayout.SectionGapMargin };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.45, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        string[] labels =
+        [
+            AppText.Pick("Показатель", "Metric"), AppText.Pick("Текущие", "Current"), AppText.Pick("Рекомендация", "Recommended"),
+            "Threads / PromptThreads", AppText.Pick("Обработка контекста", "Context processing"),
+            AppText.Pick("Скорость генерации", "Generation speed"), AppText.Pick("До первого токена", "Time to first token"),
+            "CPU", "RAM"
+        ];
+        for (int row = 0; row < 6; row++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        AddCell(grid, labels[0], 0, 0, true); AddCell(grid, labels[1], 0, 1, true); AddCell(grid, labels[2], 0, 2, true);
+        string currentConfig = $"{record.CurrentConfiguration.Threads} / {record.CurrentConfiguration.PromptThreads}";
+        string proposedConfig = recommendation is { } rec ? $"{rec.Threads} / {rec.PromptThreads}" : "—";
+        AddCell(grid, labels[3], 1, 0); AddCell(grid, currentConfig, 1, 1); AddCell(grid, proposedConfig, 1, 2);
+        AddMetric(labels[4], current?.Prefill.Median, proposedMetrics?.Prefill.Median, " tok/s", true);
+        AddMetric(labels[5], current?.Decode.Median, proposedMetrics?.Decode.Median, " tok/s", true);
+        AddMetric(labels[6], current?.Ttft.Median, proposedMetrics?.Ttft.Median, " ms", false);
+        AddMetric(labels[7], current?.Cpu.Median, proposedMetrics?.Cpu.Median, "%", null);
+        AddMetric(labels[8], current?.PeakRam.Median / (1024d * 1024 * 1024), proposedMetrics?.PeakRam.Median / (1024d * 1024 * 1024), " GiB", null);
+        cpuCalibrationResultHost!.Children.Add(grid);
+        if (recommendation is not null && !comparable)
+            cpuCalibrationResultHost.Children.Add(new TextBlock
+            {
+                Text = AppText.Pick("Наборы токенов не совпадают; относительное сравнение не показано.",
+                    "Token counts differ; relative comparison is not shown."),
+                Style = OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsHintStyle")
+            });
+        else if (current is null)
+            cpuCalibrationResultHost.Children.Add(new TextBlock
+            {
+                Text = AppText.Pick("Для сравнения нет двух завершённых сопоставимых измерений.",
+                    "There are not two completed comparable samples for a comparison."),
+                Style = OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsHintStyle")
+            });
+
+        void AddMetric(string label, double? currentValue, double? proposedValue, string suffix, bool? higherIsBetter)
+        {
+            int row = grid.RowDefinitions.Count;
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            AddCell(grid, label, row, 0);
+            AddCell(grid, currentValue is { } cur ? cur.ToString("0.##", System.Globalization.CultureInfo.CurrentCulture) + suffix : "—", row, 1);
+            string display = proposedValue is { } value ? value.ToString("0.##", System.Globalization.CultureInfo.CurrentCulture) + suffix : "—";
+            if (comparable && currentValue is { } before && proposedValue is { } after && before > 0 && after > 0 && higherIsBetter.HasValue)
+            {
+                double change = higherIsBetter.Value ? after / before - 1 : before / after - 1;
+                display += $" ({(change >= 0 ? "+" : "")}{change:P1})";
+            }
+            AddCell(grid, display, row, 2);
+        }
+        static void AddCell(Grid target, string text, int row, int column, bool header = false)
+        {
+            var block = new TextBlock
+            {
+                Text = text,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(4, 3, 8, 3),
+                FontWeight = header ? UiTypography.Emphasis : System.Windows.FontWeights.Normal,
+                Foreground = OrfenPalette.Get(header ? "NeutralHeadingBrush" : "NeutralTextBrush")
+            };
+            Grid.SetRow(block, row); Grid.SetColumn(block, column); target.Children.Add(block);
+        }
+    }
+
+    static string FormatDuration(TimeSpan elapsed) => $"{(int)elapsed.TotalMinutes:00}:{elapsed.Seconds:00}";
 
     bool TryReadLoadSettings()
     {
@@ -907,7 +1539,7 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
             else if(!int.TryParse(maxField.Text.Trim(),out int value)||value<0) { if(loadError!=null){loadError.Text=AppText.Pick("Max Tokens: Auto или положительное число.","Max Tokens must be Auto or a positive integer.");loadError.Visibility=Visibility.Visible;} return false; }
             else CloudMaxTokens=value;
         }
-        if (loadOriginal == null || contextMode == null || loadMode == null) return true;
+        if (loadOriginal == null || contextMode == null || loadMode == null || kvCacheMode == null) return true;
         try
         {
             int Read(string key)
@@ -917,10 +1549,16 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
                 throw new FormatException(AppText.Pick("Введите целое число во всех полях загрузки.", "Enter an integer in each loading field."));
             }
             var p = loadOriginal.Copy();
-            p.AutomaticContext = contextMode.SelectedIndex == 0;
-            p.ContextSize = Read("context"); p.Threads = Read("threads"); p.PromptThreads = Read("prompt");
+            bool automaticContext=contextMode.SelectedIndex==0;
+            int? manualContextSize=automaticContext?manualContextSizeDraft:Read("context");
+            if(manualContextSize is int enteredManualContext)manualContextSizeDraft=enteredManualContext;
+            p.ApplyContextMode(automaticContext,manualContextSize);
+            p.Threads = Read("threads"); p.PromptThreads = Read("prompt");
             p.BatchSize = Read("batch"); p.MicroBatchSize = Read("micro");
             p.LoadMode = ((ComboBoxItem)loadMode.SelectedItem).Tag.ToString()!;
+            if(kvCacheMode.SelectedItem is not ComboBoxItem cacheMode)
+                throw new FormatException(AppText.Pick("Выберите формат KV-кэша.","Select a KV cache format."));
+            p.KvCacheTypeK=p.KvCacheTypeV=cacheMode.Tag?.ToString()??"f16";
             p.MemoryPolicy = new() { MaximumGiB = Read("maximum"), ReserveGiB = Read("reserve"),
                 SafetyPercent = Read("safety"), AdditionalGiB = Read("additional") };
             if (generationFields.Count != 0 && generationFields["temperature"].IsEnabled)

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -25,6 +26,7 @@ sealed record LlamaProcessState(int ProcessId,int Port,string ModelPath,string E
 public sealed class LlamaServer
 {
     static readonly TimeSpan StartupTimeout = TimeSpan.FromMinutes(5);
+    const int ParallelSequenceCount = 4;
     readonly string runtimeDirectory;
     Process? process;
     HttpClient? http;
@@ -40,6 +42,16 @@ public sealed class LlamaServer
     internal bool? ReportedSystemRole { get; private set; }
     internal bool? ReportedTools { get; private set; }
     public int ContextSize => contextSize;
+    internal bool IsRuntimeReady
+    {
+        get
+        {
+            if(http==null)return false;
+            if(diagnosticClient)return true;
+            try{return process!=null&&!process.HasExited;}
+            catch{return false;}
+        }
+    }
     internal ModelProfile ActiveProfile=>activeProfile.Copy();
     internal AgentResourceSample ResourceSample()=>AgentResourceSample.Capture(process);
     static string StatePath => Path.Combine(OrfenData.ProfileRoot,"llama-process.json");
@@ -48,20 +60,21 @@ public sealed class LlamaServer
     internal void UseDiagnosticClient(HttpClient client,int diagnosticContextSize=131072)
     { diagnosticClient=true;http=client;SupportsTools=true;SupportsSystemRole=true;contextSize=diagnosticContextSize; }
 
-    public async Task StartAsync(string model,ModelProfile? profile=null)
+    public Task StartAsync(string model,ModelProfile? profile=null)=>StartAsync(model,profile,CancellationToken.None);
+    internal async Task StartAsync(string model,ModelProfile? profile,CancellationToken cancellationToken)
     {
         if(!File.Exists(model)||!model.EndsWith(".gguf",StringComparison.OrdinalIgnoreCase))throw new FileNotFoundException(AppText.Pick("Выберите существующий файл .gguf.","Select an existing .gguf file."));
         activeProfile=(profile??new ModelProfile()).Copy();var validation=activeProfile.Validate();if(validation!=null)throw new ArgumentException(validation,nameof(profile));contextSize=activeProfile.ContextSize;
         var exe=Path.Combine(runtimeDirectory,"llama-server.exe");
         if(!File.Exists(exe))throw new FileNotFoundException(AppText.Pick("Положите официальный llama-server.exe рядом с приложением.","Place official llama-server.exe next to the application."),exe);
+        // A caller may request a replacement runtime without going through the UI unload path.
+        // Stop the tracked process before assigning a new handle so the old server cannot remain orphaned.
+        if(process is not null||http is not null)await StopAsync();
         port=FreePort();
         var start=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true};
-        void Arg(string name,string value){start.ArgumentList.Add(name);start.ArgumentList.Add(value);}
-        Arg("--model",model);Arg("--host","127.0.0.1");Arg("--port",port.ToString());Arg("--ctx-size",contextSize.ToString());
-        if(activeProfile.Threads>0)Arg("--threads",activeProfile.Threads.ToString());
-        if(activeProfile.PromptThreads>0)Arg("--threads-batch",activeProfile.PromptThreads.ToString());
-        Arg("--batch-size",activeProfile.BatchSize.ToString());Arg("--ubatch-size",activeProfile.MicroBatchSize.ToString());
-        if(activeProfile.LoadMode!="auto")Arg("--load-mode",activeProfile.LoadMode);start.ArgumentList.Add("--log-disable");
+        foreach(var value in BuildProfileArguments(activeProfile))start.ArgumentList.Add(value);
+        foreach(var value in new[]{"--model",model,"--host","127.0.0.1","--port",port.ToString(CultureInfo.InvariantCulture),"--log-disable"})
+            start.ArgumentList.Add(value);
         process=Process.Start(start)??throw new InvalidOperationException(AppText.Pick("Не удалось запустить llama-server.","Failed to start llama-server."));
         SaveState(new(process.Id,port,Path.GetFullPath(model),Path.GetFullPath(exe),process.StartTime.ToUniversalTime(),activeProfile.Copy()));
         http=CreateClient(port);
@@ -74,7 +87,7 @@ public sealed class LlamaServer
                 if(process.HasExited)throw new InvalidOperationException(AppText.Pick("llama-server завершился при запуске.","llama-server exited during startup."));
                 try
                 {
-                    if((await http.GetAsync("/health")).IsSuccessStatusCode)
+                    if((await http.GetAsync("/health",cancellationToken)).IsSuccessStatusCode)
                     {
                         await DetectCapabilitiesAsync();
                         StatusChanged?.Invoke(this,AppText.Pick($"Готов (порт {port}, контекст {contextSize})",$"Ready (port {port}, context {contextSize})"));
@@ -88,11 +101,33 @@ public sealed class LlamaServer
                     lastStartupStatusSecond=elapsedSeconds;
                     StatusChanged?.Invoke(this,AppText.Pick($"Загрузка модели… {elapsedSeconds} с",$"Loading model… {elapsedSeconds} s"));
                 }
-                await Task.Delay(250);
+                await Task.Delay(250,cancellationToken);
             }
             throw new TimeoutException(AppText.Pick($"Движок не подтвердил готовность за {StartupTimeout.TotalMinutes:0} минут. Проверьте журнал и параметры модели.",$"Engine did not become ready within {StartupTimeout.TotalMinutes:0} minutes. Check the log and model settings."));
         }
         catch{await StopAsync();throw;}
+    }
+
+    internal static IReadOnlyList<string> BuildProfileArguments(ModelProfile profile,bool forceFlashAttentionOn=false)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        if(profile.Validate() is { } error)throw new ArgumentException(error,nameof(profile));
+        var args=new List<string>();
+        void Arg(string name,string value){args.Add(name);args.Add(value);}
+        string Number(int value)=>value.ToString(CultureInfo.InvariantCulture);
+        Arg("--ctx-size",Number(profile.ContextSize));
+        // Keep the planner's fit-params invocation identical to the server's four-slot default.
+        Arg("--parallel",Number(ParallelSequenceCount));
+        if(profile.Threads>0)Arg("--threads",Number(profile.Threads));
+        if(profile.PromptThreads>0)Arg("--threads-batch",Number(profile.PromptThreads));
+        Arg("--batch-size",Number(profile.BatchSize));
+        Arg("--ubatch-size",Number(profile.MicroBatchSize));
+        if(!string.Equals(profile.LoadMode,"auto",StringComparison.OrdinalIgnoreCase))Arg("--load-mode",profile.LoadMode);
+        Arg("--cache-type-k",profile.KvCacheTypeK.ToLowerInvariant());
+        Arg("--cache-type-v",profile.KvCacheTypeV.ToLowerInvariant());
+        // Standard mode leaves llama.cpp's existing auto mode untouched. Q8 requires FA.
+        if(profile.UsesQuantizedKv||forceFlashAttentionOn)Arg("--flash-attn","on");
+        return args;
     }
 
     public async Task<string?> TryAttachExistingAsync()
@@ -152,25 +187,39 @@ public sealed class LlamaServer
     IReadOnlyList<ChatMessage>? preparedChatMessages;
     InputTokenCount? preparedChatCount;
     bool? preparedChatThinking;
+    (Guid Id,ContextPreparationMetrics Metrics)? preparedChatPreparation;
 
     public async Task<IReadOnlyList<ChatMessage>> BuildContextAsync(IReadOnlyList<ChatMessage> savedMessages,bool includeHistory,string commonInstructions,string chatInstructions,CancellationToken cancellationToken,
-        int? historyLimit=null,Action<long,int>? historyStats=null,string? participantInstructions=null)
+        int? historyLimit=null,Action<long,int>? historyStats=null,string? participantInstructions=null,
+        HistoryWindowCursor? window=null,string? selectionRevision=null)
     {
         if(http==null)throw new InvalidOperationException(AppText.Pick("Движок не загружен.","Engine is not loaded."));
-        var text=InstructionComposer.Compose(commonInstructions,chatInstructions,participantInstructions);
-        var instructions=new List<ChatMessage>();
-        if(!string.IsNullOrWhiteSpace(text))
-            instructions.Add(new ChatMessage("system",text));
-        bool? thinking=activeProfile.ThinkingEnabled;
-        var counts=new Dictionary<IReadOnlyList<ChatMessage>,InputTokenCount>();
-        async Task<long> Count(IReadOnlyList<ChatMessage> messages,CancellationToken token)
+        var preparation=new ContextPreparationAccumulator();var buildClock=Stopwatch.StartNew();
+        IReadOnlyList<ChatMessage> selected;InputTokenCount selectedCount;bool? thinking=activeProfile.ThinkingEnabled;
+        try
         {
-            var n=await CountPreparedChatAsync(messages,thinking,token);
-            counts[messages]=n;return n.Count;
+            var text=InstructionComposer.Compose(commonInstructions,chatInstructions,participantInstructions);
+            var instructions=new List<ChatMessage>();
+            if(!string.IsNullOrWhiteSpace(text))instructions.Add(new ChatMessage("system",text));
+            var counts=new Dictionary<IReadOnlyList<ChatMessage>,InputTokenCount>();
+            async Task<long> Count(IReadOnlyList<ChatMessage> messages,CancellationToken token)
+            {
+                var n=await CountPreparedChatAsync(messages,thinking,token,preparation);
+                counts[messages]=n;return n.Count;
+            }
+            var selectionClock=Stopwatch.StartNew();
+            try
+            {
+                selected=await ChatHistorySelection.SelectAsync(savedMessages,includeHistory,instructions,
+                    contextSize,LaboratoryGenerationBudget.LocalChatReserve,activeProfile.MaxTokens,Count,cancellationToken,
+                    historyLimit:historyLimit,historyStats:historyStats,window:window,selectionRevision:selectionRevision);
+            }
+            finally{preparation.ChatSelection(selectionClock.Elapsed.TotalMilliseconds);}
+            selectedCount=counts[selected];
         }
-        var selected=await ChatHistorySelection.SelectAsync(savedMessages,includeHistory,instructions,
-            contextSize,LaboratoryGenerationBudget.LocalChatReserve,activeProfile.MaxTokens,Count,cancellationToken,historyLimit:historyLimit,historyStats:historyStats);
-        preparedChatMessages=selected;preparedChatCount=counts[selected];preparedChatThinking=thinking;
+        finally{preparation.ChatBuild(buildClock.Elapsed.TotalMilliseconds);}
+        preparedChatMessages=selected;preparedChatCount=selectedCount;preparedChatThinking=thinking;
+        preparedChatPreparation=(Guid.NewGuid(),preparation.Snapshot());
         return selected;
     }
 
@@ -180,7 +229,11 @@ public sealed class LlamaServer
         var clock=Stopwatch.StartNew(); TimeSpan? firstTokenAt=null;
         var wireMessages=InstructionComposer.AdaptForTemplate(messages,SupportsSystemRole);
         var request=CreateRequest(wireMessages,SupportsThinking,thinking,activeProfile);
-        var prepared=ReferenceEquals(messages,preparedChatMessages)&&thinking==preparedChatThinking&&preparedChatCount is {} cached?cached:await CountPreparedChatAsync(messages,thinking,cancellationToken);
+        bool reused=ReferenceEquals(messages,preparedChatMessages)&&thinking==preparedChatThinking&&preparedChatCount is not null;
+        var monitor=TaskMonitor.Current;
+        if(reused&&preparedChatPreparation is { } measurement)monitor?.ImportPreparedContext(measurement.Id,measurement.Metrics);
+        monitor?.PreparedTokenCountMemoUse(reused);
+        var prepared=reused?preparedChatCount!:await CountPreparedChatAsync(messages,thinking,cancellationToken);
         int output=LaboratoryGenerationBudget.Require(LaboratoryGenerationBudget.Output(contextSize,prepared.Count,LaboratoryGenerationBudget.LocalChatReserve,manual:activeProfile.MaxTokens),activeProfile.MaxTokens);
         request["max_tokens"]=output;
         TaskMonitor.Current?.ChatPrepared(prepared,output);
@@ -229,7 +282,7 @@ public sealed class LlamaServer
         return new ChatResult(hasContent,hadReasoning,finishReason,promptTokens,completionTokens,firstTokenAt,generationDuration){Timing=timing,PreparedInput=prepared};
     }
 
-    async Task<InputTokenCount> CountPreparedChatAsync(IReadOnlyList<ChatMessage> messages,bool? thinking,CancellationToken token)
+    async Task<InputTokenCount> CountPreparedChatAsync(IReadOnlyList<ChatMessage> messages,bool? thinking,CancellationToken token,ContextPreparationAccumulator? preparation=null)
     {
         var wireMessages=InstructionComposer.AdaptForTemplate(messages,SupportsSystemRole);
         try
@@ -238,17 +291,23 @@ public sealed class LlamaServer
             timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(PreparationTimeoutSeconds,1,600)));
             var body=new Dictionary<string,object>{{"messages",wireMessages},{"add_generation_prompt",true}};
             ThinkingTemplateProbe.Apply(body,SupportsThinking,thinking);
-            using var template=await PreparationPostAsync("/apply-template",body,timeout.Token);
+            using var template=await PreparationPostAsync("/apply-template",body,timeout.Token,preparation);
             template.EnsureSuccessStatusCode();
             using var rendered=JsonDocument.Parse(await template.Content.ReadAsStreamAsync(timeout.Token));
             string prompt=rendered.RootElement.GetProperty("prompt").GetString()??throw new InvalidOperationException();
-            using var response=await PreparationPostAsync("/tokenize",new{content=prompt,add_special=true},timeout.Token);
+            using var response=await PreparationPostAsync("/tokenize",new{content=prompt,add_special=true},timeout.Token,preparation);
             response.EnsureSuccessStatusCode();
             using var tokens=JsonDocument.Parse(await response.Content.ReadAsStreamAsync(timeout.Token));
-            return new(tokens.RootElement.GetProperty("tokens").GetArrayLength(),"prepared_prompt_exact");
+            var result=new InputTokenCount(tokens.RootElement.GetProperty("tokens").GetArrayLength(),"prepared_prompt_exact");
+            if(preparation!=null)preparation.TokenCount(true);else TaskMonitor.Current?.TokenCount(true);
+            return result;
         }
         catch(OperationCanceledException) when(token.IsCancellationRequested){throw;}
-        catch(Exception){return new(System.Text.Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(wireMessages)),"estimated_utf8");}
+        catch(Exception)
+        {
+            if(preparation!=null)preparation.TokenCount(false);else TaskMonitor.Current?.TokenCount(false);
+            return new(System.Text.Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(wireMessages)),"estimated_utf8");
+        }
     }
 
     internal async Task<ToolChatResult> ToolChatAsync(IReadOnlyList<object> messages,IReadOnlyList<object> tools,bool requireTool,CancellationToken cancellationToken,int? maxTokensOverride=null,ContextSnapshot? snapshot=null)
@@ -305,10 +364,24 @@ public sealed class LlamaServer
     public int GetLaboratoryMaxTokens(IReadOnlyList<object> messages,IReadOnlyList<object> tools)
         =>LaboratoryGenerationBudget.Calculate(contextSize,JsonSerializer.Serialize(messages).Length+JsonSerializer.Serialize(tools).Length);
 
-    async Task<HttpResponseMessage> PreparationPostAsync(string endpoint,object body,CancellationToken token)
+    async Task<HttpResponseMessage> PreparationPostAsync(string endpoint,object body,CancellationToken token,ContextPreparationAccumulator? preparation=null)
     {
         using var span=TaskMonitor.Span(endpoint);
-        return await http!.PostAsJsonAsync(endpoint,body,token);
+        var clock=Stopwatch.StartNew();
+        try
+        {
+            var response=await http!.PostAsJsonAsync(endpoint,body,token);
+            var failed=!response.IsSuccessStatusCode;
+            if(preparation!=null)preparation.Endpoint(endpoint,clock.Elapsed.TotalMilliseconds,failed);
+            else TaskMonitor.Current?.PreparationEndpoint(endpoint,clock.Elapsed.TotalMilliseconds,failed);
+            return response;
+        }
+        catch
+        {
+            if(preparation!=null)preparation.Endpoint(endpoint,clock.Elapsed.TotalMilliseconds,true);
+            else TaskMonitor.Current?.PreparationEndpoint(endpoint,clock.Elapsed.TotalMilliseconds,true);
+            throw;
+        }
     }
 
     internal async Task<(int Count,bool Exact)> CountDeliveryTokensAsync(string text,CancellationToken token)
@@ -321,16 +394,21 @@ public sealed class LlamaServer
             using var response=await PreparationPostAsync("/tokenize",new{content=text,add_special=false},timeout.Token);
             response.EnsureSuccessStatusCode();
             using var json=JsonDocument.Parse(await response.Content.ReadAsStreamAsync(timeout.Token));
-            return (json.RootElement.GetProperty("tokens").GetArrayLength(),true);
+            var count=json.RootElement.GetProperty("tokens").GetArrayLength();
+            TaskMonitor.Current?.TokenCount(true);
+            return (count,true);
         }
         catch(OperationCanceledException) when(token.IsCancellationRequested){throw;}
-        catch(Exception){return (System.Text.Encoding.UTF8.GetByteCount(text),false);}
+        catch(Exception){TaskMonitor.Current?.TokenCount(false);return (System.Text.Encoding.UTF8.GetByteCount(text),false);}
     }
 
     public static int PreparationTimeoutSeconds {get;set;}=30;
     internal async Task<int> GetFullHistoryBudgetAsync(IReadOnlyList<object> messages,IReadOnlyList<object> tools,CancellationToken token,bool delivery=false)
     {
         using var budgetSpan=TaskMonitor.Span("context-budget");
+        var budgetClock=Stopwatch.StartNew();bool complete=false;
+        try
+        {
         if(http==null)throw new InvalidOperationException("Engine is not loaded.");
         var adapted=InstructionComposer.AdaptForTemplate(messages,SupportsSystemRole);
         bool requiresRoleFallback=!ReferenceEquals(adapted,messages),templateRendered=false;
@@ -355,8 +433,10 @@ public sealed class LlamaServer
             using var tokens=JsonDocument.Parse(await response.Content.ReadAsStreamAsync(timeout.Token));
             LaboratoryDiagnostics.Log($"context preparation: apply_template_ms={templateMs}, tokenize_ms={watch.ElapsedMilliseconds}");
             var count=tokens.RootElement.GetProperty("tokens").GetArrayLength();
+            TaskMonitor.Current?.TokenCount(true);
             TaskMonitor.Current?.SetPreparedInput(new(count,"prepared_prompt_exact"));
-            return LaboratoryGenerationBudget.Output(contextSize,count,LaboratoryGenerationBudget.LocalAgentReserve,manual:delivery?0:activeProfile.MaxTokens);
+            var result=LaboratoryGenerationBudget.Output(contextSize,count,LaboratoryGenerationBudget.LocalAgentReserve,manual:delivery?0:activeProfile.MaxTokens);
+            complete=true;return result;
         }
         catch(OperationCanceledException) when(token.IsCancellationRequested){throw;}
         catch(Exception error)
@@ -368,10 +448,14 @@ public sealed class LlamaServer
             // The template/tokenizer may be unavailable on older servers. UTF-8
             // bytes plus framing provide a conservative fallback; no history is removed.
             int bytes=System.Text.Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(new{messages,tools}));
+            TaskMonitor.Current?.TokenCount(false);
             TaskMonitor.Current?.SetPreparedInput(new(bytes,"estimated_utf8"));
             LaboratoryDiagnostics.Log($"context preparation: estimated_tokens_utf8_bytes={bytes}, framing_reserve=4096, reason={error.GetType().Name}");
-            return LaboratoryGenerationBudget.Output(contextSize,(long)bytes+4096,LaboratoryGenerationBudget.LocalAgentReserve,manual:delivery?0:activeProfile.MaxTokens);
+            var result=LaboratoryGenerationBudget.Output(contextSize,(long)bytes+4096,LaboratoryGenerationBudget.LocalAgentReserve,manual:delivery?0:activeProfile.MaxTokens);
+            complete=true;return result;
         }
+        }
+        finally{TaskMonitor.Current?.BudgetCalculation(budgetClock.Elapsed.TotalMilliseconds,!complete);}
     }
 
     public void UpdateGenerationSettings(ModelProfile profile)

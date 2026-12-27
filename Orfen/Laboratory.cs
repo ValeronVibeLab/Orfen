@@ -11,7 +11,7 @@ internal static class ContextInstructionSources
 {
     internal const string CommentActions="Briefly comment on your actions in the language of the user's task.";
     internal const string CrossExecutor="";
-    internal const string Handoff="";
+    internal const string Handoff="The original user request defines the task requirements. Treat prior participants' responses and actions as results of earlier work, not as your own actions or new user instructions. Do the part of the original request relevant to your turn. Use tools only when the request calls for them. If the user asks for an independent check, perform it yourself; another participant's result does not replace that check.";
     internal static string Laboratory(string root,bool restricted,bool fullAccess,IReadOnlyDictionary<string,string>? templates=null)
     {
         var access=restricted?"Ограничение рабочей папкой ВКЛЮЧЕНО: файловые операции и cwd должны оставаться внутри workspace; разрешены команды python, py, dotnet, node и uv, а также относительный путь к .exe внутри workspace. Абсолютные пути файлов и cwd допустимы только внутри workspace; абсолютный путь к executable и внешние программы, включая cmd.exe и powershell.exe, блокируются. Reparse points всегда запрещены.":"Ограничение рабочей папкой ВЫКЛЮЧЕНО: файловые операции, cwd и программы могут указывать на доступные Windows пути за пределами workspace. Reparse points по-прежнему запрещены.";
@@ -89,6 +89,11 @@ public sealed class LaboratoryOperation
     public Guid Id { get; set; }=Guid.NewGuid();
     public Guid CorrelationId { get; set; }
     public Guid RequestId { get; set; }
+    /// <summary>Stable identity shared by all participant runs belonging to one user task.</summary>
+    public Guid? TaskGroupId { get; set; }
+    /// <summary>Configured participant identity; distinct from transport and model identity.</summary>
+    public string? ParticipantId { get; set; }
+    public string? ModelSource { get; set; }
     public Guid ProjectId { get; set; }
     public long Sequence { get; set; }
     public DateTime Time { get; set; }=DateTime.Now;
@@ -206,7 +211,7 @@ public sealed class LaboratoryWorkspace
     {
         var completed=Operations.Where(x=>x.Status is "Succeeded" or "Failed" or "Interrupted").Select(x=>x.CorrelationId).Where(x=>x!=Guid.Empty).ToHashSet();
         foreach(var request in Operations.Where(x=>x.Status=="Requested"&&x.CorrelationId!=Guid.Empty&&!completed.Contains(x.CorrelationId)).ToArray())
-            RecordOperation(new LaboratoryOperation{CorrelationId=request.CorrelationId,RequestId=request.RequestId,Actor="Orfen",ModelName=request.ModelName,Tool=request.Tool,Status="Interrupted",Target=request.Target,Parameters=request.Parameters,Result="Предыдущий запуск Orfen завершился до фиксации результата. Фактический итог операции неизвестен.",IsError=true});
+            RecordOperation(new LaboratoryOperation{CorrelationId=request.CorrelationId,RequestId=request.RequestId,TaskGroupId=request.TaskGroupId,ParticipantId=request.ParticipantId,ModelSource=request.ModelSource,ModelKey=request.ModelKey,Actor="Orfen",ModelName=request.ModelName,Tool=request.Tool,Status="Interrupted",Target=request.Target,Parameters=request.Parameters,Result="Предыдущий запуск Orfen завершился до фиксации результата. Фактический итог операции неизвестен.",IsError=true});
     }
     void SetHistoryWarning(string warning){HistoryWarning=warning;LaboratoryDiagnostics.Log(warning);Changed?.Invoke(this,EventArgs.Empty);}
     public IReadOnlyList<string> ListTree(string? relativePath=null)
@@ -734,7 +739,9 @@ public sealed class LaboratoryAgent
     internal TaskMetrics? LastMetrics {get;private set;}
     internal event Action<TaskMetrics>? MetricsChanged;
     public LaboratoryAgent(HybridModelEngine server,LaboratoryWorkspace workspace){this.server=server;this.workspace=workspace;processRunner=new LaboratoryProcessRunner(workspace.RootPath);}
-    public async Task<string> RunAsync(IReadOnlyList<ChatMessage> context,CancellationToken token,LaboratorySupplementQueue? supplements=null,IReadOnlyList<ChatMessage>? sourceHistory=null,Guid? chatId=null,Guid? messageId=null,bool handoff=false,Action<ModelActivityPhase>? activityStatus=null)
+    public Task<string> RunAsync(IReadOnlyList<ChatMessage> context,CancellationToken token,LaboratorySupplementQueue? supplements=null,IReadOnlyList<ChatMessage>? sourceHistory=null,Guid? chatId=null,Guid? messageId=null,bool handoff=false,Action<ModelActivityPhase>? activityStatus=null,Guid? taskGroupId=null,string? participantId=null,string? modelSource=null)
+        =>RunWithParticipantContextAsync(context,token,supplements,sourceHistory,chatId,messageId,handoff,activityStatus,taskGroupId,participantId,modelSource,null);
+    internal async Task<string> RunWithParticipantContextAsync(IReadOnlyList<ChatMessage> context,CancellationToken token,LaboratorySupplementQueue? supplements,IReadOnlyList<ChatMessage>? sourceHistory,Guid? chatId,Guid? messageId,bool handoff,Action<ModelActivityPhase>? activityStatus,Guid? taskGroupId,string? participantId,string? modelSource,ModelParticipantPromptContext? participantContext,bool includeChatHistory=true)
     {
         if(!InteractionPolicy.Allows(OrfenInteractionFeature.Agent))
             throw new InvalidOperationException("The agent is unavailable in Clean Mode.");
@@ -742,12 +749,12 @@ public sealed class LaboratoryAgent
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);
         if(ExecutionOptions.MaxSeconds>0)deadline.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(ExecutionOptions.MaxSeconds,1,86400)));
         Guid task=messageId??Guid.NewGuid();
-        using var monitor=new TaskMonitor(chatId??Guid.Empty,task,CurrentModelName,server.ContextSize,ContextInspector.Enabled,server.ResourceSample,
+        using var monitor=new TaskMonitor(chatId??Guid.Empty,Guid.NewGuid(),CurrentModelName,server.ContextSize,ContextInspector.Enabled,server.ResourceSample,
             metrics=>{LastMetrics=metrics;MetricsChanged?.Invoke(metrics);},new{context_mode=server.EffectiveHistoryLimit.HasValue?"LimitedHistory":"FullHistory",memory_and_analysis=Modules,
-                generation=server.ActiveLocalProfile});
+                generation=server.ActiveLocalProfile},taskGroupId,participantId,modelSource,server.ActiveModelKey);
         string status="failed";
         Volatile.Write(ref currentContextData,new LiveContextData());
-        try{var answer=await RunCoreAsync(context,deadline.Token,supplements,sourceHistory,chatId,task,handoff,activityStatus);status="completed";return answer;}
+        try{var answer=await RunCoreAsync(context,deadline.Token,supplements,sourceHistory,chatId,task,handoff,activityStatus,taskGroupId,participantId,modelSource,participantContext,includeChatHistory);status="completed";return answer;}
         catch(OperationCanceledException) when(deadline.IsCancellationRequested&&!token.IsCancellationRequested)
         {status="time-limit";LaboratoryDiagnostics.Log("agent stopped: task time limit");return "[Достигнут лимит времени задачи.]";}
         catch(LaboratoryContextLimitException){status="context-limit";throw;}
@@ -755,7 +762,7 @@ public sealed class LaboratoryAgent
         catch(OperationCanceledException){status="cancelled";throw;}
         finally{Volatile.Write(ref currentContextData,null);LastMetrics=monitor.Finish(status);}
     }
-    async Task<string> RunCoreAsync(IReadOnlyList<ChatMessage> context,CancellationToken token,LaboratorySupplementQueue? supplements,IReadOnlyList<ChatMessage>? sourceHistory,Guid? chatId,Guid? messageId,bool handoff,Action<ModelActivityPhase>? activityStatus)
+    async Task<string> RunCoreAsync(IReadOnlyList<ChatMessage> context,CancellationToken token,LaboratorySupplementQueue? supplements,IReadOnlyList<ChatMessage>? sourceHistory,Guid? chatId,Guid? messageId,bool handoff,Action<ModelActivityPhase>? activityStatus,Guid? taskGroupId,string? participantId,string? modelSource,ModelParticipantPromptContext? participantContext,bool includeChatHistory)
     {
         LastUsage=new(null,null,0,0);
         bool authorized=AgentModuleSettings.IsExplicitMemoryRequest((sourceHistory??context).LastOrDefault(m=>m.role=="user")?.content);
@@ -778,6 +785,8 @@ public sealed class LaboratoryAgent
                .FirstOrDefault(owner=>owner!=null) is { } priorKey&&!string.Equals(priorKey,currentKey,StringComparison.OrdinalIgnoreCase))
             safety+="\n"+EditableInstructions.Resolve(InstructionTemplates,"handoff",ContextInstructionSources.Handoff);
         if(handoff)safety+="\n"+EditableInstructions.Resolve(InstructionTemplates,"handoff",ContextInstructionSources.Handoff);
+        if(participantContext!=null)safety+="\n\n"+participantContext.ToPromptText();
+        string stableSafety=safety;
         var passport=await LaboratoryEnvironmentPassport.CreateAsync(token);
         string? visibleTools=null;
         try{visibleTools=JsonSerializer.Serialize(tools);}catch(Exception e) when(e is JsonException or NotSupportedException){}
@@ -785,111 +794,80 @@ public sealed class LaboratoryAgent
         safety+="\n\n"+passport.Text;
         LaboratoryDiagnostics.Log($"agent environment passport: {passport.Diagnostic}","DEBUG",true);
         LaboratoryDiagnostics.Log($"agent access: restrict_to_workspace={workspace.RestrictToWorkspace}, full_access={FullAccessEnabled}, root={workspace.RootPath}, tools={string.Join(',',ToolNameList)}");
-        messages.Add(new {role="system",content=safety.Trim()+"\n\n"+systemMessage?.content+"\n\n"+new ReflectivePlan {Modules=new MemoryModuleOptions(),InstructionTemplates=InstructionTemplates}.WorkPrompt(canRead,canWrite,Modules.MemoryWrite==MemoryWriteMode.Automatic)+(Modules.CommentActions?"\n"+EditableInstructions.Resolve(InstructionTemplates,"comment_actions",ContextInstructionSources.CommentActions):"")});
+        string workPrompt=new ReflectivePlan {Modules=new MemoryModuleOptions(),InstructionTemplates=InstructionTemplates}.WorkPrompt(canRead,canWrite,Modules.MemoryWrite==MemoryWriteMode.Automatic)+(Modules.CommentActions?"\n"+EditableInstructions.Resolve(InstructionTemplates,"comment_actions",ContextInstructionSources.CommentActions):"");
+        string stableAgentSystemPrompt=stableSafety.Trim()+"\n\n"+systemMessage?.content+"\n\n"+workPrompt;
+        string agentSystemPrompt=safety.Trim()+"\n\n"+systemMessage?.content+"\n\n"+workPrompt;
+        messages.Add(new {role="system",content=agentSystemPrompt});
         server.ResetHistoryStatistics();
         server.ResetWorkingStatistics();
         AgentHistoryArchive.DialogueHistory? restored=null;
-        var handoffWorking=new List<object>();
         if(handoff&&sourceHistory?.LastOrDefault(m=>m.role=="user") is { } handoffUser&&chatId is Guid handoffChat)
         {
-            var prior=AgentHistoryArchive.RestoreDialogue(archiveRoot,handoffChat,new[]{handoffUser},server.ActiveModelKey,server.IsCloud);
-            handoffWorking.AddRange(prior.Messages.Skip(1));
-            var final=sourceHistory.LastOrDefault(m=>m.role=="assistant");
-            var required=final==null?new[]{handoffUser}:new[]{handoffUser,final};
-            restored=new(ChatAttribution.ForRecipient(required,server.ActiveModelKey??"").Select(m=>(object)new{m.role,m.content}).ToList(),prior.Outcomes);
+            int taskStart=taskGroupId is Guid groupId?sourceHistory.ToList().FindIndex(m=>m.Id==groupId):-1;
+            if(taskStart<0)taskStart=sourceHistory.ToList().FindLastIndex(m=>m.role=="user");
+            var taskHistory=sourceHistory.Skip(Math.Max(0,taskStart)).Where(m=>m.role is "user" or "assistant").ToArray();
+            restored=AgentHistoryArchive.RestoreDialogue(archiveRoot,handoffChat,taskHistory,server.ActiveModelKey,server.IsCloud);
         }
         else if(sourceHistory!=null&&chatId is Guid cid)
         {
-            if(server.EffectiveHistoryLimit is int historyLimit)
+            // Keep complete user turns and their restored tool exchanges together.
+            var groups=new List<List<ChatMessage>>();
+            foreach(var message in sourceHistory.Where(m=>m.role is not ("system" or "activity")))
             {
-                // A user turn and its restored tool exchanges form one indivisible unit.
-                var groups=new List<List<ChatMessage>>();
-                foreach(var message in sourceHistory.Where(m=>m.role is not ("system" or "activity")))
+                if(message.role=="user"||groups.Count==0)groups.Add(new());
+                groups[^1].Add(message);
+            }
+            var parts=groups.Select(g=>AgentHistoryArchive.RestoreDialogue(archiveRoot,cid,g,server.ActiveModelKey,server.IsCloud)).ToArray();
+            var turns=parts.Select((p,index)=>new AgentDialogueTurn(groups[index][0].Id,p.Messages)).ToArray();
+            int? historyLimit=server.EffectiveHistoryLimit;
+            var cursor=server.HistoryWindow(cid,participantId,"development-history",server.ActiveModelKey);
+            string revision=HistoryWindowBoundary.CreateRevision(includeChatHistory,historyLimit,server.ContextSize,
+                server.WorkingContextLimit,server.MinimumOutput,server.ActiveModelKey,
+                stableAgentSystemPrompt+"\n"+JsonSerializer.Serialize(tools));
+            var selectedHistory=await AgentDialogueHistorySelection.SelectAsync(turns,historyLimit,cursor,revision,
+                async (items,ct)=>(await server.CountDeliveryTokensAsync(JsonSerializer.Serialize(items),ct)).Count,
+                async (items,ct)=>await server.GetFullHistoryBudgetAsync(messages.Concat(items).ToArray(),tools,ct)>=server.MinimumOutput,
+                async ct=>
                 {
-                    if(message.role=="user"||groups.Count==0)groups.Add(new());
-                    groups[^1].Add(message);
-                }
-                var parts=groups.Select(g=>AgentHistoryArchive.RestoreDialogue(archiveRoot,cid,g,server.ActiveModelKey,server.IsCloud)).ToArray();
-                // Keep each assistant tool-call message and all of its results together.
-                // The current user turn is mandatory and outside the history budget.
-                var units=new List<List<object>>();
-                foreach(var part in parts.Take(Math.Max(0,parts.Length-1)))
+                    int current=Math.Max(0,turns.Length-1);
+                    var mandatory=messages.Concat(turns.Skip(current).SelectMany(x=>x.Messages)).ToArray();
+                    return Math.Max(0,await server.GetFullHistoryBudgetAsync(mandatory,tools,ct)-server.MinimumOutput);
+                },token);
+            int start=selectedHistory.Start;
+            server.HistoryStatistics(selectedHistory.HistoryTokens,selectedHistory.ExcludedMessages);
+            // Outcomes correspond to non-memory tool results, in archive order.
+            int removedOutcomes=0;
+            foreach(var turn in turns.Take(start))
+                foreach(var item in turn.Messages)
                 {
-                    List<object>? unit=null;
-                    foreach(var item in part.Messages)
-                    {
-                        var node=JsonSerializer.SerializeToElement(item);
-                        string? role=node.TryGetProperty("role",out var r)?r.GetString():null;
-                        if(role=="tool" && unit!=null)unit.Add(item);
-                        else {unit=new List<object>{item};units.Add(unit);}
-                    }
-                }
-                var mandatory=parts.LastOrDefault()?.Messages??new List<object>();
-                async Task<long> Size(int first)
-                {
-                    if(first==units.Count)return 0;
-                    var text=JsonSerializer.Serialize(units.Skip(first).SelectMany(u=>u));
-                    return (await server.CountDeliveryTokensAsync(text,token)).Count;
-                }
-                int start=units.Count,lo=0,hi=units.Count-1;
-                // Find the newest suffix including the unit that crosses the limit.
-                while(lo<=hi)
-                {
-                    int mid=lo+(hi-lo)/2;
-                    if(await Size(mid)>=historyLimit){start=mid;lo=mid+1;}
-                    else {start=mid;hi=mid-1;}
-                }
-                while(start<units.Count)
-                {
-                    var candidate=messages.Concat(units.Skip(start).SelectMany(u=>u)).Concat(mandatory).ToArray();
-                    int budget=await server.GetFullHistoryBudgetAsync(candidate,tools,token);
-                    if(budget>=server.MinimumOutput)break;
-                    start++;
-                }
-                long historyTokens=await Size(start);
-                int excluded=units.Take(start).Sum(u=>u.Count);
-                server.HistoryStatistics(historyTokens,excluded);
-                // Outcomes correspond to non-memory tool results, in archive order.
-                int removedOutcomes=0;
-                foreach(var unit in units.Take(start))
-                {
-                    var first=JsonSerializer.SerializeToElement(unit[0]);
-                    if(!first.TryGetProperty("tool_calls",out var calls)||calls.ValueKind!=JsonValueKind.Array)continue;
+                    var node=JsonSerializer.SerializeToElement(item);
+                    if(!node.TryGetProperty("tool_calls",out var calls)||calls.ValueKind!=JsonValueKind.Array)continue;
                     foreach(var call in calls.EnumerateArray())
                     {
                         string? name=call.GetProperty("function").GetProperty("name").GetString();
                         if(name is not ("history_search" or "memory_read" or "memory_write" or "task_manage"))removedOutcomes++;
                     }
                 }
-                restored=new(units.Skip(start).SelectMany(u=>u).Concat(mandatory).ToList(),
-                    parts.SelectMany(p=>p.Outcomes).Skip(removedOutcomes).ToList());
-            }
-            else
-            {
-                restored=AgentHistoryArchive.RestoreDialogue(archiveRoot,cid,sourceHistory,server.ActiveModelKey,server.IsCloud);
-                int lastUser=sourceHistory.ToList().FindLastIndex(m=>m.role=="user");
-                if(lastUser>0)
-                {
-                    var previous=AgentHistoryArchive.RestoreDialogue(archiveRoot,cid,sourceHistory.Take(lastUser).ToArray(),server.ActiveModelKey,server.IsCloud);
-                    var measured=await server.CountDeliveryTokensAsync(JsonSerializer.Serialize(previous.Messages),token);
-                    server.HistoryStatistics(measured.Count,0);
-                }
-                else server.HistoryStatistics(0,0);
-            }
+            restored=new(selectedHistory.Messages.ToList(),parts.SelectMany(p=>p.Outcomes).Skip(removedOutcomes).ToList());
         }
         if(restored!=null)messages.AddRange(restored.Messages);
         else foreach(var m in (sourceHistory??context).Where(m=>m.role is not ("system" or "activity")))
             messages.Add(new {m.role,m.content});
         void Trace(string stage,long agentStep,Guid turnId,string tool,string status,string target="",string parameters="",string result="",Guid correlationId=default,int? callIndex=null,string? callId=null,int? promptTokens=null,int? completionTokens=null,int? maxTokens=null,int? toolCallCount=null,string? finishReason=null,long? durationMilliseconds=null,string? metricAvailability=null,string? validationStatus=null,string? permissionStatus=null,string? failurePhase=null,string? exceptionType=null,int? exceptionHResult=null,string? diagnosticDetail=null,string? resultSentToModel=null,bool? resultTruncated=null,int? contextMessageCount=null,int? toolDefinitionCount=null,int? exitCode=null,string? resolvedPath=null,string? workingDirectory=null,string? outcome=null,bool? stateChanged=null,string? stdoutRef=null,string? stderrRef=null,bool isError=false)
         {
-            workspace.RecordOperation(new LaboratoryOperation{RequestId=requestId,CorrelationId=correlationId,Actor="Orfen",ModelName=modelName,ModelKey=server.ActiveModelKey,Tool=tool,Status=status,Target=target,Parameters=parameters,Result=result,DiagnosticStage=stage,AgentStep=agentStep,TurnId=turnId,ToolCallIndex=callIndex,ToolCallId=callId,PromptTokens=promptTokens,CompletionTokens=completionTokens,MaxTokens=maxTokens,ToolCallCount=toolCallCount,FinishReason=finishReason,DurationMilliseconds=durationMilliseconds,MetricAvailability=metricAvailability,ValidationStatus=validationStatus,PermissionStatus=permissionStatus,FailurePhase=failurePhase,ExceptionType=exceptionType,ExceptionHResult=exceptionHResult,DiagnosticDetail=diagnosticDetail,ResultSentToModel=resultSentToModel,ResultTruncatedBeforeModel=resultTruncated,ContextMessageCount=contextMessageCount,ToolDefinitionCount=toolDefinitionCount,ExitCode=exitCode,ResolvedPath=resolvedPath,WorkingDirectory=workingDirectory,Outcome=outcome,StateChanged=stateChanged,StandardOutputReference=stdoutRef,StandardErrorReference=stderrRef,IsError=isError});
+            workspace.RecordOperation(new LaboratoryOperation{RequestId=requestId,TaskGroupId=taskGroupId,ParticipantId=participantId,ModelSource=modelSource,CorrelationId=correlationId,Actor="Orfen",ModelName=modelName,ModelKey=server.ActiveModelKey,Tool=tool,Status=status,Target=target,Parameters=parameters,Result=result,DiagnosticStage=stage,AgentStep=agentStep,TurnId=turnId,ToolCallIndex=callIndex,ToolCallId=callId,PromptTokens=promptTokens,CompletionTokens=completionTokens,MaxTokens=maxTokens,ToolCallCount=toolCallCount,FinishReason=finishReason,DurationMilliseconds=durationMilliseconds,MetricAvailability=metricAvailability,ValidationStatus=validationStatus,PermissionStatus=permissionStatus,FailurePhase=failurePhase,ExceptionType=exceptionType,ExceptionHResult=exceptionHResult,DiagnosticDetail=diagnosticDetail,ResultSentToModel=resultSentToModel,ResultTruncatedBeforeModel=resultTruncated,ContextMessageCount=contextMessageCount,ToolDefinitionCount=toolDefinitionCount,ExitCode=exitCode,ResolvedPath=resolvedPath,WorkingDirectory=workingDirectory,Outcome=outcome,StateChanged=stateChanged,StandardOutputReference=stdoutRef,StandardErrorReference=stderrRef,IsError=isError});
         }
         var archive=new AgentHistoryArchive(archiveRoot,requestId);
-        if(chatId!=null&&messageId!=null)archive.Record("dialogue-link",new{chatId=chatId.Value,messageId=messageId.Value,modelKey=server.ActiveModelKey});
-        if(restored!=null)archive.SeedOperations(restored.Messages.Concat(handoffWorking));
+        if(chatId!=null&&messageId!=null)archive.Record("dialogue-link",new{chatId=chatId.Value,messageId=messageId.Value,modelKey=server.ActiveModelKey,
+            participantId,modelSource,modelName});
+        if(restored!=null)archive.SeedOperations(restored.Messages);
         foreach(var m in sourceHistory??context)archive.Record("source-message",m);
         var reflection=new ReflectivePlan {Modules=new MemoryModuleOptions(),InstructionTemplates=InstructionTemplates};
         var tasks=new TaskMemorySession(archiveRoot,chatId,reflection);
+        var workingWindow=new HistoryWindowCursor();
+        string workingRevision=HistoryWindowBoundary.CreateRevision(server.EffectiveHistoryLimit.HasValue,server.WorkingContextLimit,
+            server.ContextSize,server.WorkingContextLimit,server.MinimumOutput,server.ActiveModelKey,
+            stableAgentSystemPrompt+"\n"+JsonSerializer.Serialize(tools));
         void PublishCurrentContext()
         {
             var old=CurrentContextData;
@@ -960,11 +938,10 @@ public sealed class LaboratoryAgent
         if(handoffMemory&&canRead)
             messages.Add(new {role="user",content="Рабочая память:\n"+reflection.ModelPlan});
         var activeBase=new List<object>(messages);
-        messages.AddRange(handoffWorking);
         foreach(var m in activeBase.Skip(1))reflection.RecordMessage(m);
         var monitor=new LaboratoryActionMonitor();
-        var priorActions=handoff&&sourceHistory?.LastOrDefault(m=>m.role=="user") is { } previousUser&&chatId is Guid previousChat
-            ?AgentHistoryArchive.CompletedActions(AgentHistoryArchive.RestoreDialogue(archiveRoot,previousChat,new[]{previousUser}))
+        var priorActions=handoff&&restored!=null
+            ?AgentHistoryArchive.CompletedActions(restored)
             :new List<AgentHistoryArchive.CompletedAction>();
         var resultArchive=new Dictionary<Guid,LaboratoryToolResult>();
         var resultViews=new Dictionary<Guid,string>();
@@ -1064,9 +1041,17 @@ public sealed class LaboratoryAgent
             using(TaskMonitor.Span("context-formation"))
             {
                 activityStatus?.Invoke(ModelActivityPhase.PreparingContext);
-                var selected=await AgentWorkingSelection.SelectAsync(messages,activeBase.Count,server.WorkingContextLimit,
-                    (items,ct)=>server.CountAgentWorkingAsync(items,messages.Take(activeBase.Count).ToArray(),tools,ct),async (candidate,ct)=>
-                        await server.GetFullHistoryBudgetAsync(WithRegistry(candidate),tools,ct,true)>=server.MinimumOutput,token);
+                var selectionClock=System.Diagnostics.Stopwatch.StartNew();bool selectionComplete=false;
+                AgentWorkingSelection.Result selected;
+                try
+                {
+                    selected=await AgentWorkingSelection.SelectAsync(messages,activeBase.Count,server.WorkingContextLimit,
+                        (items,ct)=>server.CountAgentWorkingAsync(items,messages.Take(activeBase.Count).ToArray(),tools,ct),async (candidate,ct)=>
+                            await server.GetFullHistoryBudgetAsync(WithRegistry(candidate),tools,ct,true)>=server.MinimumOutput,token,
+                        workingWindow,workingRevision);
+                    selectionComplete=true;
+                }
+                finally{TaskMonitor.Current?.WorkingContextSelection(selectionClock.Elapsed.TotalMilliseconds,!selectionComplete);}
                 turnContext=WithRegistry(selected.Messages);
                 server.WorkingStatistics(selected.Tokens,selected.ExcludedBlocks);
                 server.WorkingReason(selected.ExcludedBlocks);
@@ -1319,12 +1304,13 @@ public sealed class LaboratoryAgent
                 // A denied call ends the task before another request. Retain its
                 // actual result for the next task, including the permission decision.
                 if(result.Outcome==LaboratoryToolOutcome.Denied)
-                    archive.Record("dialogue-tool",new{id=call.Id,message=new{role="tool",tool_call_id=call.Id,content=delivered},success=false});
+                    archive.Record("dialogue-tool",new{id=call.Id,message=new{role="tool",tool_call_id=call.Id,content=delivered},success=false,
+                        status="Denied",outcome=result.Outcome.ToString(),stateChanged=result.StateChanged,isError=true,resultTruncatedBeforeModel=delivery.Partial});
                 if(result.Outcome==LaboratoryToolOutcome.Denied)
                 {TaskMonitor.Current?.Tool(new(id,call.Name,target,toolStart,result.ExecutionDurationMilliseconds??Math.Max(0,toolClock.Elapsed.TotalMilliseconds-approvalMs),
                     deliveryClock.Elapsed.TotalMilliseconds,"Denied",result.StateChanged,result.Text.Length,delivered.Length,null,false,delivery.Partial,"permission_denied",budgetBefore,remaining,false)
                     {TokenAccounting=accounting[index],ApprovalMs=approvalMs,DispatchMs=toolClock.Elapsed.TotalMilliseconds,ExecutionExact=result.ExecutionDurationMilliseconds.HasValue},call.Arguments.GetRawText());
-                 workspace.RecordOperation(new LaboratoryOperation{RequestId=requestId,CorrelationId=id,Actor="Orfen",ModelName=modelName,ModelKey=server.ActiveModelKey,
+                 workspace.RecordOperation(new LaboratoryOperation{RequestId=requestId,TaskGroupId=taskGroupId,ParticipantId=participantId,ModelSource=modelSource,CorrelationId=id,Actor="Orfen",ModelName=modelName,ModelKey=server.ActiveModelKey,
                      Tool=call.Name,Status="Denied",Outcome=result.Outcome.ToString(),StateChanged=result.StateChanged,
                      Target=target,Parameters=call.Arguments.GetRawText(),Result=result.Text,IsError=result.IsError,
                      FailurePhase=result.FailurePhase,PermissionStatus=result.PermissionDecision??permission,
@@ -1337,13 +1323,15 @@ public sealed class LaboratoryAgent
                 }
                 group.Add(new {role="tool",tool_call_id=call.Id,content=delivered});
                 archive.Record("dialogue-tool",new{id=call.Id,message=new{role="tool",tool_call_id=call.Id,content=delivered},
-                    success=!result.IsError&&result.TestSummary?.Status!=TestRunStatus.Failed&&(result.ExitCode==null||result.ExitCode==0)});
+                    success=!result.IsError&&result.TestSummary?.Status!=TestRunStatus.Failed&&(result.ExitCode==null||result.ExitCode==0),
+                    status=result.Status??(result.IsError?"Failed":"Succeeded"),outcome=result.Outcome.ToString(),stateChanged=result.StateChanged,
+                    isError=result.IsError,resultTruncatedBeforeModel=delivery.Partial});
                 deliveryClock.Stop();
                 TaskMonitor.Current?.Tool(new(id,call.Name,target,toolStart,result.ExecutionDurationMilliseconds??Math.Max(0,toolClock.Elapsed.TotalMilliseconds-approvalMs),
                     deliveryClock.Elapsed.TotalMilliseconds,result.TestSummary?.Status==TestRunStatus.Failed?"TestsFailed":result.Status??result.Outcome.ToString(),result.StateChanged,result.Text.Length,
                     delivered.Length,delivery.Partial?null:counts[index].Count,!delivery.Partial&&counts[index].Exact,delivery.Partial,delivery.Partial?"context_budget":null,budgetBefore,remaining,false)
                     {TokenAccounting=accounting[index],ApprovalMs=approvalMs,DispatchMs=toolClock.Elapsed.TotalMilliseconds,ExecutionExact=result.ExecutionDurationMilliseconds.HasValue},call.Arguments.GetRawText());
-                workspace.RecordOperation(new LaboratoryOperation{RequestId=requestId,CorrelationId=id,Actor="Orfen",ModelName=modelName,ModelKey=server.ActiveModelKey,Tool=call.Name,Status=result.Status??(result.IsError?"Failed":"Succeeded"),Outcome=result.Outcome.ToString(),ErrorKind=result.ErrorKind,ExitCode=result.ExitCode,ResolvedPath=result.ResolvedPath,WorkingDirectory=result.WorkingDirectory,StateChanged=result.StateChanged,Target=result.Target,Parameters=call.Arguments.GetRawText(),Result=result.Text,Before=result.Before,After=result.After,IsError=result.IsError,DiagnosticStage="tool_execution_result",AgentStep=step,TurnId=turnId,ToolCallIndex=index++,ToolCallId=call.Id,ToolCallCount=response.ToolCalls.Count,DurationMilliseconds=toolClock.ElapsedMilliseconds,PermissionStatus=result.PermissionDecision??permission,ExecutionDurationMilliseconds=result.ExecutionDurationMilliseconds,FailurePhase=result.FailurePhase,ExceptionType=result.ExceptionType,ExceptionHResult=result.ExceptionHResult,DiagnosticDetail=result.DiagnosticDetail,StandardOutputReference=result.StandardOutputReference,StandardErrorReference=result.StandardErrorReference,ResultSentToModel=delivered,ResultTruncatedBeforeModel=delivery.Partial});
+                workspace.RecordOperation(new LaboratoryOperation{RequestId=requestId,TaskGroupId=taskGroupId,ParticipantId=participantId,ModelSource=modelSource,CorrelationId=id,Actor="Orfen",ModelName=modelName,ModelKey=server.ActiveModelKey,Tool=call.Name,Status=result.Status??(result.IsError?"Failed":"Succeeded"),Outcome=result.Outcome.ToString(),ErrorKind=result.ErrorKind,ExitCode=result.ExitCode,ResolvedPath=result.ResolvedPath,WorkingDirectory=result.WorkingDirectory,StateChanged=result.StateChanged,Target=result.Target,Parameters=call.Arguments.GetRawText(),Result=result.Text,Before=result.Before,After=result.After,IsError=result.IsError,DiagnosticStage="tool_execution_result",AgentStep=step,TurnId=turnId,ToolCallIndex=index++,ToolCallId=call.Id,ToolCallCount=response.ToolCalls.Count,DurationMilliseconds=toolClock.ElapsedMilliseconds,PermissionStatus=result.PermissionDecision??permission,ExecutionDurationMilliseconds=result.ExecutionDurationMilliseconds,FailurePhase=result.FailurePhase,ExceptionType=result.ExceptionType,ExceptionHResult=result.ExceptionHResult,DiagnosticDetail=result.DiagnosticDetail,StandardOutputReference=result.StandardOutputReference,StandardErrorReference=result.StandardErrorReference,ResultSentToModel=delivered,ResultTruncatedBeforeModel=delivery.Partial});
                 if(inspect)ContextInspector.Save(Path.Combine(ContextInspector.DirectoryPath,inspectionSession.ToString("N"),requestId.ToString("N"),$"delivery-{id:N}.json"),new{tool=call.Name,result_id=id,original_chars=result.Text.Length,model_view_chars=modelText.Length,delivered_chars=delivered.Length,partial=delivery.Partial,original_tokens=counts[index-1].Count,exact_tokens=counts[index-1].Exact,token_accounting=accounting[index-1],budget_before=budgetBefore,budget_after=remaining,reason=delivery.Partial?"context_budget":null});
             }
             deliverySpan.Dispose();

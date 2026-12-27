@@ -60,9 +60,76 @@ internal sealed record ToolMetric(Guid Id,string Name,string Target,DateTimeOffs
 }
 internal sealed record TimeMetric(string Name,DateTimeOffset Start,double Ms);
 internal sealed record ResourcePoint(DateTimeOffset Time,long? Total,long? Available,long? ModelWorking,long? ModelPrivate,long? AppWorking,long? AppPrivate,double? SystemCpu,double? ModelCpu,double? AppCpu);
+internal sealed record ContextPreparationMetrics(
+    int ChatContextBuildCalls,double? ChatContextBuildMs,int ChatHistorySelectionCalls,double? ChatHistorySelectionMs,
+    int WorkingContextSelectionCalls,double? WorkingContextSelectionMs,int WorkingContextSelectionFailures,
+    int BudgetCalculationCalls,double? BudgetCalculationMs,int BudgetCalculationFailures,
+    int ApplyTemplateCalls,double? ApplyTemplateMs,int ApplyTemplateFailures,
+    int TokenizeCalls,double? TokenizeMs,int TokenizeFailures,
+    int PreparedTokenCountMemoHits,int PreparedTokenCountMemoMisses,
+    int ExactTokenCountResults,int EstimatedTokenCountResults)
+{
+    internal static ContextPreparationMetrics Empty=>new(0,null,0,null,0,null,0,0,null,0,0,null,0,0,null,0,0,0,0,0);
+}
+internal sealed class ContextPreparationAccumulator
+{
+    int chatBuildCalls,chatSelectionCalls,workingSelectionCalls,workingSelectionFailures,budgetCalls,budgetFailures;
+    int applyCalls,applyFailures,tokenizeCalls,tokenizeFailures,memoHits,memoMisses,exactCounts,estimatedCounts;
+    double chatBuildMs,chatSelectionMs,workingSelectionMs,budgetMs,applyMs,tokenizeMs;
+    internal void ChatBuild(double milliseconds){chatBuildCalls++;chatBuildMs+=Math.Max(0,milliseconds);}
+    internal void ChatSelection(double milliseconds){chatSelectionCalls++;chatSelectionMs+=Math.Max(0,milliseconds);}
+    internal void WorkingSelection(double milliseconds,bool failed){workingSelectionCalls++;workingSelectionMs+=Math.Max(0,milliseconds);if(failed)workingSelectionFailures++;}
+    internal void BudgetCalculation(double milliseconds,bool failed){budgetCalls++;budgetMs+=Math.Max(0,milliseconds);if(failed)budgetFailures++;}
+    internal void Endpoint(string endpoint,double milliseconds,bool failed)
+    {
+        if(endpoint=="/apply-template"){applyCalls++;applyMs+=Math.Max(0,milliseconds);if(failed)applyFailures++;}
+        else if(endpoint=="/tokenize"){tokenizeCalls++;tokenizeMs+=Math.Max(0,milliseconds);if(failed)tokenizeFailures++;}
+    }
+    internal void TokenCount(bool exact){if(exact)exactCounts++;else estimatedCounts++;}
+    internal void MemoUse(bool hit){if(hit)memoHits++;else memoMisses++;}
+    internal void Merge(ContextPreparationMetrics value)
+    {
+        chatBuildCalls+=value.ChatContextBuildCalls;chatBuildMs+=value.ChatContextBuildMs??0;
+        chatSelectionCalls+=value.ChatHistorySelectionCalls;chatSelectionMs+=value.ChatHistorySelectionMs??0;
+        workingSelectionCalls+=value.WorkingContextSelectionCalls;workingSelectionMs+=value.WorkingContextSelectionMs??0;workingSelectionFailures+=value.WorkingContextSelectionFailures;
+        budgetCalls+=value.BudgetCalculationCalls;budgetMs+=value.BudgetCalculationMs??0;budgetFailures+=value.BudgetCalculationFailures;
+        applyCalls+=value.ApplyTemplateCalls;applyMs+=value.ApplyTemplateMs??0;applyFailures+=value.ApplyTemplateFailures;
+        tokenizeCalls+=value.TokenizeCalls;tokenizeMs+=value.TokenizeMs??0;tokenizeFailures+=value.TokenizeFailures;
+        memoHits+=value.PreparedTokenCountMemoHits;memoMisses+=value.PreparedTokenCountMemoMisses;
+        exactCounts+=value.ExactTokenCountResults;estimatedCounts+=value.EstimatedTokenCountResults;
+    }
+    internal ContextPreparationMetrics Snapshot()=>new(chatBuildCalls,chatBuildCalls>0?chatBuildMs:null,
+        chatSelectionCalls,chatSelectionCalls>0?chatSelectionMs:null,workingSelectionCalls,workingSelectionCalls>0?workingSelectionMs:null,
+        workingSelectionFailures,budgetCalls,budgetCalls>0?budgetMs:null,budgetFailures,applyCalls,applyCalls>0?applyMs:null,
+        applyFailures,tokenizeCalls,tokenizeCalls>0?tokenizeMs:null,tokenizeFailures,memoHits,memoMisses,exactCounts,estimatedCounts);
+}
+internal sealed record SampledResourcePeaks(long? ModelWorkingBytes,long? ModelPrivateBytes,long? OrfenWorkingBytes,long? OrfenPrivateBytes,long? MinimumAvailableSystemBytes)
+{
+    internal static SampledResourcePeaks Empty=>new(null,null,null,null,null);
+}
+internal sealed class SampledResourcePeakAccumulator
+{
+    long? modelWorking,modelPrivate,orfenWorking,orfenPrivate,minimumAvailable;
+    internal void Add(ResourcePoint point)
+    {
+        modelWorking=Max(modelWorking,point.ModelWorking);modelPrivate=Max(modelPrivate,point.ModelPrivate);
+        orfenWorking=Max(orfenWorking,point.AppWorking);orfenPrivate=Max(orfenPrivate,point.AppPrivate);
+        minimumAvailable=Min(minimumAvailable,point.Available);
+    }
+    internal SampledResourcePeaks Snapshot()=>new(modelWorking,modelPrivate,orfenWorking,orfenPrivate,minimumAvailable);
+    static long? Max(long? current,long? value)=>value is long next?(current is long old?Math.Max(old,next):next):current;
+    static long? Min(long? current,long? value)=>value is long next?(current is long old?Math.Min(old,next):next):current;
+}
 internal sealed record TaskMetrics(Guid ChatId,Guid TaskId,string Model,int Window,DateTimeOffset Start,double DurationMs,string Status,bool Detailed,
     List<ModelMetric> Models,List<ToolMetric> Tools,List<TimeMetric> Phases,List<ResourcePoint> Resources,int Dropped,long SnapshotBytes)
 {
+    /// <summary>Stable identity shared by every participant run in one development task.</summary>
+    public Guid? TaskGroupId {get;init;}
+    public string? ParticipantId {get;init;}
+    public string? ModelKey {get;init;}
+    public string? ModelSource {get;init;}
+    public ContextPreparationMetrics ContextPreparation {get;init;}=ContextPreparationMetrics.Empty;
+    public SampledResourcePeaks SampledResourcePeaks {get;init;}=SampledResourcePeaks.Empty;
     public ContextBudgetInfo? Budget {get;init;}
     public Guid? MonitoringSessionId {get;init;}
     public MonitoringModel? MonitoringModel {get;init;}
@@ -85,11 +152,14 @@ internal sealed record TaskMetrics(Guid ChatId,Guid TaskId,string Model,int Wind
     public int? ReasoningSum=>Models.Count>0&&Models.All(m=>m.Timing?.ReasoningTokens!=null)?Models.Sum(m=>m.Timing!.ReasoningTokens!.Value):null;
     public int? OrdinaryInputSum=>Models.Count>0&&Models.All(m=>m.Timing?.OrdinaryInputTokens!=null)?Models.Sum(m=>m.Timing!.OrdinaryInputTokens!.Value):null;
     public int? OutputSum=>Models.Count>0&&Models.All(m=>m.Timing?.Output!=null)?Models.Sum(m=>m.Timing!.Output!.Value):null;
+    public int? ProcessedSum=>Models.Count>0&&Models.All(m=>m.Timing?.Processed!=null)?Models.Sum(m=>m.Timing!.Processed!.Value):null;
     public int? LastInput=>Models.LastOrDefault()?.Timing?.Input;
     public int? PeakInput=>Models.Where(m=>m.Timing?.Input!=null).Select(m=>m.Timing!.Input).Max();
     public double? PrefillMs=>Models.Count>0&&Models.All(m=>m.Timing?.PrefillMs!=null)?Models.Sum(m=>m.Timing!.PrefillMs!.Value):null;
+    public double? PrefillSpeed=>PrefillMs is >0&&ProcessedSum is int processed?processed*1000.0/PrefillMs:null;
     public double? DecodeMs=>Models.Count>0&&Models.All(m=>m.Timing?.DecodeMs!=null&&m.Timing.Output!=null)?Models.Sum(m=>m.Timing!.DecodeMs!.Value):null;
     public double? DecodeSpeed=>DecodeMs is >0&&OutputSum!=null?OutputSum*1000.0/DecodeMs:null;
+    public double? RequestDurationMs=>Models.Count>0?Models.Sum(m=>m.HttpMs):null;
     public double? CacheRate(bool skipFirst=false)
     {
         var items=Models.Skip(skipFirst?1:0).ToArray();
@@ -124,9 +194,14 @@ internal sealed class TaskMonitor : IDisposable
     readonly List<TimeMetric> phases=[];
     readonly List<ResourcePoint> resources=[];
     readonly HashSet<string> seen=new(StringComparer.Ordinal);
+    readonly HashSet<Guid> importedPreparations=[];
+    readonly ContextPreparationAccumulator preparation=new();
+    readonly SampledResourcePeakAccumulator resourcePeaks=new();
     readonly Func<AgentResourceSample> sample;
     readonly Action<TaskMetrics>? notify;
     readonly object? configuration;
+    readonly Guid? taskGroupId;
+    readonly string? participantId,modelKey,modelSource;
     readonly (Guid? Id, MonitoringModel? Model) binding;
     double? firstTokenMs;
     ContextComposition? chatComposition;
@@ -149,6 +224,15 @@ internal sealed class TaskMonitor : IDisposable
         if(ContextInspector.Enabled&&count!=null)
             ContextInspector.Save(Path.Combine(ContextInspector.DirectoryPath,chat.ToString("N"),task.ToString("N"),"prepared-input.json"),count);
     }
+    internal void ImportPreparedContext(Guid preparationId,ContextPreparationMetrics metrics)
+    {
+        lock(gate)if(importedPreparations.Add(preparationId))preparation.Merge(metrics);
+    }
+    internal void PreparationEndpoint(string endpoint,double milliseconds,bool failed){lock(gate)preparation.Endpoint(endpoint,milliseconds,failed);}
+    internal void BudgetCalculation(double milliseconds,bool failed){lock(gate)preparation.BudgetCalculation(milliseconds,failed);}
+    internal void WorkingContextSelection(double milliseconds,bool failed){lock(gate)preparation.WorkingSelection(milliseconds,failed);}
+    internal void TokenCount(bool exact){lock(gate)preparation.TokenCount(exact);}
+    internal void PreparedTokenCountMemoUse(bool hit){lock(gate)preparation.MemoUse(hit);}
     internal void SetChatDetails(TimeSpan? value,IReadOnlyList<ChatMessage> messages)
     {
         firstTokenMs=value?.TotalMilliseconds;
@@ -158,9 +242,10 @@ internal sealed class TaskMonitor : IDisposable
     readonly Task? sampling;
     long currentStep;
     int dropped,toolCount,readCount,changeCount,memoryCount,failedCount,repeatCount,cancelledCount;long snapshotBytes;bool finished;
-    internal TaskMonitor(Guid chat,Guid task,string model,int window,bool detailed,Func<AgentResourceSample> sample,Action<TaskMetrics>? notify=null,object? configuration=null)
+    internal TaskMonitor(Guid chat,Guid task,string model,int window,bool detailed,Func<AgentResourceSample> sample,Action<TaskMetrics>? notify=null,object? configuration=null,Guid? taskGroupId=null,string? participantId=null,string? modelSource=null,string? modelKey=null)
     {
         this.configuration=configuration;this.chat=chat;this.task=task;this.model=model;this.window=window;this.detailed=detailed;this.sample=sample;this.notify=notify;
+        this.taskGroupId=taskGroupId;this.participantId=participantId;this.modelSource=modelSource;this.modelKey=modelKey;
         previous=CurrentSlot.Value;CurrentSlot.Value=this;
         binding=MonitoringData.Binding();
         sampling=Task.Run(SampleLoop);
@@ -259,7 +344,7 @@ internal sealed class TaskMonitor : IDisposable
             snapshotBytes+=bytes;storedSnapshotBytes+=bytes;return true;
         }
     }
-    TaskMetrics View(string status)=>new(chat,task,model,window,start,clock.Elapsed.TotalMilliseconds,status,detailed,[..models],[..tools],[..phases],[..resources],dropped,snapshotBytes){Budget=Budget,MonitoringSessionId=binding.Id,MonitoringModel=binding.Model,Configuration=configuration,CurrentStep=currentStep,ToolOperationCount=toolCount,ReadOperations=readCount,ChangedOperations=changeCount,MemoryOperations=memoryCount,FailedOperations=failedCount,CancelledOperations=cancelledCount,RepeatedOperations=repeatCount};
+    TaskMetrics View(string status)=>new(chat,task,model,window,start,clock.Elapsed.TotalMilliseconds,status,detailed,[..models],[..tools],[..phases],[..resources],dropped,snapshotBytes){TaskGroupId=taskGroupId,ParticipantId=participantId,ModelSource=modelSource,ModelKey=modelKey,ContextPreparation=preparation.Snapshot(),SampledResourcePeaks=resourcePeaks.Snapshot(),Budget=Budget,MonitoringSessionId=binding.Id,MonitoringModel=binding.Model,Configuration=configuration,CurrentStep=currentStep,ToolOperationCount=toolCount,ReadOperations=readCount,ChangedOperations=changeCount,MemoryOperations=memoryCount,FailedOperations=failedCount,CancelledOperations=cancelledCount,RepeatedOperations=repeatCount};
     [StructLayout(LayoutKind.Sequential)]
     struct FileTime {public uint Low,High;public ulong Value=>((ulong)High<<32)|Low;}
     [DllImport("kernel32.dll")]
@@ -289,7 +374,11 @@ internal sealed class TaskMonitor : IDisposable
                     var point=new ResourcePoint(m.Time,m.TotalPhysicalBytes,m.AvailablePhysicalBytes,m.ModelWorkingSetBytes,m.ModelPrivateBytes,app.WorkingSet64,app.PrivateMemorySize64,
                         systemCpu,ProcessRate(prior?.ModelCpu,m.ModelCpu,seconds),ProcessRate(priorApp,appCpu,seconds));
                     prior=m;priorApp=appCpu;priorSystem=system;
-                    lock(gate){if(resources.Count<MaxSamples)resources.Add(point);else dropped++;}
+                    lock(gate)
+                    {
+                        if(resources.Count<MaxSamples)resources.Add(point);else dropped++;
+                        resourcePeaks.Add(point);
+                    }
                     MonitoringData.RecordResource(binding.Id,point);
                 }catch{}
             }while(await timer.WaitForNextTickAsync(stop.Token));

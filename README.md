@@ -1,4 +1,4 @@
-# Project Orfen 0.8.2-beta — METAMORPH
+# Project Orfen 0.9.0-beta — SYNTAX
 
 <img src="Orfen/Assets/OrfenIcon.png" width="64" height="64" alt="Orfen symbol">
 
@@ -34,6 +34,12 @@ See README.txt in the binary package for details. Models are supplied separately
 Build with .NET SDK 10.0.401. Obtain the pinned runtime using [Dependencies](DEPENDENCIES.md), then run the PowerShell commands above.
 
 See LICENSE and THIRD_PARTY_NOTICES.md for licensing. User data is stored locally. Keep models and profiles outside the source tree.
+
+Release details and beta limitations are in [RELEASE_NOTES.md](RELEASE_NOTES.md).
+
+## SYNTAX 0.9.0-beta
+
+This beta adds ordered multi-model participation, shared task history in Development, persistent context-window boundaries, optional per-model KV-cache formats, adaptive CPU calibration, and memory-aware automatic context selection. Q8 KV remains experimental; see RELEASE_NOTES.md for verification limits.
 ## METAMORPH 0.8.2-beta
 
 Русский: в чате доступны форматирование Markdown, таблицы, ссылки и подсветка синтаксиса в блоках кода. Потоковая отрисовка сохраняет завершённые блоки, а финальная высота сообщения соответствует потоковому представлению. Добавлены поиск по текущему диалогу, экспорт в Markdown и действия редактирования, повторной генерации и удаления сообщений в обычном чате. Настройки, мониторинг и логи можно просматривать в области диалога. Расширены просмотр контекста и редактирование инструкций; улучшены порядок участников совместного чата, авторство и статистика ответов.

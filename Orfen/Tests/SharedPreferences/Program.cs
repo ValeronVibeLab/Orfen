@@ -65,9 +65,20 @@ Check(preferences.ModelSource == "openai-api" && preferences.OpenAiModelId == "t
     && preferences.AgentExecution == new AgentExecutionOptions(12, 90, 45)
     && !preferences.AgentModules.MemoryRead && preferences.AgentModules.MemoryWrite == MemoryWriteMode.Automatic
     && !preferences.AgentModules.CommentActions, "Common settings were not loaded.");
+Check(preferences.Participants.Count==2&&
+    preferences.Participants[0].ParticipantId=="openai-api"&&preferences.Participants[0].IsActive&&
+    preferences.Participants[0].ModelReference=="test-model"&&
+    preferences.Participants[1].ParticipantId=="local-gguf"&&!preferences.Participants[1].IsActive&&
+    preferences.Participants[1].ModelReference=="test.gguf",
+    "Legacy model routing was not migrated to stable participant settings.");
 Check(!preferences.ResponseProcessing.RemoveMarkdown && !preferences.ResponseProcessing.RemoveEmoji,
     "Legacy processing settings were not loaded.");
 preferences.HistoryEnabled = true;
+preferences.ModelOrder=["local-gguf","openai-api"];
+preferences.ModelSource="both";
+preferences.LastModelPath="C:\\models\\replacement.gguf";
+preferences.OpenAiModelId="gpt-next";
+preferences.Participants.Add(new ModelParticipantSettings{ParticipantId="future-reviewer",SourceKind="local-gguf",ModelReference="future.gguf",IsActive=false});
 preferences.InstructionTemplates["initial_analysis"]="Initial custom";
 preferences.InstructionTemplates["periodic_analysis"]="";
 preferences.Save();
@@ -75,8 +86,43 @@ var saved = JsonNode.Parse(File.ReadAllText(appPath))!;
 Check(saved["LegacyOption"]!.GetValue<string>() == "keep"
     && saved["ResponseProcessing"]!["FutureOption"]!.GetValue<int>() == 42
     && !saved["ResponseProcessing"]!["LegacyOption2"]!.GetValue<bool>(), "Legacy fields were lost.");
+Check(saved["Participants"] is JsonArray savedParticipants&&savedParticipants.Count==3&&
+    savedParticipants[0]!["ParticipantId"]!.GetValue<string>()=="local-gguf"&&
+    savedParticipants[1]!["ParticipantId"]!.GetValue<string>()=="openai-api"&&
+    saved["ModelOrder"]![0]!.GetValue<string>()=="local-gguf"&&
+    saved["ModelSource"]!.GetValue<string>()=="both"&&
+    saved["OpenAiModelId"]!.GetValue<string>()=="gpt-next"&&
+    saved["LastModelPath"]!.GetValue<string>()=="C:\\models\\replacement.gguf",
+    "Canonical participant settings or legacy projections were not saved.");
 var reloaded = AppPreferences.Load();
 Check(reloaded.HistoryEnabled, "Restart round trip failed.");
+Check(reloaded.Participants.Count==3&&reloaded.Participants[0].ParticipantId=="local-gguf"&&
+    reloaded.Participants[0].ModelReference=="C:\\models\\replacement.gguf"&&
+    reloaded.Participants[1].ParticipantId=="openai-api"&&
+    reloaded.Participants[1].ModelReference=="gpt-next"&&reloaded.Participants[2].ParticipantId=="future-reviewer",
+    "Participant order, replacement references, or unknown IDs changed during reload.");
+
+// Canonical participant data wins over conflicting legacy projections.
+saved["Participants"]=JsonSerializer.SerializeToNode(new[]{
+    new ModelParticipantSettings{ParticipantId="future-reviewer",SourceKind="local-gguf",ModelReference="future.gguf",IsActive=false},
+    new ModelParticipantSettings{ParticipantId="openai-api",SourceKind="openai-api",ModelReference="canonical-api",IsActive=true},
+    new ModelParticipantSettings{ParticipantId="local-gguf",SourceKind="local-gguf",ModelReference="canonical-local.gguf",IsActive=false}
+});
+saved["ModelSource"]="local-gguf";
+saved["ModelOrder"]=new JsonArray("local-gguf","openai-api");
+saved["OpenAiModelId"]="legacy-api";
+saved["LastModelPath"]="legacy-local.gguf";
+File.WriteAllText(appPath,saved.ToJsonString(new JsonSerializerOptions{WriteIndented=true}));
+reloaded=AppPreferences.Load();
+Check(reloaded.Participants.Select(x=>x.ParticipantId).SequenceEqual(new[]{"future-reviewer","openai-api","local-gguf"})&&
+    reloaded.ModelSource=="openai-api"&&reloaded.ModelOrder.SequenceEqual(new[]{"openai-api","local-gguf"})&&
+    reloaded.OpenAiModelId=="canonical-api"&&reloaded.LastModelPath=="canonical-local.gguf",
+    "Canonical participants did not take precedence over legacy projections.");
+reloaded.Save();
+var canonicalSaved=JsonNode.Parse(File.ReadAllText(appPath))!;
+Check(canonicalSaved["Participants"]![0]!["ParticipantId"]!.GetValue<string>()=="future-reviewer"&&
+    canonicalSaved["Participants"]![1]!["ModelReference"]!.GetValue<string>()=="canonical-api",
+    "Canonical unknown ID or participant reference was lost on save.");
 Check(reloaded.InstructionTemplates["initial_analysis"]=="Initial custom"&&reloaded.InstructionTemplates["periodic_analysis"]==""&&!reloaded.InstructionTemplates.ContainsKey("hybrid"),"Instruction template states did not survive restart.");
 var restart=new System.Diagnostics.ProcessStartInfo("dotnet"){UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
 restart.ArgumentList.Add(System.Reflection.Assembly.GetExecutingAssembly().Location);

@@ -37,21 +37,44 @@ public sealed class ModelProfile
     public int BatchSize { get; set; } = 2048;
     public int MicroBatchSize { get; set; } = 512;
     public string LoadMode { get; set; } = "auto";
+    // Kept as separate K and V fields so later runtime-supported combinations need no profile migration.
+    // Current UI presets are F16/F16 and experimental Q8_0/Q8_0 only.
+    public string KvCacheTypeK { get; set; } = "f16";
+    public string KvCacheTypeV { get; set; } = "f16";
+    public string FlashAttentionMode => UsesQuantizedKv ? "on" : "auto";
+    public bool UsesQuantizedKv => !string.Equals(KvCacheTypeK,"f16",StringComparison.OrdinalIgnoreCase) ||
+        !string.Equals(KvCacheTypeV,"f16",StringComparison.OrdinalIgnoreCase);
     // null leaves the model template's default unchanged; legacy bool values remain explicit.
     public bool? ThinkingEnabled { get; set; }
+
+    // Keep the property initializer null so older saved profiles without this field retain
+    // their template-default behavior when deserialized. Use this only when no profile exists
+    // yet or when the user explicitly resets a profile to factory values.
+    public static ModelProfile FactoryDefaults()=>new(){ThinkingEnabled=false};
 
     public ModelProfile Copy() => new()
     {
         ProfileVersion=ProfileVersion,AutomaticContext=AutomaticContext,MemoryPolicy=(MemoryPolicy??new()) with{},Temperature=Temperature,TopP=TopP,TopK=TopK,MinP=MinP,RepeatPenalty=RepeatPenalty,
         FrequencyPenalty=FrequencyPenalty,PresencePenalty=PresencePenalty,Seed=Seed,MaxTokens=MaxTokens,
         StopSequences=[..StopSequences],ContextSize=ContextSize,Threads=Threads,PromptThreads=PromptThreads,
-        BatchSize=BatchSize,MicroBatchSize=MicroBatchSize,LoadMode=LoadMode,ThinkingEnabled=ThinkingEnabled
+        BatchSize=BatchSize,MicroBatchSize=MicroBatchSize,LoadMode=LoadMode,
+        KvCacheTypeK=KvCacheTypeK,KvCacheTypeV=KvCacheTypeV,ThinkingEnabled=ThinkingEnabled
     };
 
+    public void ApplyContextMode(bool automatic,int? manualContextSize=null)
+    {
+        AutomaticContext=automatic;
+        if(manualContextSize is int contextSize)ContextSize=contextSize;
+    }
+
     public bool SameLoadSettings(ModelProfile other) =>
-        AutomaticContext==other.AutomaticContext&&(!AutomaticContext||(MemoryPolicy??new())==(other.MemoryPolicy??new()))&&ContextSize==other.ContextSize&&Threads==other.Threads&&PromptThreads==other.PromptThreads&&
+        AutomaticContext==other.AutomaticContext&&
+        (AutomaticContext?(MemoryPolicy??new())==(other.MemoryPolicy??new()):ContextSize==other.ContextSize)&&
+        Threads==other.Threads&&PromptThreads==other.PromptThreads&&
         BatchSize==other.BatchSize&&MicroBatchSize==other.MicroBatchSize&&
-        string.Equals(LoadMode,other.LoadMode,StringComparison.OrdinalIgnoreCase);
+        string.Equals(LoadMode,other.LoadMode,StringComparison.OrdinalIgnoreCase)&&
+        string.Equals(KvCacheTypeK,other.KvCacheTypeK,StringComparison.OrdinalIgnoreCase)&&
+        string.Equals(KvCacheTypeV,other.KvCacheTypeV,StringComparison.OrdinalIgnoreCase);
 
     public string? Validate()
     {
@@ -74,11 +97,19 @@ public sealed class ModelProfile
         if(MicroBatchSize is <32 or >2048)return AppText.Pick("Microbatch должен быть от 32 до 2048.","Microbatch must be between 32 and 2048.");
         if(MicroBatchSize>BatchSize)return AppText.Pick("Microbatch не может превышать Batch.","Microbatch cannot exceed Batch.");
         if(LoadMode is not ("auto" or "mmap" or "none" or "mlock" or "mmap+mlock"))return AppText.Pick("Неизвестный режим загрузки памяти.","Unknown memory load mode.");
+        if(!IsSupportedKvCacheType(KvCacheTypeK)||!IsSupportedKvCacheType(KvCacheTypeV))
+            return AppText.Pick("Поддерживаются только форматы KV-кэша F16 и Q8_0.","Only F16 and Q8_0 KV cache types are supported.");
+        if(!string.Equals(KvCacheTypeK,KvCacheTypeV,StringComparison.OrdinalIgnoreCase))
+            return AppText.Pick("Сейчас доступны только пары KV-кэша F16/F16 и Q8_0/Q8_0.","Only F16/F16 and Q8_0/Q8_0 KV cache pairs are available right now.");
         StopSequences??=[];
         if(StopSequences.Count>64)return AppText.Pick("Допускается не более 64 стоп-последовательностей.","At most 64 stop sequences are allowed.");
         if(StopSequences.Any(x=>x.Length>256))return AppText.Pick("Стоп-последовательность не должна превышать 256 символов.","Stop sequence must not exceed 256 characters.");
         return null;
     }
+
+    internal static bool IsSupportedKvCacheType(string? value) =>
+        string.Equals(value,"f16",StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(value,"q8_0",StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed class ModelProfileStore
@@ -102,7 +133,7 @@ public sealed class ModelProfileStore
     public ModelProfile Get(string modelPath)
     {
         var key=Normalize(modelPath);
-        if(!Profiles.TryGetValue(key,out var profile))return new();
+        if(!Profiles.TryGetValue(key,out var profile))return ModelProfile.FactoryDefaults();
         return profile.Copy();
     }
 

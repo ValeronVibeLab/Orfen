@@ -23,12 +23,14 @@ public partial class LaboratoryPanel
     readonly ObservableCollection<OperationRow> flow=[],files=[],issues=[];
     readonly Dictionary<string,int> fileIndex=new(StringComparer.OrdinalIgnoreCase);
     Guid request;
+    Guid? currentTaskGroupId;
     int seen;
     LaboratoryOperation? previous;
     bool slim;
     Guid? hiddenTask;
     Guid currentChatId;
     string taskName="";
+    bool taskTitleFromRequest;
     string modelName="";
     string? modelSource,modelPath,nextModelSource,nextModelPath;
     ModelActivityPhase? activePhase;
@@ -53,7 +55,6 @@ public partial class LaboratoryPanel
         if(currentMetrics!=null)hiddenTask=currentMetrics.TaskId;
         else if(agent?.LastMetrics is {} last)hiddenTask=last.TaskId;
         currentMetrics=null;currentStep=0;
-        StartedText.Text=Pick("Начало —","Started —");
         Clock.Text="—";
         nextModelSource=nextModelPath=null;
         if(clearModel){modelName="";modelSource=modelPath=null;}
@@ -63,8 +64,9 @@ public partial class LaboratoryPanel
     }
     void RenderTaskTitle()
     {
-        TaskTitle.Text=string.IsNullOrWhiteSpace(taskName)?Pick("Задача","Task"):taskName;
-        TaskTitle.ToolTip=TaskTitle.Text;
+        string original=string.IsNullOrWhiteSpace(taskName)?Pick("Задача","Task"):taskName;
+        TaskTitle.Text=string.Join(" ",original.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries));
+        TaskTitle.ToolTip=original;
     }
     void RenderRunInfo()
     {
@@ -90,15 +92,12 @@ public partial class LaboratoryPanel
     void RenderPhase()
     {
         Phase.Text=activePhase is ModelActivityPhase phase?ModelActivityPresentation.Label(phase):AppText.TranslateStatus(phaseStatus);
-        Phase.Foreground=OrfenPalette.Get("NeutralHeadingBrush");
-        TaskPhaseDot.Fill=OrfenPalette.Get(phaseBrushKey);
+        Phase.Foreground=OrfenPalette.Get(phaseBrushKey);
         Phase.ToolTip=Phase.Text;
     }
     void RenderSummary()
     {
         RenderTaskTitle();
-        StartedText.Text=Pick("Начало ","Started ")+(currentMetrics!=null?currentMetrics.Start.ToLocalTime().ToString("HH:mm:ss"):"—");
-        StartedText.ToolTip=Pick("Время начала текущего хода модели","Start time of the current model turn");
         TaskModel.Text=string.IsNullOrWhiteSpace(modelName)?"—":modelName;
         TaskModel.Foreground=OrfenPalette.Get(SourceBrushKey(modelSource));
         TaskModel.ToolTip=string.IsNullOrEmpty(modelName)?null:modelName;
@@ -109,19 +108,26 @@ public partial class LaboratoryPanel
     internal void BeginTask(string title,Guid id)
     {
         taskName=title;
+        currentTaskGroupId=id;
+        ClearFeedScope(id,true);
+        taskTitleFromRequest=true;
         ResetTurn(true);
         activePhase=null;phaseStatus=Pick("Подготовка","Preparing");phaseBrushKey="DevelopmentHighlightBrush";
         if(Raw.Visibility==Visibility.Visible)ToggleEvents(this,new RoutedEventArgs());
         Views.SelectedIndex=0;
         RenderSummary();
     }
-    internal void SetCurrentChatTitle(string title,Guid chatId)
+    internal void SetCurrentChatTitle(string title,Guid chatId,bool force=false)
     {
         if(currentMetrics?.Status=="running")return;
         bool changedChat=currentChatId!=chatId;
-        currentChatId=chatId;taskName=title;
+        currentChatId=chatId;
+        if(changedChat){taskTitleFromRequest=false;taskName=title;}
+        else if(force||!taskTitleFromRequest){taskTitleFromRequest=false;taskName=title;}
         if(changedChat)
         {
+            currentTaskGroupId=null;
+            ClearFeedScope(null,false);
             ResetTurn(true);activePhase=null;
             phaseStatus=modelLoaded?Pick("Жду задание","Waiting for task"):Pick("Модель не загружена","Model not loaded");
             phaseBrushKey=modelLoaded?"NeutralSecondaryBrush":"NeutralDisabledBrush";
@@ -141,6 +147,10 @@ public partial class LaboratoryPanel
     }
     internal sealed record OperationRow(LaboratoryOperation Op,int Calls=1)
     {
+        public string Attribution=>string.IsNullOrWhiteSpace(Op.ModelSource)||string.IsNullOrWhiteSpace(Op.ModelName)?"":Op.ModelName;
+        public System.Windows.Media.Brush AttributionBrush=>OrfenPalette.Get(SourceBrushKey(Op.ModelSource));
+        public Visibility AttributionVisibility=>string.IsNullOrWhiteSpace(Attribution)?Visibility.Collapsed:Visibility.Visible;
+        public string AttributionToolTip=>$"{Attribution}\n{SourceFallback(Op.ModelSource)} · {Pick("Участник","Participant")}: {Op.ParticipantId??"—"}\nModelKey: {Op.ModelKey??"—"}";
         public bool Problem=>Op.PermissionStatus=="DeniedByUser"||Op.IsError||Op.Status is "Denied" or "Interrupted" or "Failed" or "Cancelled" or "TestsFailed"||Op.ResultTruncatedBeforeModel==true;
         public bool File=>Op.Tool is "read_file" or "write_file" or "apply_patch" or "edit_file" or "delete_file" or "move_file" or "file_info" or "append_file" or "create_file" or "replace_text";
         public System.Windows.Media.Brush Ink=>Op.IsError||(Op.Status is "Failed" or "TestsFailed" or "Interrupted")?OrfenPalette.Get("StatusErrorBrush"):
@@ -193,7 +203,7 @@ public partial class LaboratoryPanel
     }
     void IdlePhase()
     {
-        ResetTurn(true);taskName="";activePhase=null;
+        ResetTurn(true);activePhase=null;
         phaseStatus=modelLoaded?Pick("Жду задание","Waiting for task"):Pick("Модель не загружена","Model not loaded");
         phaseBrushKey=modelLoaded?"NeutralSecondaryBrush":"NeutralDisabledBrush";
         RenderSummary();
@@ -236,6 +246,7 @@ public partial class LaboratoryPanel
     }
     void ShowMetrics(TaskMetrics m)
     {
+        if(m.TaskGroupId.HasValue)currentTaskGroupId=m.TaskGroupId;
         currentMetrics=m;
         currentStep=m.CurrentStep;
         if(string.IsNullOrWhiteSpace(modelName)||!string.Equals(modelName,m.Model,StringComparison.Ordinal))
@@ -270,7 +281,8 @@ public partial class LaboratoryPanel
     {
         if(workspace==null)return;
         var ops=rawRows;
-        var key=currentMetrics?.TaskId??ops.LastOrDefault()?.RequestId??Guid.Empty;
+        var group=currentTaskGroupId??currentMetrics?.TaskGroupId??ops.LastOrDefault()?.TaskGroupId;
+        var key=group??currentMetrics?.TaskId??ops.LastOrDefault()?.RequestId??Guid.Empty;
         if(request!=key||seen>ops.Count||seen>0&&ops[seen-1]!=previous)
         {
             flow.Clear();files.Clear();issues.Clear();fileIndex.Clear();seen=0;request=key;
@@ -278,7 +290,7 @@ public partial class LaboratoryPanel
         while(seen<ops.Count)
         {
             var op=previous=ops[seen++];
-            if(op.RequestId!=key)continue;
+            if(group.HasValue?op.TaskGroupId!=group:op.RequestId!=key)continue;
             var row=new OperationRow(op);
             if(op.DiagnosticStage=="tool_permission"&&op.PermissionStatus=="DeniedByUser")continue;
             if(row.Problem)issues.Add(row);
@@ -294,6 +306,13 @@ public partial class LaboratoryPanel
         IssuesTab.Header=Pick("Проблемы","Issues")+(issues.Count>0?" "+(issues.Count>99?"99+":issues.Count.ToString()):"");
         FilesTab.Header=Pick("Файлы","Files")+(files.Count>0?" "+(files.Count>99?"99+":files.Count.ToString()):"");
         if(Feed.SelectedIndex<0&&Feed.Items.Count>0&&Feed.IsVisible)Feed.ScrollIntoView(Feed.Items[^1]);
+    }
+    void ClearFeedScope(Guid? taskId,bool startAtCurrentEnd)
+    {
+        flow.Clear();files.Clear();issues.Clear();fileIndex.Clear();request=taskId??Guid.Empty;
+        seen=startAtCurrentEnd?rawRows.Count:0;
+        previous=seen>0?rawRows[seen-1]:null;
+        IssuesTab.Header=Pick("Проблемы","Issues");FilesTab.Header=Pick("Файлы","Files");
     }
     internal void CloseEvents(){if(Raw.Visibility==Visibility.Visible)ToggleEvents(this,new RoutedEventArgs());}
     void ToggleEvents(object sender,RoutedEventArgs e)

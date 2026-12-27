@@ -10,9 +10,53 @@ namespace Orfen;
 
 public partial class MainWindow
 {
+    Button? settingsApplyButton;
+
+    IReadOnlyList<InteractionParticipantPanelInfo> ReadInteractionParticipants()
+    {
+        string DisplayName(string? reference,string source)
+        {
+            if(string.IsNullOrWhiteSpace(reference))return AppText.Pick("Модель не выбрана","No model selected");
+            if(string.Equals(source,ModelSourceKind.LocalGguf,StringComparison.OrdinalIgnoreCase))
+            {
+                try{return ModelIdentity.FromPath(reference).Name;}
+                catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or OverflowException)
+                {return Path.GetFileNameWithoutExtension(reference);}
+            }
+            return reference.StartsWith("openai:",StringComparison.OrdinalIgnoreCase)?reference["openai:".Length..]:reference;
+        }
+        return appPreferences.Participants.Select((participant,index)=>
+        {
+            string? expectedSource=participant.ParticipantId switch
+            {
+                ModelParticipantCatalog.LocalParticipantId=>ModelSourceKind.LocalGguf,
+                ModelParticipantCatalog.ApiParticipantId=>ModelSourceKind.OpenAiApi,
+                _=>null
+            };
+            bool runtimeAvailable=expectedSource!=null&&string.Equals(expectedSource,participant.SourceKind,StringComparison.OrdinalIgnoreCase);
+            string? connectedReference=runtimeAvailable&&string.Equals(participant.SourceKind,ModelSourceKind.LocalGguf,StringComparison.OrdinalIgnoreCase)?localLoadedPath:
+                runtimeAvailable&&string.Equals(participant.SourceKind,ModelSourceKind.OpenAiApi,StringComparison.OrdinalIgnoreCase)?cloudLoadedPath:null;
+            bool connected=!string.IsNullOrWhiteSpace(connectedReference);
+            string configuredName=DisplayName(participant.ModelReference,participant.SourceKind);
+            string actualName=connected?DisplayName(connectedReference,participant.SourceKind):configuredName;
+            string tooltip=connected&&!string.Equals(configuredName,actualName,StringComparison.OrdinalIgnoreCase)
+                ?AppText.Pick($"Подключена: {actualName}\nВыбрана: {configuredName}",$"Connected: {actualName}\nSelected: {configuredName}")
+                :actualName;
+            return new InteractionParticipantPanelInfo(participant.ParticipantId,actualName,participant.SourceKind,tooltip,
+                runtimeAvailable,connected,participant.IsActive,index+1);
+        }).ToArray();
+    }
+
+    void RefreshInteractionParticipants()
+    {
+        var participants=ReadInteractionParticipants();
+        localSettingsPanel?.UpdateInteractionParticipants(participants);
+        apiSettingsPanel?.UpdateInteractionParticipants(participants);
+    }
+
     void ModelSettings_Click(object sender,RoutedEventArgs e)
     {
-        if(powerBusy||gen!=null||VoiceConversation||VoiceRecording)return;
+        if(powerBusy||gen!=null||VoiceConversation||VoiceRecording||cpuCalibrationUiBusy||server.IsCpuCalibrationActive)return;
         if(settingsVisible)CloseSettingsView();else OpenSettingsView();
     }
 
@@ -28,6 +72,17 @@ public partial class MainWindow
         var loadProfile=string.IsNullOrWhiteSpace(profilePath)?null:modelProfiles.Get(profilePath);
         var modelInfo=ModelPanelInfo.Read(local,selection,local?localLoadedPath!=null:cloudLoadedPath!=null,server);
         var contextInfo=ReadContextPanelInfo(local,modelInfo,loadProfile);
+        CpuCalibrationPanelActions? calibration = local && profilePath is not null
+            ? new CpuCalibrationPanelActions(profilePath,
+                (profile, budget, progress, token) => RunCpuCalibrationAsync(profilePath, profile, budget, progress, token),
+                profile => ReadPreviousCpuCalibration(profilePath, profile),
+                notice => OrfenDialog.Confirm(this,
+                    AppText.Pick("Калибровка CPU", "CPU calibration"),
+                    AppText.Pick("Перед запуском", "Before starting"), notice,
+                    AppText.Pick("Запустить калибровку", "Start calibration"),
+                    AppText.Pick("Отмена", "Cancel")),
+                SetCpuCalibrationUiBusy)
+            : null;
         return new ControlPanelView(local,local?localLoadedPath!=null:cloudLoadedPath!=null,
             local&&selectedModelPath!=null&&localLoadedPath==null,
             !local&&OpenAiApiEngine.SupportsReasoningEffort(SelectedOpenAiModel()),modelInfo,laboratory.Modules,
@@ -50,7 +105,73 @@ public partial class MainWindow
                     MemoryWrite:laboratory.Modules.CanWrite(authorized),AutomaticMemory:laboratory.Modules.MemoryWrite==MemoryWriteMode.Automatic,
                     Plan:new ReflectivePlan{Modules=new MemoryModuleOptions()}),laboratory);
             },appPreferences.InstructionTemplates,
-            new MemoryPanelInfo(settingsChat??currentChat,laboratory.ArchiveRoot??Path.Combine(OrfenData.ProfileRoot,"Laboratory","ModularAgent")));
+            new MemoryPanelInfo(settingsChat??currentChat,laboratory.ArchiveRoot??Path.Combine(OrfenData.ProfileRoot,"Laboratory","ModularAgent")),
+            ReadInteractionParticipants(),calibration);
+    }
+
+    async Task<CpuCalibrationRunOutcome> RunCpuCalibrationAsync(string modelPath, ModelProfile profile,
+        TimeSpan budget, IProgress<CpuCalibrationProgress> progress, CancellationToken cancellationToken)
+    {
+        var topology = CpuTopologyReader.ReadCurrent();
+        var request = CpuCalibrationRequest.Create(modelPath, profile, AppContext.BaseDirectory, topology, budget);
+        bool participantEnabled = ModelParticipantCatalog.Find(appPreferences.Participants,
+            ModelParticipantCatalog.LocalParticipantId)?.IsActive == true;
+        void RestoreParticipation(bool enabled)
+        {
+            void Apply()
+            {
+                SetParticipantActive(ModelParticipantCatalog.LocalParticipantId, enabled);
+                RefreshRecipients();
+                UpdateModelSourceUi();
+            }
+            if (Dispatcher.CheckAccess()) Apply(); else Dispatcher.Invoke(Apply);
+        }
+        var context = new CpuCalibrationSessionContext(
+            () => !closing && !powerBusy && gen is null && !VoiceConversation && !VoiceRecording && laboratorySupplements is null,
+            participantEnabled, RestoreParticipation);
+        return await new CpuCalibrationCoordinator(new CpuCalibrationStore())
+            .RunAsync(request, server, context, cancellationToken, progress);
+    }
+
+    CpuCalibrationPreviousResult? ReadPreviousCpuCalibration(string modelPath, ModelProfile profile)
+    {
+        try
+        {
+            var topology = CpuTopologyReader.ReadCurrent();
+            var fingerprint = CpuCalibrationFingerprints.Create(modelPath, profile, AppContext.BaseDirectory, topology);
+            var records = new CpuCalibrationStore().ReadAll()
+                .Where(x => string.Equals(x.Fingerprint.ModelFingerprint, fingerprint.ModelFingerprint, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(x => x.UpdatedUtc).ToArray();
+            var record = records.FirstOrDefault(x => x.Fingerprint.SameEnvironment(fingerprint)) ?? records.FirstOrDefault();
+            if (record is null) return null;
+            bool configurationChanged = record.CurrentConfiguration != CpuThreadConfiguration.From(profile);
+            return new(record, record.Freshness(fingerprint, DateTimeOffset.UtcNow), configurationChanged);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or
+            InvalidDataException or OverflowException or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+
+    void SetCpuCalibrationUiBusy(bool busy)
+    {
+        cpuCalibrationUiBusy = busy;
+        LanguageToggleButton.IsEnabled = !busy && !powerBusy;
+        if (settingsApplyButton is not null) settingsApplyButton.IsEnabled = !busy;
+        bool chatControlsAvailable = !busy && !powerBusy && gen is null && !VoiceConversation;
+        HistoryCheck.IsEnabled = chatControlsAvailable;
+        ChatList.IsEnabled = chatControlsAvailable && !settingsVisible;
+        ChatList.IsHitTestVisible = chatControlsAvailable && !settingsVisible;
+        NewChatButton.IsEnabled = chatControlsAvailable && !settingsVisible;
+        CompactMode.IsEnabled = Access.IsEnabled = Folder.IsEnabled = chatControlsAvailable;
+        ModelSettingsButton.IsEnabled = !busy && !powerBusy && !server.IsCpuCalibrationActive;
+        EmbeddedLaboratory.SetBusy(busy || powerBusy || gen is not null || VoiceConversation,
+            laboratorySupplements is not null && gen is not null);
+        RefreshRecipients();
+        UpdateModelOrderUi();
+        UpdateModelSourceUi();
+        RefreshSend();
     }
 
     void OpenSettingsView()
@@ -81,9 +202,10 @@ public partial class MainWindow
         Grid.SetRow(errors,1);content.Children.Add(errors);
         var footer=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=UiLayout.AuxiliarySectionTopSpacing};
         var apply=new Button{Content=AppText.Pick("Применить","Apply"),Padding=UiLayout.ButtonPadding,MinHeight=UiLayout.ButtonHeight,Margin=UiLayout.TrailingActionGap};
+        settingsApplyButton=apply;
         apply.Click+=(_,_)=>
         {
-            if(localSettingsPanel.PrepareAction("save")&&apiSettingsPanel.PrepareAction("save")&&ApplySettings("save"))
+            if(!cpuCalibrationUiBusy&&localSettingsPanel.PrepareAction("save")&&apiSettingsPanel.PrepareAction("save")&&ApplySettings("save"))
                 RestoreChatArea();
         };
         var close=new Button{Content=AppText.Pick("Закрыть","Close"),Padding=UiLayout.ButtonPadding,MinHeight=UiLayout.ButtonHeight};
@@ -117,6 +239,7 @@ public partial class MainWindow
 
     bool ApplySettings(string requestedEditor)
     {
+        if(cpuCalibrationUiBusy||server.IsCpuCalibrationActive)return false;
         if(localSettingsPanel is not{} panel||apiSettingsPanel is not{} apiPanel)return false;
         var profilePath=settingsLocalProfilePath;
         if(panel.ProfileChanged&&panel.LoadProfile!=null&&profilePath!=null)
@@ -128,8 +251,10 @@ public partial class MainWindow
                 if(sameLoaded)server.UpdateGenerationSettings(panel.LoadProfile);
                 if(sameLoaded&&panel.LoadChanged)
                 {
-                    SetEngineStatus(AppText.Pick("Настройки сохранены — перезагрузите модель","Settings saved — reload the model"));
-                    ModelSelectionPanel.ToolTip=$"{localLoadedPath}\n{AppText.Pick("Изменены параметры загрузки: выгрузите и загрузите модель снова.","Load parameters changed: unload and reload the model.")}";
+                    SetEngineStatus(AppText.Pick("Настройки сохранены. При перезагрузке сбросится KV-кэш; история чата сохранится.",
+                        "Settings saved. Reloading clears the physical KV cache; chat history is retained."));
+                    ModelSelectionPanel.ToolTip=$"{localLoadedPath}\n{AppText.Pick("Чтобы применить параметры загрузки, выгрузите и загрузите модель снова. Физический KV-кэш будет сброшен; история чата сохранится.",
+                        "Unload and reload the model to apply load settings. The physical KV cache will be cleared; chat history will be retained.")}";
                 }
                 UpdateContextStatus();
             }
@@ -201,6 +326,19 @@ public partial class MainWindow
     void CloseSettingsView()
     {
         if(!settingsVisible||!ConfirmSettingsLeave())return;
+        if(localSettingsPanel is { CpuCalibrationRunning: true } panel)
+        {
+            _ = CancelCalibrationAndCloseSettingsAsync(panel);
+            return;
+        }
+        FinishSettingsLeave();
+        RestoreChatArea();
+    }
+
+    async Task CancelCalibrationAndCloseSettingsAsync(ControlPanelView panel)
+    {
+        await panel.CancelCpuCalibrationAsync();
+        if (!settingsVisible || !ReferenceEquals(localSettingsPanel, panel)) return;
         FinishSettingsLeave();
         RestoreChatArea();
     }
@@ -216,7 +354,7 @@ public partial class MainWindow
 
     void FinishSettingsLeave()
     {
-        settingsVisible=false;localSettingsPanel=apiSettingsPanel=null;settingsChat=null;settingsLocalProfilePath=settingsApiModel=null;
+        settingsVisible=false;localSettingsPanel=apiSettingsPanel=null;settingsChat=null;settingsLocalProfilePath=settingsApiModel=null;settingsApplyButton=null;
         ModelSettingsButton.ToolTip=AppText.Pick("Настройки","Settings");
         ChatList.IsEnabled=true;NewChatButton.IsEnabled=true;UpdateModelSourceUi();
     }

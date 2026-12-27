@@ -23,7 +23,7 @@ public partial class MainWindow
     bool CanChangeMessages()=>gen==null&&!VoiceConversation&&ChatMessageActions.CanMutate(currentChat,false,
         interactionPolicy.UseAgent(laboratory.Enabled),sendToBoth,
         laboratory.ArchiveRoot??Path.Combine(OrfenData.ProfileRoot,"Laboratory","ModularAgent"));
-    bool CanGenerateFrom(ChatMessage message)=>CanChangeMessages()&&loadedModelPath!=null&&
+    bool CanGenerateFrom(ChatMessage message)=>CanChangeMessages()&&ResolveModelExecutionPlan().IsReady&&
         currentChat.Messages.LastOrDefault()?.Id==message.Id&&message.role=="user";
     void AttachMessageActions(ChatMessageBody body,ContextMenu menu,bool fromUser)
     {
@@ -42,7 +42,7 @@ public partial class MainWindow
             edit.Visibility=fromUser?Visibility.Visible:Visibility.Collapsed;
             edit.IsEnabled=allowed&&currentChat.Messages[i].role=="user";
             regenerate.Visibility=fromUser?Visibility.Collapsed:Visibility.Visible;
-            regenerate.IsEnabled=allowed&&i>0&&currentChat.Messages[i].role=="assistant"&&currentChat.Messages[i-1].role=="user"&&loadedModelPath!=null;
+            regenerate.IsEnabled=allowed&&i>0&&currentChat.Messages[i].role=="assistant"&&currentChat.Messages[i-1].role=="user"&&ResolveModelExecutionPlan().IsReady;
             generate.Visibility=fromUser?Visibility.Visible:Visibility.Collapsed;
             generate.IsEnabled=allowed&&CanGenerateFrom(currentChat.Messages[i]);
             delete.IsEnabled=allowed;
@@ -54,7 +54,7 @@ public partial class MainWindow
     }
     bool ConfirmHistoryChange(string message)=>OrfenDialog.Confirm(this,AppText.Pick("История чата","Chat history"),
         AppText.Pick("Изменить историю?","Change chat history?"),message,AppText.Pick("Продолжить","Continue"));
-    void RefreshChangedHistory(){SaveChats();RefreshChatList();RenderCurrentChat();}
+    void RefreshChangedHistory(){server.ResetHistoryWindows(currentChat.Id);SaveChats();RefreshChatList();RenderCurrentChat();}
     void EditMessage(Guid id)
     {
         if(!CanChangeMessages())return;
@@ -78,7 +78,7 @@ public partial class MainWindow
     }
     async Task RegenerateMessage(Guid id)
     {
-        if(!CanChangeMessages()||loadedModelPath==null)return;
+        if(!CanChangeMessages()||!ResolveModelExecutionPlan().IsReady)return;
         int i=ChatMessageActions.Index(currentChat,id);
         if(i<1||currentChat.Messages[i].role!="assistant"||currentChat.Messages[i-1].role!="user")return;
         int count=currentChat.Messages.Count-i;

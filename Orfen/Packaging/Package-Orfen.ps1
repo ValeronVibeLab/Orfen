@@ -2,19 +2,31 @@ param(
     [ValidateSet('Public')][string]$OrfenEdition='Public',
     [Parameter(Mandatory)][string]$BuildPath,
     [Parameter(Mandatory)][string]$ArchivePath,
-    [switch]$LocalTestPackage
+    [switch]$LocalTestPackage,
+    [switch]$ReleasePackage
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OrfenPackaging.ps1')
 $build=(Resolve-Path -LiteralPath $BuildPath).Path
 $archive=[IO.Path]::GetFullPath($ArchivePath)
-if($OrfenEdition -eq 'Public' -and !$LocalTestPackage){throw 'Public packaging is blocked except for local tests.'}
+if($LocalTestPackage -and $ReleasePackage){throw 'Local test and release packaging modes are mutually exclusive.'}
+if($OrfenEdition -eq 'Public' -and !$LocalTestPackage -and !$ReleasePackage){throw 'Public packaging requires an explicit local-test or release mode.'}
+if($ReleasePackage -and $OrfenEdition -ne 'Public'){throw 'Release packaging mode is reserved for the Public edition.'}
 if($LocalTestPackage -and (!(Test-OrfenWithinPath $build ([IO.Path]::GetTempPath())) -or !(Test-OrfenWithinPath $archive ([IO.Path]::GetTempPath())))){throw 'Test packages must stay in the temporary directory.'}
+if($ReleasePackage){
+    $projectRoot=(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+    $releaseRoot=[IO.Path]::GetFullPath((Join-Path $projectRoot '..\..\Releases\Orfen-0.9.0-beta-SYNTAX'))
+    $expectedBuild=Join-Path $releaseRoot 'Public'
+    $expectedArchive=Join-Path $releaseRoot 'Orfen-0.9.0-beta-SYNTAX-Public-win-x64.zip'
+    if(![string]::Equals($build,$expectedBuild,[StringComparison]::OrdinalIgnoreCase)){throw 'Release Public build must be the Public directory in the Orfen-0.9.0-beta-SYNTAX release folder.'}
+    if(![string]::Equals($archive,$expectedArchive,[StringComparison]::OrdinalIgnoreCase)){throw 'Release Public archive must use the approved Windows x64 release path and name.'}
+}
 if(Test-Path -LiteralPath $archive){throw 'Archive already exists.'}
 if([IO.Path]::GetExtension($archive) -ne '.zip'){throw 'Archive must be a ZIP file.'}
 if(Test-OrfenWithinPath $archive $build){throw 'Archive must be outside the build directory.'}
 $info=Get-Content -LiteralPath (Join-Path $build 'BUILD-INFO.txt') -Raw
 if($info -notmatch "(?m)^Edition: $OrfenEdition\r?$"){throw 'Build edition does not match.'}
+if($ReleasePackage -and $info -notmatch '(?m)^Version: 0\.9\.0-beta\r?$'){throw 'Release Public build version does not match 0.9.0-beta.'}
 Assert-OrfenPayload $build $OrfenEdition
 Assert-OrfenPayloadManifest $build
 $parent=Split-Path $archive -Parent

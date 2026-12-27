@@ -93,6 +93,99 @@ static class StageOneChecks
         finally { Environment.SetEnvironmentVariable("OPENAI_API_KEY",previous); }
     }
     static void Check(bool ok,string message){if(!ok)throw new Exception(message);}
+    static void InteractionOrderContract()
+    {
+        string local=ModelSourceKind.LocalGguf,api=ModelSourceKind.OpenAiApi;
+        foreach(var order in new[]{new[]{local,api},new[]{api,local}})
+        {
+            Check(ModelExecutionOrder.Participants(order,new[]{local,api}).SequenceEqual(order),
+                $"Both active participants preserve the configured order: {string.Join(" -> ",order)}");
+            Check(ModelExecutionOrder.Participants(order,new[]{local}).SequenceEqual(new[]{local}),
+                "Only the active local participant is selected");
+            Check(ModelExecutionOrder.Participants(order,new[]{api}).SequenceEqual(new[]{api}),
+                "Only the active API participant is selected");
+            Check(ModelExecutionOrder.Participants(order,Array.Empty<string>()).Length==0,
+                "No active participants produces an empty roster for the caller's existing guard");
+        }
+
+        // These are opaque future participant IDs. Two may share a transport kind;
+        // this verifies list ordering only, not runtime support for multiple engines.
+        string[] futureRoster=["gguf:writer","gguf:reviewer","api:reviewer"];
+        string[] futureOrder=["gguf:reviewer","api:reviewer","gguf:writer"];
+        var normalized=ModelExecutionOrder.Normalize(futureOrder,futureRoster);
+        Check(normalized.SequenceEqual(futureOrder)&&
+            ModelExecutionOrder.Participants(normalized,futureRoster).SequenceEqual(futureOrder),
+            "Opaque participant IDs retain order, including two IDs with the same source prefix");
+
+        var preferences=new AppPreferences();
+        var stableIds=preferences.Participants.Select(x=>x.ParticipantId).ToArray();
+        preferences.ModelOrder=[local,api];
+        preferences.ModelSource=ModelSourceKind.Both;
+        preferences.LastModelPath="C:\\models\\replacement.gguf";
+        Check(preferences.Participants.Select(x=>x.ParticipantId).Order(StringComparer.Ordinal).SequenceEqual(stableIds.Order(StringComparer.Ordinal))&&
+            preferences.Participants.Select(x=>x.ParticipantId).SequenceEqual(new[]{ModelParticipantCatalog.LocalParticipantId,ModelParticipantCatalog.ApiParticipantId})&&
+            preferences.Participants[0].ParticipantId==ModelParticipantCatalog.LocalParticipantId&&
+            preferences.Participants[0].ModelReference==preferences.LastModelPath,
+            "Replacing a model preserves its participant identity and order");
+        var apiFirstPlan=ModelParticipantResolver.Resolve(preferences.Participants,source=>source==api?"openai:test-model":source==local?"C:\\models\\replacement.gguf":null);
+        Check(apiFirstPlan.IsReady&&apiFirstPlan.Targets.Select(x=>x.Source).SequenceEqual(new[]{local,api}),
+            "Resolver returns active participants in canonical order");
+        preferences.ModelOrder=[api,local];
+        var reversePlan=ModelParticipantResolver.Resolve(preferences.Participants,source=>source==api?"openai:test-model":source==local?"C:\\models\\replacement.gguf":null);
+        Check(reversePlan.IsReady&&reversePlan.Targets.Select(x=>x.Source).SequenceEqual(new[]{api,local}),
+            "Resolver preserves API-first order");
+        preferences.ModelSource=api;
+        var apiOnly=ModelParticipantResolver.Resolve(preferences.Participants,source=>source==api?"openai:test-model":null);
+        Check(apiOnly.IsReady&&apiOnly.Targets.Count==1&&apiOnly.Targets[0].ParticipantId==ModelParticipantCatalog.ApiParticipantId,
+            "Only an active connected participant is resolved");
+        var unavailable=ModelParticipantResolver.Resolve(preferences.Participants,source=>null);
+        Check(!unavailable.IsReady&&unavailable.Error?.Contains("No active model participant is ready",StringComparison.Ordinal)==true,
+            "No active participant is executable when all configured runtimes are unavailable");
+        var partial=ModelParticipantResolver.Resolve(ModelParticipantCatalog.FactoryDefaults(),source=>source==local?"C:\\models\\ready.gguf":null);
+        Check(partial.IsReady&&partial.Targets.Count==1&&partial.Targets[0].Source==local,
+            "A ready active participant runs independently when the other active participant is unavailable");
+        var mismatched=ModelParticipantResolver.Resolve([
+            new ModelParticipantSettings{ParticipantId=ModelParticipantCatalog.LocalParticipantId,SourceKind=local,ModelReference="C:\\models\\selected.gguf",IsActive=true}
+        ],_=>"C:\\models\\loaded.gguf");
+        Check(!mismatched.IsReady,"A different loaded GGUF cannot stand in for the selected GGUF");
+        Check(ModelParticipantCatalog.ReferenceMatchesRuntime(api,"gpt-6-luna","openai:gpt-6-luna")&&
+            ModelParticipantCatalog.ReferenceMatchesRuntime(local,"C:\\models\\ready.gguf","C:\\models\\READY.gguf"),
+            "Selected and runtime references are compared by source-aware identity");
+        var allOff=ModelParticipantResolver.Resolve([
+            new ModelParticipantSettings{ParticipantId=ModelParticipantCatalog.ApiParticipantId,SourceKind=api,IsActive=false},
+            new ModelParticipantSettings{ParticipantId=ModelParticipantCatalog.LocalParticipantId,SourceKind=local,IsActive=false}
+        ],_=>null);
+        Check(!allOff.IsReady&&allOff.Error?.Contains("No model participants are active",StringComparison.Ordinal)==true,
+            "All participants may be switched off without creating an executable plan");
+        for(int mask=0;mask<16;mask++)
+        {
+            bool localActive=(mask&1)!=0,apiActive=(mask&2)!=0,localReady=(mask&4)!=0,apiReady=(mask&8)!=0;
+            var matrix=ModelParticipantCatalog.FactoryDefaults().Select(item=>item.ParticipantId==ModelParticipantCatalog.LocalParticipantId
+                ?item with{IsActive=localActive}:item with{IsActive=apiActive}).ToArray();
+            var matrixPlan=ModelParticipantResolver.Resolve(matrix,source=>source==local
+                ?localReady?"C:\\models\\matrix.gguf":null
+                :apiReady?"openai:matrix-api":null);
+            int expected=(localActive&&localReady?1:0)+(apiActive&&apiReady?1:0);
+            Check(matrixPlan.Targets.Count==expected&&matrixPlan.IsReady==(expected>0),
+                $"Participant availability matrix state {mask} resolves only active ready participants");
+        }
+        preferences.Participants=[];
+        Check(ModelParticipantResolver.Resolve(preferences.Participants,_=>null).Error?.Contains("No model participants",StringComparison.Ordinal)==true,
+            "An empty canonical roster is retained and cannot execute");
+        ModelParticipantSettings[] future=[
+            new ModelParticipantSettings{ParticipantId="writer",SourceKind=local,ModelReference="a.gguf",IsActive=false},
+            new ModelParticipantSettings{ParticipantId="reviewer",SourceKind=local,ModelReference="b.gguf",IsActive=false},
+            new ModelParticipantSettings{ParticipantId=ModelParticipantCatalog.LocalParticipantId,SourceKind=local,IsActive=true}
+        ];
+        var futurePrefs=new AppPreferences{Participants=future.ToList()};
+        Check(futurePrefs.Participants.Count==3&&futurePrefs.Participants[0].ParticipantId=="writer"&&
+            futurePrefs.Participants[1].ParticipantId=="reviewer"&&
+            ModelParticipantResolver.Resolve(futurePrefs.Participants,_=>"C:\\models\\one.gguf").Targets.Count==1,
+            "Multiple same-source participant identities are preserved without launching extra runtimes");
+        var canonical=JsonSerializer.Deserialize<AppPreferences>(JsonSerializer.Serialize(futurePrefs))!;
+        Check(canonical.Participants.Select(x=>x.ParticipantId).SequenceEqual(futurePrefs.Participants.Select(x=>x.ParticipantId)),
+            "Canonical participant IDs survive JSON round trip");
+    }
     static void ChatAttributionChecks()
     {
         var user=new ChatMessage("user","Question");
@@ -112,6 +205,7 @@ static class StageOneChecks
 
     public static void Unit()
     {
+        InteractionOrderContract();
         var defaultOrder=ModelExecutionOrder.Normalize(null,ModelExecutionOrder.CurrentModels);
         Check(defaultOrder.SequenceEqual(ModelExecutionOrder.CurrentModels),"Legacy preferences keep default order");
         Check(!ModelExecutionOrder.Move(new List<string>{ModelSourceKind.LocalGguf},ModelSourceKind.LocalGguf,-1)&&

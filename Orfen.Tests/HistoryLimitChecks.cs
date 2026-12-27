@@ -12,7 +12,7 @@ internal static class HistoryLimitChecks
         long tokens=-1;int excluded=-1;
         var selected=await ChatHistorySelection.SelectAsync(messages,true,instructions,1000,0,1,Count,
             CancellationToken.None,historyLimit:5,historyStats:(n,e)=>{tokens=n;excluded=e;});
-        if(selected.Count!=4||selected[1].content!="3333"||tokens!=8||excluded!=2)
+        if(selected.Count!=2||selected[1].content!="now"||tokens!=0||excluded!=4)
             throw new Exception($"Unexpected soft selection: {selected.Count}, {tokens}, {excluded}");
         selected=await ChatHistorySelection.SelectAsync(messages,false,instructions,1000,0,1,Count,
             CancellationToken.None,historyLimit:5);

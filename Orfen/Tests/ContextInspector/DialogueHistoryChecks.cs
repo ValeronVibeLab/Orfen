@@ -75,6 +75,56 @@ static class DialogueHistoryChecks
             &&restoredJson[2].GetProperty("tool_call_id").GetString()=="a"
             &&restoredJson[3].GetProperty("content").GetString()==supplement.content
             &&restored.Outcomes.SequenceEqual(new[]{false}),"interrupted group or supplement restored incorrectly");
+        string privateModelPath=Path.Combine(root,"private","secret.gguf");
+        var foreignMessage=new ChatMessage("assistant","The previous participant completed its work.")
+            {ModelKey=privateModelPath,ModelName="Secret-Model"};
+        var foreignArchive=new AgentHistoryArchive(archive,foreignMessage.Id);
+        foreignArchive.Record("dialogue-link",new{chatId=chat,messageId=foreignMessage.Id,modelKey=privateModelPath,
+            participantId="local-gguf",modelSource=ModelSourceKind.LocalGguf,modelName="Secret-Model"});
+        foreignArchive.Record("dialogue-assistant",new{role="assistant",content=(string?)null,tool_calls=new[]{
+            new{id="foreign-write",type="function",function=new{name="write_file",arguments="{\"path\":\"result.txt\",\"content\":\"verified\"}"}},
+            new{id="foreign-read",type="function",function=new{name="read_file",arguments="{\"path\":\"result.txt\"}"}}}});
+        foreignArchive.Record("dialogue-tool",new{id="foreign-write",message=new{role="tool",tool_call_id="foreign-write",content="Created result.txt; state verified."},
+            success=true,status="Succeeded",outcome="SuccessChanged",stateChanged=true,resultTruncatedBeforeModel=false});
+        foreignArchive.Record("dialogue-tool",new{id="foreign-read",message=new{role="tool",tool_call_id="foreign-read",content="verified text"},
+            success=true,status="Succeeded",outcome="SuccessUnchanged",stateChanged=false,resultTruncatedBeforeModel=false});
+        string archiveBefore=File.ReadAllText(foreignArchive.DirectoryPath+"\\history.jsonl");
+        var projected=AgentHistoryArchive.RestoreDialogue(archive,chat,[foreignMessage],"openai:gpt-6-test",true);
+        string projectedText=JsonSerializer.Serialize(projected.Messages);
+        var priorActions=AgentHistoryArchive.CompletedActions(projected);
+        check(projected.Messages.All(item=>JsonSerializer.Serialize(item).Contains("prior_participant_actions",StringComparison.Ordinal)||
+              !JsonSerializer.Serialize(item).Contains("tool_calls",StringComparison.Ordinal))&&
+              projectedText.Contains("Secret-Model",StringComparison.Ordinal)&&projectedText.Contains("write_file",StringComparison.Ordinal)&&
+              projectedText.Contains("Created result.txt; state verified.",StringComparison.Ordinal)&&projectedText.Contains("state_changed",StringComparison.Ordinal)&&
+              !projectedText.Contains(privateModelPath,StringComparison.OrdinalIgnoreCase),"foreign tools must become path-safe attributed data");
+        check(projected.Outcomes.Count==0&&priorActions.Count==1&&priorActions[0].Name=="write_file"&&
+              !priorActions.Any(action=>action.Name=="read_file"),"foreign action attribution must preserve prior mutations without suppressing independent reads");
+        check(File.ReadAllText(foreignArchive.DirectoryPath+"\\history.jsonl")==archiveBefore,"handoff projection must not rewrite source archives");
+        var orderedTask=new ChatMessage("user","Run both checks in sequence.");
+        var orderedA=new ChatMessage("assistant","Model-A result."){ModelKey="openai:model-a",ModelName="Model-A"};
+        var orderedB=new ChatMessage("assistant","Model-B result."){ModelKey="openai:model-b",ModelName="Model-B"};
+        void WriteOrderedAction(Guid linkId,string participant,string model,string tool,string callId,string arguments,string output)
+        {
+            var log=new AgentHistoryArchive(archive,linkId);
+            log.Record("dialogue-link",new{chatId=chat,messageId=linkId,modelKey="openai:"+model,participantId=participant,modelSource=ModelSourceKind.OpenAiApi,modelName=model});
+            log.Record("dialogue-assistant",new{role="assistant",content=(string?)null,tool_calls=new[]{new{id=callId,type="function",function=new{name=tool,arguments}}}});
+            log.Record("dialogue-tool",new{id=callId,message=new{role="tool",tool_call_id=callId,content=output},success=true,status="Succeeded",stateChanged=false});
+        }
+        WriteOrderedAction(orderedTask.Id,"worker-a","model-a","read_file","order-a","{\"path\":\"a.txt\"}","first action result");
+        WriteOrderedAction(orderedA.Id,"worker-b","model-b","read_file","order-b","{\"path\":\"b.txt\"}","second action result");
+        var ordered=AgentHistoryArchive.RestoreDialogue(archive,chat,[orderedTask,orderedA,orderedB],"openai:model-c",true);
+        string orderedText=JsonSerializer.Serialize(ordered.Messages);
+        string orderedContent=string.Join("\n",JsonSerializer.SerializeToElement(ordered.Messages).EnumerateArray()
+            .Select(message=>message.TryGetProperty("content",out var content)&&content.ValueKind==JsonValueKind.String?content.GetString():string.Empty));
+        int taskAt=orderedText.IndexOf(orderedTask.content,StringComparison.Ordinal);
+        int firstActionAt=orderedText.IndexOf("first action result",StringComparison.Ordinal);
+        int answerAAt=orderedText.IndexOf("Model-A result.",StringComparison.Ordinal);
+        int secondActionAt=orderedText.IndexOf("second action result",StringComparison.Ordinal);
+        int answerBAt=orderedText.IndexOf("Model-B result.",StringComparison.Ordinal);
+        check(taskAt>=0&&firstActionAt>taskAt&&answerAAt>firstActionAt&&secondActionAt>answerAAt&&answerBAt>secondActionAt,
+            "multiple prior participants must retain their action/result/answer chronology");
+        check(orderedContent.Contains("\"result_truncated\":null",StringComparison.Ordinal),
+            "legacy action records without truncation metadata must remain unknown, not be projected as false");
         Console.WriteLine("PASS: persisted dialogue groups, analysis, errors, search, chat isolation, history off, exact HTTP snapshots.");
     }
 

@@ -1,24 +1,53 @@
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace Orfen;
 
 public sealed class AppPreferences
 {
-    public string ModelSource { get; set; } = ModelSourceKind.Both;
-    public List<string> ModelOrder { get; set; } = new(){ModelSourceKind.OpenAiApi,ModelSourceKind.LocalGguf};
-    public string OpenAiModelId { get; set; } = "";
+    List<ModelParticipantSettings> participants=ModelParticipantCatalog.FactoryDefaults();
+    public List<ModelParticipantSettings> Participants
+    {
+        get=>participants;
+        set=>participants=ModelParticipantCatalog.Normalize(value);
+    }
+    // Legacy properties remain source-compatible for callers and older profile tools.
+    // Their values are projections of Participants and are not persisted as state.
+    [JsonIgnore]
+    public string ModelSource
+    {
+        get=>ModelParticipantCatalog.LegacySource(Participants);
+        set=>ModelParticipantCatalog.SetLegacySource(Participants,value);
+    }
+    [JsonIgnore]
+    public List<string> ModelOrder
+    {
+        get=>ModelParticipantCatalog.LegacyOrder(Participants);
+        set=>ModelParticipantCatalog.SetLegacyOrder(Participants,value);
+    }
+    [JsonIgnore]
+    public string OpenAiModelId
+    {
+        get=>ModelParticipantCatalog.Find(Participants,ModelParticipantCatalog.ApiParticipantId)?.ModelReference??"";
+        set=>ModelParticipantCatalog.SetReference(Participants,ModelParticipantCatalog.ApiParticipantId,value);
+    }
     public Dictionary<string,int> OpenAiMaxTokens { get; set; } = new();
     public Dictionary<string,string> OpenAiReasoningEfforts { get; set; } = new();
     public bool StartupContextInspector {get;set;}=true;
-    public string? LastModelPath { get; set; }
+    [JsonIgnore]
+    public string? LastModelPath
+    {
+        get=>ModelParticipantCatalog.Find(Participants,ModelParticipantCatalog.LocalParticipantId)?.ModelReference;
+        set=>ModelParticipantCatalog.SetReference(Participants,ModelParticipantCatalog.LocalParticipantId,value);
+    }
     public List<LocalModelHistoryEntry> LocalModelHistory { get; set; } = new();
     public bool CleanMode { get; set; } = false;
     public bool HistoryEnabled { get; set; } = true;
     public bool LocalFullHistory { get; set; } = false;
     public int HistoryTokenLimit { get; set; } = 8192;
-    public int ApiWorkingContextLimit {get;set;}=32768;
+    public int ApiWorkingContextLimit {get;set;}=8192;
     public int GgufWorkingContextLimit {get;set;}=32768;
     public bool LaboratoryToolsEnabled { get; set; } = false;
     public bool LaboratoryFullAccessEnabled { get; set; } = false;
@@ -39,22 +68,47 @@ public sealed class AppPreferences
     {
         try
         {
-            var settings=JsonSerializer.Deserialize<AppPreferences>(File.ReadAllText(PathName),JsonOptions)??new();
+            var json=File.ReadAllText(PathName);
+            using var document=JsonDocument.Parse(json);
+            var root=document.RootElement;
+            var settings=JsonSerializer.Deserialize<AppPreferences>(json,JsonOptions)??new();
             settings.ResponseProcessing??=new();
             settings.InstructionTemplates??=new();
             settings.Language=string.Equals(settings.Language,"en",StringComparison.OrdinalIgnoreCase)?"en":"ru";
-            settings.ModelSource=ModelSourceKind.NormalizeMode(settings.ModelSource);
-            settings.ModelOrder=ModelExecutionOrder.Normalize(settings.ModelOrder,ModelExecutionOrder.CurrentModels);
+            if(!root.TryGetProperty(nameof(Participants),out _))settings.MigrateLegacy(root);
+            settings.AdditionalSettings??=new(StringComparer.OrdinalIgnoreCase);
+            foreach(var key in new[]{"ModelSource","ModelOrder","OpenAiModelId","LastModelPath"})settings.AdditionalSettings.Remove(key);
             settings.LocalModelHistory??=new();
             return settings;
         }
         catch{return new();}
     }
 
+    void MigrateLegacy(JsonElement root)
+    {
+        var source=root.TryGetProperty("ModelSource",out var sourceNode)&&sourceNode.ValueKind==JsonValueKind.String
+            ?sourceNode.GetString():ModelSourceKind.Both;
+        var order=root.TryGetProperty("ModelOrder",out var orderNode)&&orderNode.ValueKind==JsonValueKind.Array
+            ?orderNode.EnumerateArray().Where(x=>x.ValueKind==JsonValueKind.String).Select(x=>x.GetString()??"").ToArray()
+            :new[]{ModelSourceKind.OpenAiApi,ModelSourceKind.LocalGguf};
+        var local=root.TryGetProperty("LastModelPath",out var pathNode)&&pathNode.ValueKind==JsonValueKind.String?pathNode.GetString():null;
+        var api=root.TryGetProperty("OpenAiModelId",out var apiNode)&&apiNode.ValueKind==JsonValueKind.String?apiNode.GetString():"";
+        Participants=ModelParticipantCatalog.FactoryDefaults();
+        ModelParticipantCatalog.SetLegacyOrder(Participants,order);
+        ModelParticipantCatalog.SetLegacySource(Participants,source);
+        ModelParticipantCatalog.SetReference(Participants,ModelParticipantCatalog.LocalParticipantId,local);
+        ModelParticipantCatalog.SetReference(Participants,ModelParticipantCatalog.ApiParticipantId,api);
+    }
+
     public void Save()
     {
         var folder=Path.GetDirectoryName(PathName)!;Directory.CreateDirectory(folder);var temporary=PathName+".tmp";
-        File.WriteAllText(temporary,JsonSerializer.Serialize(this,JsonOptions));File.Move(temporary,PathName,true);
+        var json=JsonSerializer.SerializeToNode(this,JsonOptions) as JsonObject??new JsonObject();
+        json["ModelSource"]=ModelSource;
+        json["ModelOrder"]=JsonSerializer.SerializeToNode(ModelOrder,JsonOptions);
+        json["OpenAiModelId"]=OpenAiModelId;
+        json["LastModelPath"]=LastModelPath;
+        File.WriteAllText(temporary,json.ToJsonString(JsonOptions));File.Move(temporary,PathName,true);
     }
 }
 

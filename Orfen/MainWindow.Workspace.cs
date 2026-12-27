@@ -39,12 +39,13 @@ public partial class MainWindow
             (laboratory.FullAccessEnabled?Pick(" · Автозапуск"," · Auto-run"):Pick(" · С запросом"," · Ask"));
         Access.Foreground=OrfenPalette.Get(laboratory.FullAccessEnabled||!laboratoryWorkspace.RestrictToWorkspace?"TextBrushFF9AA3":"TextBrushA8DFC0");
     }
-    void LayoutChanged(object sender,SizeChangedEventArgs e)=>UpdateWorkspace();
+    void LayoutChanged(object sender,SizeChangedEventArgs e){UpdateWorkspace();QueueSettingsSnapshotRefresh();}
     void PageChanged(object sender,SelectionChangedEventArgs e)=>UpdateWorkspace();
     void SplitDone(object sender,System.Windows.Controls.Primitives.DragCompletedEventArgs e)
     {
         if(!compact)windowPlacement.MainSplitRatio=ChatContentColumn.ActualWidth/(ChatContentColumn.ActualWidth+LaboratoryContentColumn.ActualWidth);
         UpdateWorkspace();
+        RefreshSettingsSnapshot();
     }
     void UpdateWorkspace()
     {
@@ -131,6 +132,7 @@ public partial class MainWindow
     {
         windowPlacement.SidebarVisible=!windowPlacement.SidebarVisible;
         UpdateWorkspace();
+        RefreshSettingsSnapshot();
     }
     void ModelInfo(object sender,MouseButtonEventArgs e)
     {
@@ -144,16 +146,20 @@ public partial class MainWindow
     }
     void SetPowerBusy(bool value)
     {
+        if(cpuCalibrationUiBusy||server.IsCpuCalibrationActive)return;
         powerBusy=value;
+        if(value&&powerCloud is bool cloud)
+            SetParticipantActive(cloud?ModelParticipantCatalog.ApiParticipantId:ModelParticipantCatalog.LocalParticipantId,false);
         UpdateModelOrderUi();
-        LanguageToggleButton.IsEnabled=!value;
-        PromptBox.IsEnabled=!value&&loadedModelPath!=null;
+        LanguageToggleButton.IsEnabled=!value&&!cpuCalibrationUiBusy;
+        PromptBox.IsEnabled=!value&&!cpuCalibrationUiBusy&&!server.IsCpuCalibrationActive&&ResolveModelExecutionPlan().IsReady;
         ToolTipService.SetShowOnDisabled(ModelSettingsButton,true);
         ModelSettingsButton.IsEnabled=!value;
         if(value)
         {
             LoadButton.IsEnabled=ApiPowerButton.IsEnabled=SendButton.IsEnabled=false;
             LocalParticipation.IsEnabled=ApiParticipation.IsEnabled=ModelSelectionPanel.IsEnabled=OpenAiModelBox.IsEnabled=false;
+            RefreshRecipients();
             SetVoiceReady(false);
             var source=powerCloud==true?ModelSourceKind.OpenAiApi:ModelSourceKind.LocalGguf;
             var path=source==ModelSourceKind.OpenAiApi?"openai:"+SelectedOpenAiModel():selectedModelPath??localLoadedPath??string.Empty;
@@ -164,15 +170,15 @@ public partial class MainWindow
         }
         else
         {
-            powerCloud=null;server.SelectTransport(sendToBoth?ModelSourceKind.LocalGguf:appPreferences.ModelSource);
-            SetLoadedModel(loadedModelPath);RefreshSend();SetVoiceReady(loadedModelPath!=null);
-            if(!activityError)SetActivityStatus(loadedModelPath==null?AppText.StatusNoModel:IdleStatus());
+            powerCloud=null;server.SelectTransport(PreferredParticipantTransport());
+            SetLoadedModel(loadedModelPath);RefreshSend();SetVoiceReady(ResolveModelExecutionPlan().IsReady);
+            if(!activityError)SetActivityStatus(IdleStatus());
         }
     }
     void RefreshSend()
     {
-        if(VoiceConversation||VoiceRecording||powerBusy)return;
-        SendButton.IsEnabled=loadedModelPath!=null&&(!sendToBoth||cloudLoadedPath!=null)&&(gen==null||laboratorySupplements!=null)&&!string.IsNullOrWhiteSpace(PromptBox.Text);
+        if(VoiceConversation||VoiceRecording||powerBusy||cpuCalibrationUiBusy||server.IsCpuCalibrationActive)return;
+        SendButton.IsEnabled=ResolveModelExecutionPlan().IsReady&&(gen==null||laboratorySupplements!=null)&&!string.IsNullOrWhiteSpace(PromptBox.Text);
     }
     void UpdateStop()
     {
@@ -214,6 +220,7 @@ public partial class MainWindow
     }
     void TickStatus()
     {
+        if(RefreshRecipients())SetLoadedModel(loadedModelPath);
         var m=AgentResourceSample.Capture(null);
         var ramValue=m.TotalPhysicalBytes is long total&&m.AvailablePhysicalBytes is long free
             ?$"{(total-free)/1073741824d:F1} / {total/1073741824d:F1}":"—";

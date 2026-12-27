@@ -27,8 +27,8 @@ if(args.Length==1&&args[0] is "--verify-model-profile-saved" or "--verify-model-
     var path=Environment.GetEnvironmentVariable("ORFEN_FACTORY_TEST_MODEL_PATH")??throw new Exception("Isolated model path missing.");
     var profile=ModelProfileStore.Load().Get(path);
     bool factory=args[0]=="--verify-model-profile-default";
-    Check(factory?profile.AutomaticContext&&profile.ContextSize==32768&&profile.Temperature==0.7&&profile.MemoryPolicy==new ContextMemoryPolicy():
-        !profile.AutomaticContext&&profile.ContextSize==8192&&profile.Temperature==0.25&&profile.MemoryPolicy.MaximumGiB==24,
+    Check(factory?profile.AutomaticContext&&profile.ContextSize==32768&&profile.Temperature==0.7&&profile.MemoryPolicy==new ContextMemoryPolicy()&&profile.ThinkingEnabled==false:
+        !profile.AutomaticContext&&profile.ContextSize==8192&&profile.Temperature==0.25&&profile.MemoryPolicy.MaximumGiB==24&&profile.ThinkingEnabled==true,
         "Model profile did not survive fresh-process verification.");
     Console.WriteLine(factory?"PASS factory profile after process restart":"PASS saved model settings after process restart");
     return;
@@ -40,7 +40,7 @@ Check(string.IsNullOrEmpty(factoryPreferences.OpenAiModelId)&&factoryPreferences
     factoryPreferences.LocalModelHistory.Count==0&&factoryPreferences.DevelopmentWorkspacePath==null&&
     !factoryJson.Contains("C:\\Users",StringComparison.OrdinalIgnoreCase)&&!factoryJson.Contains("sk-",StringComparison.OrdinalIgnoreCase)&&
     !factoryJson.Contains("OPENAI_API_KEY",StringComparison.OrdinalIgnoreCase),"Factory settings contain a personal path or credential.");
-Check(factoryPreferences.ApiWorkingContextLimit==32768&&factoryPreferences.GgufWorkingContextLimit==32768&&
+Check(factoryPreferences.ApiWorkingContextLimit==8192&&factoryPreferences.GgufWorkingContextLimit==32768&&
     factoryPreferences.HistoryEnabled&&!factoryPreferences.LocalFullHistory&&factoryPreferences.HistoryTokenLimit==8192,
     "Factory context and history settings did not match the active instance.");
 Check(!factoryPreferences.CleanMode&&factoryPreferences.StartupContextInspector&&factoryPreferences.Language=="ru"&&
@@ -49,7 +49,7 @@ Check(!factoryPreferences.CleanMode&&factoryPreferences.StartupContextInspector&
     factoryPreferences.AgentModules.CommentActions&&!factoryPreferences.AgentModules.InitialAnalysis&&
     !factoryPreferences.AgentModules.PeriodicAnalysis&&factoryPreferences.AgentModules.AnalysisInterval==10&&
     factoryPreferences.AgentModules.TaskObservation&&!factoryPreferences.AgentModules.ToolRecovery&&factoryPreferences.AgentModules.EvidenceObservation&&
-    factoryPreferences.ResponseProcessing.RemoveMarkdown&&factoryPreferences.ResponseProcessing.RemoveEmoji,
+    factoryPreferences.ResponseProcessing.RemoveMarkdown&&!factoryPreferences.ResponseProcessing.RemoveEmoji,
     "Factory general and agent settings did not match the active instance.");
 Check(!factoryPreferences.LaboratoryToolsEnabled&&!factoryPreferences.LaboratoryFullAccessEnabled&&factoryPreferences.LaboratoryRestrictToWorkspace,
     "Factory laboratory access settings did not match the active instance.");
@@ -58,22 +58,38 @@ Check(EditableInstructions.Factory("laboratory")=="Use tools to modify files and
     EditableInstructions.Factory("initial_analysis")=="Review the previous memory revision and the results of the current work cycle."&&
     EditableInstructions.Factory("periodic_analysis")=="Review the previous memory revision and the results of the current work cycle."&&
     EditableInstructions.Factory("tool_recovery")=="The previous tool call was interrupted. Reconstruct the complete, valid tool call or provide a complete final answer."&&
-    EditableInstructions.Factory("handoff")=="","Factory instruction templates did not match the active instance.");
+    EditableInstructions.Factory("handoff")==ContextInstructionSources.Handoff&&
+    ContextInstructionSources.Handoff.Contains("original user request defines the task requirements",StringComparison.Ordinal)&&
+    ContextInstructionSources.Handoff.Contains("independent check",StringComparison.Ordinal),"Factory instruction templates did not match the active instance.");
+var customHandoff=new Dictionary<string,string>{{"handoff","Owner template."}};
+var emptyHandoff=new Dictionary<string,string>{{"handoff",""}};
+Check(EditableInstructions.Resolve(customHandoff,"handoff",ContextInstructionSources.Handoff)=="Owner template."&&
+      EditableInstructions.Resolve(emptyHandoff,"handoff",ContextInstructionSources.Handoff)==""&&
+      EditableInstructions.Resolve(new Dictionary<string,string>(),"handoff",ContextInstructionSources.Handoff)==ContextInstructionSources.Handoff,
+    "Handoff factory, custom text, or explicit empty override semantics changed.");
 Check(EditableInstructions.Factory("comment_actions")=="Briefly comment on your actions in the language of the user's task.",
     "Factory action-comment instruction changed unexpectedly.");
 Check(EditableInstructions.Factory("hybrid")==ChatAttribution.DefaultHybridText,"Factory hybrid instruction changed unexpectedly.");
-var modelDefaults=new ModelProfile();
+var legacyProfileWithoutThinking=JsonSerializer.Deserialize<ModelProfile>("{\"ProfileVersion\":2}")!;
+Check(legacyProfileWithoutThinking.ThinkingEnabled==null,"Existing profile without ThinkingEnabled must retain template-default behavior.");
+var legacyProfilePath=Path.Combine(Path.GetTempPath(),"orfen-legacy-thinking.gguf");
+var legacyStore=new ModelProfileStore();
+legacyStore.Profiles[Path.GetFullPath(legacyProfilePath).Trim().ToUpperInvariant()]=legacyProfileWithoutThinking;
+Check(legacyStore.Get(legacyProfilePath).ThinkingEnabled==null,"A stored legacy profile without ThinkingEnabled must not inherit the new factory override.");
+var modelDefaults=ModelProfile.FactoryDefaults();
 Check(modelDefaults.AutomaticContext&&modelDefaults.ContextSize==32768&&modelDefaults.Temperature==0.7&&modelDefaults.TopP==0.95&&
     modelDefaults.TopK==40&&modelDefaults.MinP==0.05&&modelDefaults.RepeatPenalty==1&&modelDefaults.FrequencyPenalty==0&&
     modelDefaults.PresencePenalty==0&&modelDefaults.Seed==-1&&modelDefaults.MaxTokens==0&&modelDefaults.Threads==0&&
     modelDefaults.PromptThreads==0&&modelDefaults.BatchSize==2048&&modelDefaults.MicroBatchSize==512&&modelDefaults.LoadMode=="auto"&&
-    modelDefaults.ThinkingEnabled==null&&modelDefaults.StopSequences.Count==0,
+    modelDefaults.ThinkingEnabled==false&&modelDefaults.StopSequences.Count==0,
     "Model factory settings no longer match the selected local model profile.");
+Check(new ModelProfile().ThinkingEnabled==null&&new ModelProfileStore().Get(Path.Combine(Path.GetTempPath(),"orfen-default-thinking.gguf")).ThinkingEnabled==false,
+    "A new local model must use Thinking OFF without changing the constructor/deserialization default for existing profiles.");
 var resetTestModel=Path.Combine(Path.GetTempPath(),"orfen-factory-reset-test.gguf");
 var profileStore=ModelProfileStore.Load();
-profileStore.Set(resetTestModel,new ModelProfile{AutomaticContext=false,ContextSize=8192,Temperature=0.25,MemoryPolicy=new(){MaximumGiB=24,ReserveGiB=8,SafetyPercent=12,AdditionalGiB=2}});
+profileStore.Set(resetTestModel,new ModelProfile{AutomaticContext=false,ContextSize=8192,Temperature=0.25,ThinkingEnabled=true,MemoryPolicy=new(){MaximumGiB=24,ReserveGiB=8,SafetyPercent=12,AdditionalGiB=2}});
 var persistedProfile=ModelProfileStore.Load().Get(resetTestModel);
-Check(!persistedProfile.AutomaticContext&&persistedProfile.ContextSize==8192&&persistedProfile.Temperature==0.25&&persistedProfile.MemoryPolicy.MaximumGiB==24,
+Check(!persistedProfile.AutomaticContext&&persistedProfile.ContextSize==8192&&persistedProfile.Temperature==0.25&&persistedProfile.ThinkingEnabled==true&&persistedProfile.MemoryPolicy.MaximumGiB==24,
     "Model settings did not survive reloading the isolated profile.");
 var previousTestModelPath=Environment.GetEnvironmentVariable("ORFEN_FACTORY_TEST_MODEL_PATH");
 Environment.SetEnvironmentVariable("ORFEN_FACTORY_TEST_MODEL_PATH",resetTestModel);
@@ -90,7 +106,7 @@ finally{Environment.SetEnvironmentVariable("ORFEN_FACTORY_TEST_MODEL_PATH",previ
 profileStore.Reset(resetTestModel);
 var resetProfile=ModelProfileStore.Load().Get(resetTestModel);
 Check(resetProfile.AutomaticContext&&resetProfile.ContextSize==modelDefaults.ContextSize&&resetProfile.MemoryPolicy==modelDefaults.MemoryPolicy&&
-    resetProfile.Temperature==modelDefaults.Temperature&&resetProfile.BatchSize==modelDefaults.BatchSize&&resetProfile.LoadMode==modelDefaults.LoadMode,
+    resetProfile.Temperature==modelDefaults.Temperature&&resetProfile.BatchSize==modelDefaults.BatchSize&&resetProfile.LoadMode==modelDefaults.LoadMode&&resetProfile.ThinkingEnabled==false,
     "Reset did not persist the complete factory model profile.");
 previousTestModelPath=Environment.GetEnvironmentVariable("ORFEN_FACTORY_TEST_MODEL_PATH");
 Environment.SetEnvironmentVariable("ORFEN_FACTORY_TEST_MODEL_PATH",resetTestModel);
@@ -118,6 +134,16 @@ var customLab=ContextInstructionSources.Laboratory(ws,true,false,customized);
 Check(customLab.Contains(ws)&&customLab.Contains("Custom laboratory.")&&customLab.Contains("Ограничение рабочей папкой ВКЛЮЧЕНО"),"laboratory technical parts");
 var customPlan=new ReflectivePlan{Modules=new MemoryModuleOptions(),InstructionTemplates=customized};
 Check(customPlan.WorkPrompt().StartsWith("Custom work.")&&customPlan.WorkPrompt().Contains("memory_read"),"work technical parts");
+var adaptedHandoff=InstructionComposer.AdaptForTemplate(new object[]{
+    new{role="system",content=ContextInstructionSources.Handoff+"\n"+ModelParticipantPromptContext.Create(new[]{
+        new ModelExecutionTarget("openai-api",ModelSourceKind.OpenAiApi,"openai:gpt-6-test","openai:gpt-6-test","openai:gpt-6-test")},0).ToPromptText()},
+    new{role="user",content="{\"kind\":\"prior_participant_actions\"}"}
+},false);
+var adaptedText=JsonSerializer.Serialize(adaptedHandoff);
+Check(adaptedHandoff.Count==1&&adaptedText.Contains("original user request defines the task requirements",StringComparison.Ordinal)&&
+      adaptedText.Contains("Orfen participant metadata",StringComparison.Ordinal)&&adaptedText.Contains("prior_participant_actions",StringComparison.Ordinal)&&
+      !adaptedText.Contains("tool_calls",StringComparison.Ordinal),
+    "A template without system-role support must preserve handoff metadata and data classification.");
 Check(customPlan.AnalysisPrompt().StartsWith("Initial. ")&&customPlan.AnalysisPrompt("periodic_analysis").StartsWith("Periodic. ")&&customPlan.AnalysisPrompt().Contains("JSON"),"analysis phases and technical parts");
 var expectedAnalysis="Review the previous memory revision and the results of the current work cycle. Верни полный JSON документ с включёнными разделами: project, tools, progress, completion_criteria. Каждый раздел, кроме next_action, представляет собой массив записей с устойчивыми id и непустыми description. Сохраняй действующие записи и исправляй их по подтверждённым результатам. Не включай отключённые разделы. Для progress используй status Pending, InProgress, Completed, Failed или Blocked, result и номер operation при наличии. Для completion_criteria используй status Pending, Verified или Blocked и reason для блокировки. Сохраняй стабильные id. Не утверждай неподтверждённое. Верни только JSON.";
 Check(new ReflectivePlan{Modules=new MemoryModuleOptions()}.AnalysisPrompt()==expectedAnalysis&&new ReflectivePlan{Modules=new MemoryModuleOptions()}.AnalysisPrompt("periodic_analysis")==expectedAnalysis,"factory analysis changed");

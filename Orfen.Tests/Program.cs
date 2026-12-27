@@ -23,9 +23,11 @@ if (args.Length==5 && args[0]=="--markdown-benchmark")
 if (args.Contains("--markdown-stream-check")) { ChatStreamingChecks.Run(); return 0; }
 if (args.Contains("--working-context")) { await WorkingContextChecks.Run(); return 0; }
 if (args.Contains("--history-limit")) { await HistoryLimitChecks.Run(); return 0; }
+if (args.Contains("--history-boundary")) { await HistoryBoundaryChecks.Run(); return 0; }
 if (args.Contains("--clean-mode-live")) { CleanModeChecks.CheckLive(); return 0; }
 if (args.Contains("--clean-mode")) { await CleanModeChecks.Run(); return 0; }
 if (args.Contains("--stage-one")) { StageOneChecks.Unit(); return 0; }
+if (args.Contains("--stage-four")) { StageFourChecks.Unit(); return 0; }
 if (args.Length == 2 && args[0] == "--api-budget-replay") { ResponsesChecks.ReplayBudget(args[1]); return 0; }
 if (args.Contains("--operation-state")) { OperationStateChecks(); return 0; }
 if (args.Contains("--process-diagnostic")) { ProcessDiagnosticChecks(); return 0; }
@@ -35,6 +37,8 @@ if (args.Length == 2 && args[0] == "--file-presentation-replay") { FilePresentat
 if (args.Contains("--file-presentation")) { FilePresentationChecks(); return 0; }
 if (args.Length == 2 && args[0] == "--navigation-replay") { NavigationReplay(args[1]); return 0; }
 if (args.Contains("--navigation-presentation")) { NavigationPresentationChecks(); return 0; }
+if (args.Contains("--settings-snapshot")) { SettingsSnapshotChecks.Run(); return 0; }
+if (args.Contains("--cpu-calibration")) { CpuCalibrationChecks.Run(); return 0; }
 if (args.Contains("--api-responses")) { await ResponsesChecks.Run(); return 0; }
 
 if(Environment.GetEnvironmentVariable("ORFEN_THINKING_REAL")=="1")
@@ -76,6 +80,8 @@ var tests = new (string Name, Action Body)[]
     ("Stage 2 monitoring aggregation and export", StageTwoChecks.Unit),
     ("Stage 4 hybrid integration", StageFourChecks.Unit),
     ("Stage 1 budget and memory permissions", StageOneChecks.Unit),
+    ("Stable history window boundary", () => HistoryBoundaryChecks.Run().GetAwaiter().GetResult()),
+    ("Adaptive CPU calibration core", CpuCalibrationChecks.Run),
     ("Memory read omits identical analysis only", MemoryReadDuplicateFields),
     ("Visible process schema and approval", VisibleProcessApproval),
     ("Process test report parsing", EfficiencyTestReports),
@@ -96,6 +102,7 @@ var tests = new (string Name, Action Body)[]
         Equal("Это важный текст",Display(raw.ToString()));
     }),
     ("Window layout round-trip", () => {var source=new WindowPlacementSettings{Left=125,Top=80,Width=1340,Height=760,Maximized=true,MainSplitRatio=0.63,JournalSplitRatio=0.41,SidebarVisible=false,SidebarWidth=188};var copy=System.Text.Json.JsonSerializer.Deserialize<WindowPlacementSettings>(System.Text.Json.JsonSerializer.Serialize(source))!;True(copy.Left==125&&copy.Top==80&&copy.Width==1340&&copy.Height==760&&copy.Maximized&&copy.MainSplitRatio==0.63&&copy.JournalSplitRatio==0.41&&!copy.SidebarVisible&&copy.SidebarWidth==188,"window layout fields lost");}),
+    ("Settings snapshot", SettingsSnapshotChecks.Run),
     ("Independent switches", () =>
     {
         var markdownOnly=new ResponseProcessingPreferences{RemoveMarkdown=true,RemoveEmoji=false};
@@ -180,7 +187,7 @@ static void MemoryReadDuplicateFields()
     True(Read("""{"section":"Project","id":"a"}""").Contains("Другой анализ"),"distinct analysis lost");
 }
 
-static string Display(string value)=>ResponseTextNormalizer.ForDisplay(value,new());
+static string Display(string value)=>ResponseTextNormalizer.ForDisplay(value,new(){RemoveEmoji=true});
 static void VisibleProcessApproval()
 {
     var schemas=LaboratoryToolArgumentValidator.CreateSchemas(LaboratoryAgent.Definitions());

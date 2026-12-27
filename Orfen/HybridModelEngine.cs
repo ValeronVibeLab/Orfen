@@ -8,13 +8,17 @@ using System.Text.Json;
 
 namespace Orfen;
 
-public sealed class HybridModelEngine
+public sealed partial class HybridModelEngine : ICpuCalibrationRuntimeHost
 {
     readonly LlamaServer local; readonly OpenAiApiEngine cloud=new();
+    readonly string runtimeDirectoryPath;
+    readonly SemaphoreSlim localRuntimeGate=new(1,1);
+    volatile bool cpuCalibrationActive;
     string selectedTransport=ModelSourceKind.LocalGguf;
     bool useCloud=>selectedTransport==ModelSourceKind.OpenAiApi;
     internal void SelectTransport(string source)
     {
+        EnsureNotCalibrating();
         var next=ModelSourceKind.Normalize(source);
         if(next==selectedTransport)return;
         selectedTransport=next;
@@ -22,7 +26,7 @@ public sealed class HybridModelEngine
     }
     public event EventHandler<string>? StatusChanged;
     public HybridModelEngine():this(null){}
-    public HybridModelEngine(string? runtimeDirectory){local=new LlamaServer(runtimeDirectory);local.StatusChanged+=(s,e)=>StatusChanged?.Invoke(this,e);cloud.StatusChanged+=(s,e)=>StatusChanged?.Invoke(this,e);}
+    public HybridModelEngine(string? runtimeDirectory){runtimeDirectoryPath=runtimeDirectory??AppContext.BaseDirectory;local=new LlamaServer(runtimeDirectoryPath);local.StatusChanged+=(s,e)=>StatusChanged?.Invoke(this,e);cloud.StatusChanged+=(s,e)=>StatusChanged?.Invoke(this,e);}
     internal HybridModelEngine(string? runtimeDirectory,HttpClient cloudClient):this(runtimeDirectory)
     {cloud=new OpenAiApiEngine(cloudClient);cloud.StatusChanged+=(s,e)=>StatusChanged?.Invoke(this,e);}
     internal AgentResourceSample ResourceSample()=>useCloud?AgentResourceSample.Capture(null):local.ResourceSample();
@@ -41,27 +45,35 @@ public sealed class HybridModelEngine
         ?(cloudName==null?null:ModelIdentity.FromPath("openai:"+cloudName).Key)
         :(localName==null?null:ModelIdentity.FromPath(localName).Key); internal string? CloudReasoningEffort=>cloud.ReasoningEffort; internal void SetCloudReasoningEffort(string? effort)=>cloud.SetReasoningEffort(effort);
     internal void SetCloudMaxTokens(int value)=>cloud.MaxTokens=Math.Max(0,value);
+    internal bool IsLocalReady=>localName!=null&&local.IsRuntimeReady;
+    internal bool IsCloudReady=>cloudName!=null&&cloud.IsConfigured;
     internal int MinimumOutput=>LaboratoryGenerationBudget.Minimum(useCloud?cloud.MaxTokens:local.ActiveMaxTokens);
     internal ModelProfile? ActiveLocalProfile=>useCloud?null:local.ActiveProfile;
     internal bool? ReportedLocalSystemRole=>useCloud?null:local.ReportedSystemRole;
     internal bool? ReportedLocalTools=>useCloud?null:local.ReportedTools;
     public async Task<string?> TryAttachExistingAsync()
     {
-        var path=await local.TryAttachExistingAsync();
-        if(path!=null)
+        await localRuntimeGate.WaitAsync();
+        try
         {
-            localContextSource=null;localName=path;
-            var id=MonitoringData.Loading("llama-server",path,local.ResourceSample,activate:!useCloud);localSession=id;MonitoringData.Ready(id);
+            if(cpuCalibrationActive)throw new InvalidOperationException("CPU calibration is holding the local runtime.");
+            var path=await local.TryAttachExistingAsync();
+            if(path!=null)
+            {
+                localName=path;
+                var id=MonitoringData.Loading("llama-server",path,local.ResourceSample,activate:!useCloud);localSession=id;MonitoringData.Ready(id);
+            }
+            return path;
         }
-        return path;
+        finally{localRuntimeGate.Release();}
     }
     public Task StartAsync(string model,ModelProfile? profile=null)
     {
-        SelectTransport(ModelSourceKind.LocalGguf);
         return ConnectLocalAsync(model,profile);
     }
     public Task StartOpenAiAsync(string model,string? effort=null)
     {
+        EnsureNotCalibrating();
         SelectTransport(ModelSourceKind.OpenAiApi);
         return ConnectCloudAsync(model,effort);
     }
@@ -69,7 +81,17 @@ public sealed class HybridModelEngine
     string? localName,cloudName;
     internal async Task ConnectLocalAsync(string model,ModelProfile? profile=null)
     {
-        localContextSource=null;
+        await localRuntimeGate.WaitAsync();
+        try
+        {
+            if(cpuCalibrationActive)throw new InvalidOperationException("CPU calibration is holding the local runtime.");
+            SelectTransport(ModelSourceKind.LocalGguf);
+            await ConnectLocalCoreAsync(model,profile);
+        }
+        finally{localRuntimeGate.Release();}
+    }
+    async Task ConnectLocalCoreAsync(string model,ModelProfile? profile=null)
+    {
         Guid? id=MonitoringData.Loading("llama-server",model,local.ResourceSample,activate:!useCloud);
         try
         {
@@ -80,6 +102,7 @@ public sealed class HybridModelEngine
     }
     internal async Task ConnectCloudAsync(string model,string? effort=null)
     {
+        EnsureNotCalibrating();
         Guid? id=MonitoringData.Loading("OpenAI API",model,()=>AgentResourceSample.Capture(null),activate:useCloud);
         try
         {
@@ -90,9 +113,16 @@ public sealed class HybridModelEngine
     }
     internal async Task DisconnectLocalAsync()
     {
-        try { await local.StopAsync(); }
-        finally { if(localSession is Guid id)MonitoringData.Unloaded(id);localSession=null;localName=null; }
+        await localRuntimeGate.WaitAsync();
+        try
+        {
+            if(cpuCalibrationActive)throw new InvalidOperationException("CPU calibration is holding the local runtime.");
+            await DisconnectLocalCoreAsync();
+        }
+        finally{localRuntimeGate.Release();}
     }
+    async Task DisconnectLocalCoreAsync()
+    {try { await local.StopAsync(); } finally { if(localSession is Guid id)MonitoringData.Unloaded(id);localSession=null;localName=null; }}
     internal async Task DisconnectCloudAsync()
     {
         try { await cloud.StopAsync(); }
@@ -104,8 +134,8 @@ public sealed class HybridModelEngine
         try { await DisconnectCloudAsync(); }
         finally { await DisconnectLocalAsync(); MonitoringData.Unloaded(); }
     }
-    internal void UpdateLocalGenerationSettings(ModelProfile profile)=>local.UpdateGenerationSettings(profile);
-    public void UpdateGenerationSettings(ModelProfile profile){if(!useCloud)local.UpdateGenerationSettings(profile);}
+    internal void UpdateLocalGenerationSettings(ModelProfile profile){EnsureNotCalibrating();local.UpdateGenerationSettings(profile);}
+    public void UpdateGenerationSettings(ModelProfile profile){EnsureNotCalibrating();if(!useCloud)local.UpdateGenerationSettings(profile);}
     internal int ApiWorkingContextLimit {get;set;}=8192;
     internal int GgufWorkingContextLimit {get;set;}=32768;
     internal int WorkingContextLimit=>Math.Max(1,useCloud?ApiWorkingContextLimit:GgufWorkingContextLimit);
@@ -117,6 +147,22 @@ public sealed class HybridModelEngine
         internal string? ReductionReason;
         internal IReadOnlyList<ChatMessage>? SelectedChat;
     }
+    readonly object historyWindowLock=new();
+    readonly Dictionary<(Guid Chat,string Participant,string Scope,string Model),HistoryWindowCursor> historyWindows=new();
+    internal HistoryWindowCursor HistoryWindow(Guid? chatId,string? participantId,string scope,string? modelKey)
+    {
+        if(chatId is not Guid id)return new();
+        var key=(id,participantId??string.Empty,scope,(modelKey??string.Empty).ToUpperInvariant());
+        lock(historyWindowLock)
+        {
+            if(!historyWindows.TryGetValue(key,out var cursor))historyWindows[key]=cursor=new();
+            return cursor;
+        }
+    }
+    internal void ResetHistoryWindows(Guid chatId)
+    {lock(historyWindowLock)foreach(var pair in historyWindows.Where(x=>x.Key.Chat==chatId))pair.Value.Reset();}
+    internal void ForgetHistoryWindows(Guid chatId)
+    {lock(historyWindowLock)foreach(var key in historyWindows.Keys.Where(x=>x.Chat==chatId).ToArray())historyWindows.Remove(key);}
     readonly ContextState localState=new(),cloudState=new();
     ContextState Context=>useCloud?cloudState:localState;
     long? workingTokens {get=>Context.WorkingTokens;set=>Context.WorkingTokens=value;}
@@ -163,10 +209,8 @@ public sealed class HybridModelEngine
     internal void ResetHistoryStatistics(){IncludedHistoryTokens=null;ExcludedHistory=null;}
     IReadOnlyList<ChatMessage>? selectedChat {get=>Context.SelectedChat;set=>Context.SelectedChat=value;}
     int? excludedChat {get=>Context.ExcludedChat;set=>Context.ExcludedChat=value;}
-    string? localContextSource;
-    internal void MarkContextFallback()=>localContextSource="gguf_fallback";
     internal string WindowSource=>useCloud?(cloud.Capabilities.IsConfirmed?"openai_catalog":"orfen_estimate"):
-        (localContextSource??(local.ActiveProfile.AutomaticContext?"gguf_auto":"gguf_manual"));
+        (local.ActiveProfile.AutomaticContext?"gguf_auto":"gguf_manual");
     int ManualOutput=>useCloud?cloud.MaxTokens:local.ActiveMaxTokens;
     void Budget(int? output,int? excluded=null,string? reason=null)
         =>TaskMonitor.Current?.SetBudget(new(ContextSize,WindowSource,output,excluded??ExcludedHistory,reason)
@@ -174,11 +218,15 @@ public sealed class HybridModelEngine
             WorkingContextLimit=workingTokens.HasValue?WorkingContextLimit:null,WorkingContextTokens=workingTokens,
             ExcludedWorkingBlocks=excludedWorkingBlocks,WorkingCountMethod=WorkingCountMethod,
             WorkingReductionReason=WorkingReductionReason});
-    public async Task<IReadOnlyList<ChatMessage>> BuildContextAsync(IReadOnlyList<ChatMessage> m,bool h,string c,string i,CancellationToken t,string? participantInstructions=null)
+    public async Task<IReadOnlyList<ChatMessage>> BuildContextAsync(IReadOnlyList<ChatMessage> m,bool h,string c,string i,CancellationToken t,string? participantInstructions=null,
+        Guid? chatId=null,string? participantId=null)
     {
+        EnsureNotCalibrating();
         IncludedHistoryTokens=null;ExcludedHistory=null;ResetWorkingStatistics();
-        var selected=useCloud?await cloud.BuildContextAsync(m,h,c,i,t,EffectiveHistoryLimit,HistoryStatistics,participantInstructions):
-            await local.BuildContextAsync(m,h,c,i,t,EffectiveHistoryLimit,HistoryStatistics,participantInstructions);
+        var cursor=HistoryWindow(chatId,participantId,"chat",ActiveModelKey);
+        string revision=$"{ActiveModelKey}|{ContextSize}|{MinimumOutput}|{(useCloud?cloud.ReasoningEffort:System.Text.Json.JsonSerializer.Serialize(local.ActiveProfile))}";
+        var selected=useCloud?await cloud.BuildContextAsync(m,h,c,i,t,EffectiveHistoryLimit,HistoryStatistics,participantInstructions,cursor,revision):
+            await local.BuildContextAsync(m,h,c,i,t,EffectiveHistoryLimit,HistoryStatistics,participantInstructions,cursor,revision);
         var included=new HashSet<ChatMessage>(selected,ReferenceEqualityComparer.Instance);
         excludedChat=m.Count(x=>x.role is not ("system" or "activity")&&!included.Contains(x));
         selectedChat=selected;
@@ -186,6 +234,7 @@ public sealed class HybridModelEngine
     }
     public async Task<ChatResult> ChatAsync(IReadOnlyList<ChatMessage> m,bool? thinking,Action<string> content,Action<bool>? state,CancellationToken t)
     {
+        EnsureNotCalibrating();
         var clock=System.Diagnostics.Stopwatch.StartNew();
         var at=DateTimeOffset.UtcNow;
         var previousLogModel=LiveApplicationEvents.Model.Value;
@@ -219,6 +268,7 @@ public sealed class HybridModelEngine
     }
     internal async Task<ToolChatResult> ToolChatAsync(IReadOnlyList<object> m,IReadOnlyList<object> tools,bool required,CancellationToken t,int? max=null,ContextSnapshot? snapshot=null)
     {
+        EnsureNotCalibrating();
         var previousLogModel=LiveApplicationEvents.Model.Value;
         LiveApplicationEvents.Model.Value=useCloud?cloudName:localName==null?null:Path.GetFileName(localName);
         LiveApplicationEvents.Data("Request",new{transport=ProviderName,context_window=ContextSize,reasoning_effort=useCloud?cloud.ReasoningEffort:null,messages=m,tools,required,max});
@@ -313,11 +363,12 @@ sealed partial class OpenAiApiEngine
         System.Text.RegularExpressions.RegexOptions.IgnoreCase|System.Text.RegularExpressions.RegexOptions.CultureInvariant);
     internal void SetReasoningEffort(string? effort)=>ReasoningEffort=SupportsReasoningEffort(model)&&effort is "low" or "medium" or "high"?effort:null;
     internal OpenAiModelContext Capabilities=>OpenAiModelContextCatalog.Resolve(model);
-    public event EventHandler<string>? StatusChanged; public int ContextSize=>Capabilities.WorkingContext; static string? ApiKey=>Environment.GetEnvironmentVariable("OPENAI_API_KEY");
+    public event EventHandler<string>? StatusChanged; public int ContextSize=>Capabilities.WorkingContext; internal bool IsConfigured=>!string.IsNullOrWhiteSpace(model)&&!string.IsNullOrWhiteSpace(ApiKey); static string? ApiKey=>Environment.GetEnvironmentVariable("OPENAI_API_KEY");
     public Task StartAsync(string id,string? effort=null){ResetResponsesBudget();if(string.IsNullOrWhiteSpace(ApiKey))throw new InvalidOperationException("Не задана переменная среды OPENAI_API_KEY.");if(string.IsNullOrWhiteSpace(id))throw new InvalidOperationException("Укажите идентификатор модели OpenAI.");model=id.Trim();SetReasoningEffort(effort);StatusChanged?.Invoke(this,"OpenAI API готов");return Task.CompletedTask;}
     public Task StopAsync(){ResetResponsesBudget();model=null;ReasoningEffort=null;StatusChanged?.Invoke(this,AppText.EngineNotLoaded);return Task.CompletedTask;}
     public async Task<IReadOnlyList<ChatMessage>> BuildContextAsync(IReadOnlyList<ChatMessage> saved,bool history,string common,string chat,CancellationToken token,
-        int? historyLimit=null,Action<long,int>? historyStats=null,string? participantInstructions=null)
+        int? historyLimit=null,Action<long,int>? historyStats=null,string? participantInstructions=null,
+        HistoryWindowCursor? window=null,string? selectionRevision=null)
     {
         var text=InstructionComposer.Compose(common,chat,participantInstructions);
         var instructions=string.IsNullOrWhiteSpace(text)?Array.Empty<ChatMessage>():new[]{new ChatMessage("system",text)};
@@ -335,7 +386,7 @@ sealed partial class OpenAiApiEngine
         async Task<long?> Verify(IReadOnlyList<ChatMessage> messages,CancellationToken ct)
             =>UseResponses?await TryCountResponsesAsync(Wire(messages),new JsonArray(),ct):null;
         return await ChatHistorySelection.SelectAsync(saved,history,instructions,ContextSize,
-            LaboratoryGenerationBudget.CloudReserve,MaxTokens,Count,token,UseResponses?Verify:null,historyLimit,historyStats);
+            LaboratoryGenerationBudget.CloudReserve,MaxTokens,Count,token,UseResponses?Verify:null,historyLimit,historyStats,window,selectionRevision);
     }
     public async Task<ChatResult> ChatAsync(IReadOnlyList<ChatMessage> messages,Action<string> contentToken,CancellationToken token,Action<bool>? reasoningState=null)
     {

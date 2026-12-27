@@ -5,6 +5,7 @@ namespace Orfen;
 public record ChatMessage(string role,string content)
 {
     public Guid Id { get; init; } = Guid.NewGuid();
+    internal Guid? HistoryGroupId { get; init; }
     public long? AgentIteration { get; init; }
     public string? ModelKey { get; init; }
     public string? ModelName { get; init; }
@@ -18,8 +19,10 @@ internal static class ChatAttribution
     internal static ChatMessage[] ForHybridRecipient(IEnumerable<ChatMessage> history,string modelKey)
     {
         var result=new List<ChatMessage>();
+        Guid? group=null;
         foreach(var message in history)
         {
+            if(message.role=="user"||group==null)group=message.Id;
             var item=message;
             if(message.role=="user")
                 item=new ChatMessage("user","[Human user]\n"+message.content+"\n[End human user]");
@@ -33,8 +36,9 @@ internal static class ChatAttribution
                 item=new ChatMessage("user",$"[External participant {name}]\n{message.content}"+
                     (message.Interrupted?"\n[Response interrupted]":"")+"\n[End external participant]");
             }
+            item=item with {Id=message.Id,HistoryGroupId=group};
             if(item.role=="user"&&result.Count>0&&result[^1].role=="user")
-                result[^1]=result[^1] with {content=result[^1].content+"\n\n"+item.content};
+            {result[^1]=result[^1] with {content=result[^1].content+"\n\n"+item.content};group=result[^1].HistoryGroupId??group;}
             else result.Add(item);
         }
         return result.ToArray();
@@ -99,14 +103,17 @@ internal static class ChatAttribution
     internal static ChatMessage[] ForRecipient(IEnumerable<ChatMessage> history,string modelKey)
     {
         var result=new List<ChatMessage>();
+        Guid? group=null;
         foreach(var message in history)
         {
+            if(message.role=="user"||group==null)group=message.Id;
             var item=message;
             if(message.role=="assistant"&&!string.IsNullOrEmpty(message.ModelKey)&&
                !string.Equals(message.ModelKey,modelKey,StringComparison.OrdinalIgnoreCase))
                 item=new ChatMessage("user",$"[Model {message.ModelName ?? "unknown"} response]\n{message.content}"+(message.Interrupted?"\n[Response interrupted]":""));
+            item=item with {Id=message.Id,HistoryGroupId=group};
             if(item.role=="user"&&result.Count>0&&result[^1].role=="user")
-                result[^1]=result[^1] with {content=result[^1].content+"\n\n"+item.content};
+            {result[^1]=result[^1] with {content=result[^1].content+"\n\n"+item.content};group=result[^1].HistoryGroupId??group;}
             else result.Add(item);
         }
         return result.ToArray();

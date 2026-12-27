@@ -337,12 +337,13 @@ internal static class Program
             Check(!title.IntersectsWith(toggle)&&toggle.Right<=width+1&&title.Width>0,"header layout "+lang+scale+" "+width+" "+title+" "+toggle);
         }
         Console.WriteLine("PASS 32 development panel DPI and language layouts");
-        ControlPanelView Panel(ThinkingSupport support=ThinkingSupport.Supported,bool inspect=true,bool local=true,ContextPanelInfo? contextInfo=null) =>
+        ControlPanelView Panel(ThinkingSupport support=ThinkingSupport.Supported,bool inspect=true,bool local=true,ContextPanelInfo? contextInfo=null,
+            IReadOnlyList<InteractionParticipantPanelInfo>? interactionParticipants=null,CpuCalibrationPanelActions? calibrationActions=null,ModelProfile? profile=null) =>
             new(local,true,true,false,new ModelPanelInfo("test",local?"GGUF":"OpenAI API","unknown","unknown","unknown",
                 "connected","test.gguf","llama","n/a","unknown","unknown","unknown","unknown","unknown"),
-                new AgentModuleSettings(),inspect,new ResponseProcessingPreferences(),new ModelProfile(),
+                new AgentModuleSettings(),inspect,new ResponseProcessingPreferences(),profile??new ModelProfile(),
                 support,null,contextInfo??new ContextPanelInfo("unknown","unknown","Auto","test",true,"history","",""),
-                new AgentExecutionOptions(),()=>{});
+                new AgentExecutionOptions(),()=>{},interactionParticipants:interactionParticipants,cpuCalibrationActions:calibrationActions);
         foreach(var locale in new[]{"en","ru"})
         foreach(double scale in new[]{1d,1.25,1.5,2})
         {
@@ -354,42 +355,259 @@ internal static class Program
             {
                 var size=new Size(width,Math.Min(1000,1000/scale));
                 surface.Measure(size);surface.Arrange(new Rect(size));surface.UpdateLayout();
-                Check(Descendants(surface).OfType<TabControl>().Single().Items.Count>=8,"settings tabs");
+                Check(Descendants(surface).OfType<TabControl>().Single().Items.Count>=9,"settings tabs");
             }
         }
         Console.WriteLine("PASS 16 control panel layouts");
         foreach(var locale in new[]{"ru","en"})
         {
             language.SetValue(null,locale);
+            var kvPanel=Panel();
+            var kvPicker=(ComboBox)typeof(ControlPanelView).GetField("kvCacheMode",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(kvPanel)!;
+            var kvHint=Descendants(kvPanel).OfType<TextBlock>().Any(x=>x.Text==AppText.Pick(
+                "Q8 экономит память KV-кэша; влияние на скорость и качество зависит от модели. Перезагрузка очищает KV-кэш, история чата сохраняется.",
+                "Q8 saves KV cache memory; speed and quality impact depends on the model. Reload clears the KV cache while chat history is retained."));
+            Check(kvPicker.Items.Count==2&&
+                ((ComboBoxItem)kvPicker.Items[0]).Content?.ToString()==AppText.Pick("Стандартный (F16)","Standard (F16)")&&
+                ((ComboBoxItem)kvPicker.Items[1]).Content?.ToString()==AppText.Pick("Экономичный (Q8, экспериментальный)","Memory-saving (Q8, experimental)")&&kvHint,
+                "localized KV cache presets and explanation");
+            kvPicker.SelectedIndex=1;
+            Check(kvPanel.PrepareAction("save")&&kvPanel.LoadProfile?.KvCacheTypeK=="q8_0"&&
+                kvPanel.LoadProfile?.KvCacheTypeV=="q8_0"&&kvPanel.LoadChanged,"Q8 preset persists as a load-setting change");
+            kvPicker.SelectedIndex=0;
+            Check(kvPanel.PrepareAction("save")&&kvPanel.LoadProfile?.KvCacheTypeK=="f16"&&
+                kvPanel.LoadProfile?.KvCacheTypeV=="f16"&&!kvPanel.LoadChanged,"standard preset restores F16/F16");
+            kvPanel.ConfirmClose();
+        }
+        Console.WriteLine("PASS RU/EN KV cache profile control");
+        {
+            var current = new CpuThreadConfiguration(0, 0);
+            var recommended = new CpuThreadConfiguration(4, 6);
+            var fingerprint = new CpuCalibrationFingerprint("cpu", 16, "model", "Q4_K_M", "runtime", "build", 32768, 2048, 512, "auto");
+            CpuCalibrationSample Sample(double prefill, double decode) => new(512, 32, null, null, 1000, 800,
+                prefill, decode, 500, 3000, 75, 4L * 1024 * 1024 * 1024, 8L * 1024 * 1024 * 1024);
+            CpuCalibrationMeasurement Measurement(CpuThreadConfiguration configuration, CpuCalibrationCandidateAxis axis,
+                double prefill, double decode) => new(configuration, axis, [Sample(prefill, decode), Sample(prefill, decode)],
+                DateTimeOffset.UtcNow, 2000, true);
+            CpuCalibrationStoredRecord Record(CpuCalibrationStatus status, bool improvement = false) => new(1,
+                "synthetic", DateTimeOffset.UtcNow, fingerprint, current,
+                improvement ? [Measurement(current, CpuCalibrationCandidateAxis.Current, 100, 20),
+                    Measurement(recommended, CpuCalibrationCandidateAxis.Threads, 105, 25)] :
+                    [Measurement(current, CpuCalibrationCandidateAxis.Current, 100, 20)],
+                improvement ? recommended : status == CpuCalibrationStatus.Completed ? current : null,
+                status, "synthetic UI state", false);
+            CpuCalibrationRunOutcome Outcome(CpuCalibrationStatus status, bool improvement = false, bool restored = true) =>
+                new(Record(status, improvement), new(restored, restored ? null : "SyntheticRecoveryFailure"));
+
+            foreach (var locale in new[] { "ru", "en" })
+            {
+                language.SetValue(null, locale);
+                var acceptedNotice = "";
+                bool busySeen = false, idleSeen = false;
+                var successful = Outcome(CpuCalibrationStatus.Completed, improvement: true);
+                var actions = new CpuCalibrationPanelActions("synthetic.gguf",
+                    (profile, budget, progress, token) =>
+                    {
+                        Check(budget == TimeSpan.FromMinutes(30), "selected calibration maximum was not passed to the runner");
+                        progress.Report(new(CpuCalibrationPhase.Measuring, 2, recommended));
+                        return Task.FromResult(successful);
+                    },
+                    _ => null,
+                    notice => { acceptedNotice = notice; return true; },
+                    busy => { if (busy) busySeen = true; else idleSeen = true; });
+                var calibrationPanel = Panel(calibrationActions: actions);
+                var calibrationHost = new Window { Content = calibrationPanel, Width = 760, Height = 720,
+                    Left = -12000, Top = -12000, ShowInTaskbar = false };
+                calibrationHost.Show();
+                var calibrationFields = (Dictionary<string, TextBox>)typeof(ControlPanelView).GetField("loadFields", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(calibrationPanel)!;
+                var budgetBox = (ComboBox)typeof(ControlPanelView).GetField("cpuCalibrationBudget", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(calibrationPanel)!;
+                var start = (Button)typeof(ControlPanelView).GetField("cpuCalibrationStart", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(calibrationPanel)!;
+                var cancel = (Button)typeof(ControlPanelView).GetField("cpuCalibrationCancel", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(calibrationPanel)!;
+                var use = (Button)typeof(ControlPanelView).GetField("cpuCalibrationUse", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(calibrationPanel)!;
+                var keep = (Button)typeof(ControlPanelView).GetField("cpuCalibrationKeep", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(calibrationPanel)!;
+                var repeat = (Button)typeof(ControlPanelView).GetField("cpuCalibrationRepeat", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(calibrationPanel)!;
+                var status = (TextBlock)typeof(ControlPanelView).GetField("cpuCalibrationStatus", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(calibrationPanel)!;
+                var resultHost = (StackPanel)typeof(ControlPanelView).GetField("cpuCalibrationResultHost", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(calibrationPanel)!;
+                Check(budgetBox.SelectedItem is ComboBoxItem { Tag: 10 } && resultHost.Visibility == Visibility.Collapsed,
+                    "calibration defaults to ten minutes and hides the empty result table");
+                Check(start.Visibility == Visibility.Visible && cancel.Visibility == Visibility.Collapsed,
+                    "calibration idle controls");
+                budgetBox.SelectedItem = budgetBox.Items.OfType<ComboBoxItem>().Single(x => Equals(x.Tag, 30));
+                start.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                calibrationPanel.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                calibrationPanel.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Check((acceptedNotice.Contains("локально", StringComparison.OrdinalIgnoreCase) || acceptedNotice.Contains("locally", StringComparison.OrdinalIgnoreCase)) &&
+                    (acceptedNotice.Contains("KV-кэш", StringComparison.OrdinalIgnoreCase) || acceptedNotice.Contains("KV cache", StringComparison.OrdinalIgnoreCase)) &&
+                    (acceptedNotice.Contains("история диалога", StringComparison.OrdinalIgnoreCase) || acceptedNotice.Contains("chat history", StringComparison.OrdinalIgnoreCase)),
+                    "confirmation must explain local execution, KV loss, and unchanged history: " + acceptedNotice);
+                Check(busySeen && idleSeen && !calibrationPanel.CpuCalibrationRunning,
+                    "successful fake calibration must enter and leave the main-operation busy state");
+                Check(status.Text.Contains(AppText.Pick("значимое улучшение", "significant improvement"), StringComparison.OrdinalIgnoreCase) &&
+                    resultHost.Visibility == Visibility.Visible && use.Visibility == Visibility.Visible &&
+                    keep.Visibility == Visibility.Visible && repeat.Visibility == Visibility.Visible,
+                    "successful calibration shows status, compact metrics, and available actions");
+                Check(resultHost.Children.OfType<Grid>().SelectMany(x => x.Children.OfType<TextBlock>()).Any(x => x.Text.Contains("tok/s", StringComparison.Ordinal)) &&
+                    resultHost.Children.OfType<Grid>().SelectMany(x => x.Children.OfType<TextBlock>()).Any(x => x.Text.Contains("GiB", StringComparison.Ordinal)),
+                    "result comparison includes context/decode speeds and RAM");
+                Check(calibrationFields["threads"].Text == "0" && calibrationFields["prompt"].Text == "0" && calibrationPanel.LoadProfile?.Threads == 0,
+                    "recommendation must not be applied or persisted automatically");
+                use.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(calibrationFields["threads"].Text == "4" && calibrationFields["prompt"].Text == "6" && calibrationPanel.LoadProfile?.Threads == 4 &&
+                    calibrationPanel.LoadProfile.PromptThreads == 6 && calibrationPanel.ProfileChanged,
+                    "Use recommendation should edit only Threads and PromptThreads in the profile draft");
+                Check(calibrationPanel.PrepareAction("save") && calibrationPanel.LoadProfile?.Threads == 4,
+                    "recommendation should remain compatible with the existing Apply preparation");
+                calibrationHost.Width = 960; calibrationHost.UpdateLayout(); calibrationPanel.UpdateLayout();
+                Check(Descendants(calibrationPanel).OfType<FrameworkElement>().Where(x => x.IsVisible)
+                    .All(x => double.IsFinite(x.ActualWidth) && double.IsFinite(x.ActualHeight)),
+                    "calibration panel remains laid out at a wider window size");
+                calibrationHost.Close();
+            }
+
+            var cancellationActions = new CpuCalibrationPanelActions("synthetic.gguf",
+                async (_, _, progress, token) =>
+                {
+                    progress.Report(new(CpuCalibrationPhase.Measuring, 1, current));
+                    try { await Task.Delay(TimeSpan.FromSeconds(30), token); }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { return Outcome(CpuCalibrationStatus.Cancelled); }
+                    return Outcome(CpuCalibrationStatus.Completed);
+                },
+                _ => null, _ => true, _ => { });
+            var cancellationPanel = Panel(calibrationActions: cancellationActions);
+            var cancellationHost = new Window { Content = cancellationPanel, Width = 760, Height = 680,
+                Left = -12000, Top = -12000, ShowInTaskbar = false };
+            cancellationHost.Show();
+            var cancelStart = (Button)typeof(ControlPanelView).GetField("cpuCalibrationStart", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(cancellationPanel)!;
+            var cancelButton = (Button)typeof(ControlPanelView).GetField("cpuCalibrationCancel", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(cancellationPanel)!;
+            cancelStart.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            PumpUntil(cancellationPanel.Dispatcher, () => cancellationPanel.CpuCalibrationRunning, "fake calibration did not enter running state");
+            Check(cancelButton.Visibility == Visibility.Visible && !cancelStart.IsEnabled,
+                "running calibration exposes Cancel and disables a second start");
+            cancelButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var stoppingStatus = (TextBlock)typeof(ControlPanelView).GetField("cpuCalibrationStatus", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(cancellationPanel)!;
+            Check(stoppingStatus.Text.Contains(AppText.Pick("Остановка калибровки", "Stopping calibration"), StringComparison.OrdinalIgnoreCase),
+                "cancellation request remains visible until runtime restoration begins");
+            PumpUntil(cancellationPanel.Dispatcher, () => !cancellationPanel.CpuCalibrationRunning, "cancelled calibration did not finish restoration");
+            var cancelledStatus = (TextBlock)typeof(ControlPanelView).GetField("cpuCalibrationStatus", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(cancellationPanel)!;
+            Check(cancelledStatus.Text.Contains(AppText.Pick("отменена", "cancelled"), StringComparison.OrdinalIgnoreCase),
+                "cancellation produces a cancelled result after the runner returns");
+            cancellationHost.Close();
+
+            foreach (var (calibrationStatus, expectedText, stale) in new[]
+            {
+                (CpuCalibrationStatus.Completed, AppText.Pick("значимого улучшения не обнаружено", "no significant improvement"), false),
+                (CpuCalibrationStatus.Partial, AppText.Pick("частичный результат", "partial result"), false),
+                (CpuCalibrationStatus.Cancelled, AppText.Pick("отменена", "cancelled"), false),
+                (CpuCalibrationStatus.Failed, AppText.Pick("ошибка", "failed"), false),
+                (CpuCalibrationStatus.RecoveryFailed, AppText.Pick("не удалось восстановить", "could not be restored"), false)
+            })
+            {
+                var stateActions = new CpuCalibrationPanelActions("synthetic.gguf",
+                    (_, _, _, _) => Task.FromResult(Outcome(calibrationStatus, restored: calibrationStatus != CpuCalibrationStatus.RecoveryFailed)),
+                    _ => null, _ => true, _ => { });
+                var statePanel = Panel(calibrationActions: stateActions);
+                var stateHost = new Window { Content = statePanel, Width = 760, Height = 680, Left = -12000, Top = -12000, ShowInTaskbar = false };
+                stateHost.Show();
+                ((Button)typeof(ControlPanelView).GetField("cpuCalibrationStart", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(statePanel)!)
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                statePanel.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                statePanel.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                var stateText = (TextBlock)typeof(ControlPanelView).GetField("cpuCalibrationStatus", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(statePanel)!;
+                Check(stateText.Text.Contains(expectedText, StringComparison.OrdinalIgnoreCase), "calibration status mapping: " + calibrationStatus + " / " + stateText.Text);
+                stateHost.Close();
+            }
+
+            var thrownActions = new CpuCalibrationPanelActions("synthetic.gguf",
+                (_, _, _, _) => Task.FromException<CpuCalibrationRunOutcome>(new InvalidOperationException("synthetic setup failure")),
+                _ => null, _ => true, _ => { });
+            var thrownPanel = Panel(calibrationActions: thrownActions);
+            var thrownHost = new Window { Content = thrownPanel, Width = 760, Height = 680, Left = -12000, Top = -12000, ShowInTaskbar = false };
+            thrownHost.Show();
+            ((Button)typeof(ControlPanelView).GetField("cpuCalibrationStart", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(thrownPanel)!)
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            PumpUntil(thrownPanel.Dispatcher, () => !thrownPanel.CpuCalibrationRunning, "failed setup did not leave the running state");
+            var thrownStatus = (TextBlock)typeof(ControlPanelView).GetField("cpuCalibrationStatus", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(thrownPanel)!;
+            Check(thrownStatus.Text.Contains(AppText.Pick("ошибка", "failed"), StringComparison.OrdinalIgnoreCase) &&
+                !thrownStatus.Text.Contains(AppText.Pick("не удалось восстановить", "could not be restored"), StringComparison.OrdinalIgnoreCase),
+                "setup exceptions must be shown as failures, not false runtime-recovery failures");
+            thrownHost.Close();
+
+            var staleRecord = Record(CpuCalibrationStatus.Completed, improvement: true);
+            var staleActions = new CpuCalibrationPanelActions("synthetic.gguf", (_, _, _, _) => Task.FromResult(Outcome(CpuCalibrationStatus.Completed, true)),
+                _ => new(staleRecord, CpuCalibrationFreshness.Outdated, false), _ => true, _ => { });
+            var stalePanel = Panel(calibrationActions: staleActions);
+            var staleHost = new Window { Content = stalePanel, Width = 760, Height = 680, Left = -12000, Top = -12000, ShowInTaskbar = false };
+            staleHost.Show();
+            var staleStatus = (TextBlock)typeof(ControlPanelView).GetField("cpuCalibrationStatus", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(stalePanel)!;
+            var staleUse = (Button)typeof(ControlPanelView).GetField("cpuCalibrationUse", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(stalePanel)!;
+            Check(staleStatus.Text.Contains(AppText.Pick("устарел", "outdated"), StringComparison.OrdinalIgnoreCase) && staleUse.Visibility == Visibility.Collapsed,
+                "stale prior result is labelled and cannot be applied");
+            staleHost.Close();
+            Console.WriteLine("PASS CPU calibration synthetic UI states, confirmation, cancellation, recommendation draft and responsive layout RU/EN");
+        }
+        foreach(var locale in new[]{"ru","en"})
+        {
+            language.SetValue(null,locale);
             var settings=Panel();var host=new Window{Content=settings,Width=960,Height=720,Left=-12000,Top=-12000,ShowInTaskbar=false};host.Show();
             var tabControl=Descendants(settings).OfType<TabControl>().Single();tabControl.SelectedIndex=3;settings.UpdateLayout();
             var contextList=Descendants(settings).OfType<System.Windows.Controls.ListBox>().First(x=>x.Items.OfType<ListBoxItem>().Any(i=>(string?)i.Tag=="global"));
-            Check(contextList.Items.OfType<ListBoxItem>().Count(i=>i.Tag is string)==15,"context component count");
+            Check(contextList.Items.OfType<ListBoxItem>().Count(i=>i.Tag is string)==13,"context component count");
             var global=(TextBox)typeof(ControlPanelView).GetField("globalInstructionsBox",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(settings)!;
             var chat=(TextBox)typeof(ControlPanelView).GetField("chatInstructionsBox",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(settings)!;
             global.Text="common edited";contextList.SelectedItem=contextList.Items.OfType<ListBoxItem>().Single(i=>(string?)i.Tag=="chat");chat.Text="chat edited";
-            contextList.SelectedItem=contextList.Items.OfType<ListBoxItem>().Single(i=>(string?)i.Tag=="hybrid");settings.UpdateLayout();
+            var interactionTab=tabControl.Items.OfType<TabItem>().Single(x=>x.Tag?.ToString()=="Взаимодействие");
+            tabControl.SelectedItem=interactionTab;settings.UpdateLayout();
+            var interactionList=Descendants(settings).OfType<System.Windows.Controls.ListBox>().Single(x=>x.Items.OfType<ListBoxItem>().Any(i=>(string?)i.Tag=="hybrid"));
+            Check(interactionList.Items.OfType<ListBoxItem>().Select(i=>i.Tag?.ToString()).SequenceEqual(new[]{"hybrid","handoff"}),"interaction instruction list");
+            Check(!contextList.Items.OfType<ListBoxItem>().Any(i=>i.Tag is string key&&key is "hybrid" or "handoff"),"interaction instructions remained duplicated in Context");
+            interactionList.SelectedItem=interactionList.Items.OfType<ListBoxItem>().Single(i=>(string?)i.Tag=="hybrid");settings.UpdateLayout();
             var edit=Descendants(settings).OfType<TextBox>().Single(x=>x.IsVisible&&!x.IsReadOnly&&x.AcceptsReturn);edit.Text="custom hybrid";
-            contextList.SelectedItem=contextList.Items.OfType<ListBoxItem>().Single(i=>(string?)i.Tag=="laboratory");
-            contextList.SelectedItem=contextList.Items.OfType<ListBoxItem>().Single(i=>(string?)i.Tag=="hybrid");settings.UpdateLayout();
+            interactionList.SelectedItem=interactionList.Items.OfType<ListBoxItem>().Single(i=>(string?)i.Tag=="handoff");
+            interactionList.SelectedItem=interactionList.Items.OfType<ListBoxItem>().Single(i=>(string?)i.Tag=="hybrid");settings.UpdateLayout();
             Check(edit.Text=="custom hybrid"&&settings.InstructionTemplates["hybrid"]=="custom hybrid","template draft lost");
             var buttons=Descendants(settings).OfType<Button>().Where(b=>b.IsVisible).ToArray();
             buttons.Single(b=>Equals(b.Content,locale=="ru"?"Очистить":"Clear")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(settings.InstructionTemplates.TryGetValue("hybrid",out var empty)&&empty=="","clear did not preserve empty override");
             buttons.Single(b=>Equals(b.Content,locale=="ru"?"По умолчанию":"Default")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(!settings.InstructionTemplates.ContainsKey("hybrid")&&edit.Text==EditableInstructions.Factory("hybrid"),"factory reset");
-            contextList.SelectedItem=contextList.Items.OfType<ListBoxItem>().Single(i=>(string?)i.Tag=="environment");settings.UpdateLayout();
+            tabControl.SelectedIndex=3;contextList.SelectedItem=contextList.Items.OfType<ListBoxItem>().Single(i=>(string?)i.Tag=="environment");settings.UpdateLayout();
             Check(settings.GlobalInstructions=="common edited"&&settings.ChatInstructions=="chat edited","context edits retained");
             Check(Descendants(settings).OfType<TextBox>().Any(x=>x.IsReadOnly&&x.IsVisible),"context viewer read-only");
             int confirmations=0;settings.ConfirmDiscardInstructions=()=>{confirmations++;return false;};
             Check(!settings.ConfirmClose()&&confirmations==1,"unsaved close not blocked");settings.ConfirmDiscardInstructions=()=>true;
             Check(settings.ConfirmClose(),"discard confirmation failed");host.Close();
         }
-        Console.WriteLine("PASS context component selection and editing RU/EN");
+        Console.WriteLine("PASS context and interaction instruction selection/editing RU/EN");
+        {
+            var sourceParticipants=new InteractionParticipantPanelInfo[]{
+                new("api", "gpt-test", ModelSourceKind.OpenAiApi, "gpt-test", true, true, true, 1),
+                new("local", "coder-test", ModelSourceKind.LocalGguf, "coder-test", true, false, false, 2)
+            };
+            var settings=Panel(interactionParticipants:sourceParticipants);
+            var host=new Window{Content=settings,Width=960,Height=720,Left=-12000,Top=-12000,ShowInTaskbar=false};host.Show();
+            var interactionTab=settings.Tabs.Items.OfType<TabItem>().Single(x=>x.Tag?.ToString()=="Взаимодействие");
+            settings.Tabs.SelectedItem=interactionTab;settings.UpdateLayout();
+            var participantsPanel=(StackPanel)typeof(ControlPanelView).GetField("interactionParticipantsPanel",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(settings)!;
+            Check(participantsPanel.Children.OfType<Grid>().Count()==3,"interaction roster should show a header and each configured participant");
+            string[] Names()=>participantsPanel.Children.OfType<Grid>().Skip(1).Select(row=>row.Children.OfType<TextBlock>().ElementAt(1).Text).ToArray();
+            Check(Names().SequenceEqual(new[]{"gpt-test","coder-test"}),"interaction roster initial order");
+            settings.UpdateInteractionParticipants(new InteractionParticipantPanelInfo[]{
+                sourceParticipants[1] with {Order=1,IsActive=true,Connected=true},
+                sourceParticipants[0] with {Order=2,IsActive=false,Connected=false}
+            });
+            Check(Names().SequenceEqual(new[]{"coder-test","gpt-test"})&&
+                participantsPanel.Children.OfType<Grid>().Skip(1).First().Children.OfType<TextBlock>().ElementAt(4).Text==AppText.Pick("Участвует","Included")&&
+                participantsPanel.Children.OfType<Grid>().Skip(2).First().Children.OfType<TextBlock>().ElementAt(4).Text==AppText.Pick("Выключено","Off"),
+                "interaction roster should refresh order, connection, and participation from live state");
+            Check(!settings.HasUnsavedChanges,
+                "read-only participant updates must not create a participant draft or dirty settings");
+            host.Close();
+        }
+        Console.WriteLine("PASS live participant roster is generic, read-only, and independent from settings drafts");
         {
             var settings=Panel();var host=new Window{Content=settings,Width=960,Height=720,Left=-12000,Top=-12000,ShowInTaskbar=false};host.Show();
             settings.Dispatcher.BeginInvoke(new Action(()=>{
-                Descendants(settings).OfType<TabControl>().Single().SelectedIndex=3;settings.UpdateLayout();
+                Descendants(settings).OfType<TabControl>().Single().SelectedIndex=4;settings.UpdateLayout();
                 var contextList=Descendants(settings).OfType<System.Windows.Controls.ListBox>().First(x=>x.Items.OfType<ListBoxItem>().Any(i=>(string?)i.Tag=="hybrid"));
                 contextList.SelectedItem=contextList.Items.OfType<ListBoxItem>().Single(i=>(string?)i.Tag=="hybrid");settings.UpdateLayout();
                 Descendants(settings).OfType<TextBox>().Single(x=>x.IsVisible&&!x.IsReadOnly&&x.AcceptsReturn).Text="applied template";
@@ -410,12 +628,32 @@ internal static class Program
         var modelSettings=Panel();
         var fields=(Dictionary<string,TextBox>)typeof(ControlPanelView).GetField("loadFields",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(modelSettings)!;
         Check(fields["maximum"].Text=="0"&&fields["reserve"].Text=="2"&&fields["safety"].Text=="5"&&fields["additional"].Text=="1","RAM policy");
-        Check(fields["context"].Foreground.ToString()==OrfenPalette.Get("TextBrush707070").ToString(),"automatic context size remains disabled and neutral");
+        Check(!fields["context"].IsEnabled&&fields["maximum"].IsEnabled&&
+            fields["context"].Foreground.ToString()==OrfenPalette.Get("TextBrush707070").ToString(),"Auto disables manual context and enables its memory policy");
         var contextMode=(ComboBox)typeof(ControlPanelView).GetField("contextMode",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(modelSettings)!;
         contextMode.SelectedIndex=1;
-        Check(fields["context"].Foreground.ToString()==OrfenPalette.Get("MonitoringContextBrush").ToString(),"manual context size accent");
+        Check(fields["context"].IsEnabled&&!fields["maximum"].IsEnabled&&
+            fields["context"].Foreground.ToString()==OrfenPalette.Get("MonitoringContextBrush").ToString(),"Manual enables only the manual context field and disables Auto budget controls");
         contextMode.SelectedIndex=0;
-        Check(fields["context"].Foreground.ToString()==OrfenPalette.Get("TextBrush707070").ToString(),"automatic context size returns to neutral disabled state");
+        Check(!fields["context"].IsEnabled&&fields["maximum"].IsEnabled&&
+            fields["context"].Foreground.ToString()==OrfenPalette.Get("TextBrush707070").ToString(),"switching back to Auto disables manual context and re-enables its budget controls");
+        var modePanel=Panel(profile:new ModelProfile{AutomaticContext=false,ContextSize=8192});
+        var modeFields=(Dictionary<string,TextBox>)typeof(ControlPanelView).GetField("loadFields",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(modePanel)!;
+        var modePicker=(ComboBox)typeof(ControlPanelView).GetField("contextMode",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(modePanel)!;
+        modePicker.SelectedIndex=0;modeFields["context"].Text="inactive manual value";
+        Check(modePanel.PrepareAction("save")&&modePanel.LoadProfile?.AutomaticContext==true&&modePanel.LoadProfile.ContextSize==8192,
+            "Auto save ignores even invalid text in the disabled Manual context field and preserves its last value");
+        modePicker.SelectedIndex=1;modeFields["context"].Text="12288";
+        Check(modePanel.PrepareAction("save")&&modePanel.LoadProfile?.AutomaticContext==false&&modePanel.LoadProfile.ContextSize==12288,
+            "Manual save applies the explicit context value");
+        modePicker.SelectedIndex=0;
+        bool savedAuto=modePanel.PrepareAction("save");
+        Check(savedAuto&&modePanel.LoadProfile?.AutomaticContext==true&&modePanel.LoadProfile.ContextSize==12288,
+            $"Switching back to Auto retains the latest Manual context without using it (saved={savedAuto}, mode={modePanel.LoadProfile?.AutomaticContext}, context={modePanel.LoadProfile?.ContextSize}, text={modeFields["context"].Text})");
+        modePicker.SelectedIndex=1;
+        Check(modeFields["context"].IsEnabled&&modeFields["context"].Text=="12288"&&
+            modePanel.PrepareAction("save")&&modePanel.LoadProfile?.AutomaticContext==false&&modePanel.LoadProfile.ContextSize==12288,
+            "Switching back to Manual restores the latest saved Manual context");
         Check(fields["threads"].Foreground.ToString()==OrfenPalette.Get("MonitoringCpuBrush").ToString()&&
             fields["prompt"].Foreground.ToString()==OrfenPalette.Get("MonitoringCpuBrush").ToString()&&
             fields["maximum"].Foreground.ToString()==OrfenPalette.Get("MonitoringRamBrush").ToString()&&
@@ -449,14 +687,17 @@ internal static class Program
         resetSettings.Tabs.SelectedItem=generationTab;resetSettings.UpdateLayout();
         var generationFields=(Dictionary<string,TextBox>)typeof(ControlPanelView).GetField("generationFields",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(resetSettings)!;
         foreach(var (key,value) in new Dictionary<string,string>{{"temperature","1.2"},{"topP","0.4"},{"topK","8"},{"minP","0.3"},{"repeat","1.5"},{"frequency","0.7"},{"presence","0.8"},{"max","1234"},{"seed","17"},{"stop","STOP"}})generationFields[key].Text=value;
+        var factoryModel=ModelProfile.FactoryDefaults();
+        var thinkingBox=(CheckBox)typeof(ControlPanelView).GetField("thinkingBox",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(resetSettings)!;
+        thinkingBox.IsChecked=true;
         Descendants(resetSettings).OfType<Button>().Single(x=>x.IsVisible&&Equals(x.Content,"По умолчанию")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        var factoryModel=new ModelProfile();
         Check(generationFields["temperature"].Text==factoryModel.Temperature.ToString(System.Globalization.CultureInfo.InvariantCulture)&&
             generationFields["topP"].Text==factoryModel.TopP.ToString(System.Globalization.CultureInfo.InvariantCulture)&&generationFields["topK"].Text==factoryModel.TopK.ToString()&&
-            generationFields["max"].Text=="Auto"&&generationFields["stop"].Text=="","model generation Defaults action did not restore factory fields");
+            generationFields["max"].Text=="Auto"&&generationFields["stop"].Text==""&&thinkingBox.IsChecked==false,
+            "model generation Defaults action did not restore factory fields, including Thinking OFF");
         Check(resetSettings.PrepareAction("save"),"factory generation defaults were rejected by Apply");
         var resetDraft=resetSettings.LoadProfile??throw new Exception("factory profile missing after Apply preparation");
-        Check(resetDraft.Temperature==factoryModel.Temperature&&resetDraft.TopP==factoryModel.TopP&&resetDraft.Seed==factoryModel.Seed,
+        Check(resetDraft.Temperature==factoryModel.Temperature&&resetDraft.TopP==factoryModel.TopP&&resetDraft.Seed==factoryModel.Seed&&resetDraft.ThinkingEnabled==false,
             "factory generation defaults did not prepare for Apply");
         var profileStore=ModelProfileStore.Load();profileStore.Set("synthetic-reset-profile.gguf",resetDraft);
         var restoredDefaults=ModelProfileStore.Load().Get("synthetic-reset-profile.gguf");
@@ -571,8 +812,29 @@ internal static class Program
                 Check(settingsScroller!=null,"embedded settings should expose a vertically scrollable page");
                 Check(ReferenceEquals(MainWindow.FindSettingsWheelTarget(settingsScroller!.Content as DependencyObject,-120),settingsScroller),"wheel routing should target the scrollable settings page");
                 var localPanel=(ControlPanelView)typeof(MainWindow).GetField("localSettingsPanel",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(main)!;
+                var preferences=(AppPreferences)typeof(MainWindow).GetField("appPreferences",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(main)!;
+                preferences.Participants=[
+                    new ModelParticipantSettings{ParticipantId=ModelParticipantCatalog.ApiParticipantId,SourceKind=ModelSourceKind.OpenAiApi,ModelReference="synthetic-api",IsActive=true},
+                    new ModelParticipantSettings{ParticipantId=ModelParticipantCatalog.LocalParticipantId,SourceKind=ModelSourceKind.LocalGguf,ModelReference="synthetic-coder.gguf",IsActive=true}
+                ];
+                typeof(MainWindow).GetMethod("RefreshRecipients",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(main,null);
+                typeof(MainWindow).GetMethod("UpdateModelOrderUi",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(main,null);
                 categories.SelectedIndex=0;main.UpdateLayout();
                 var generalSections=Descendants((TabItem)categories.Items[0]).OfType<TabControl>().First();
+                var interactionSettingsTab=generalSections.Items.OfType<TabItem>().Single(x=>x.Tag?.ToString()=="Взаимодействие");
+                generalSections.SelectedItem=interactionSettingsTab;main.UpdateLayout();
+                var interactionRoster=(StackPanel)typeof(ControlPanelView).GetField("interactionParticipantsPanel",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(localPanel)!;
+                string[] ParticipantRows()=>interactionRoster.Children.OfType<Grid>().Skip(1).Select(row=>row.Children.OfType<TextBlock>().ElementAt(1).Text).ToArray();
+                Check(interactionRoster.Children.OfType<Grid>().Count()==3&&ParticipantRows()[0]=="synthetic-api"&&ParticipantRows()[1]=="synthetic-coder",
+                    "embedded interaction tab should show the canonical participant order");
+                var apiDown=(Button)main.FindName("ApiDownButton");
+                typeof(MainWindow).GetMethod("ModelOrderDown_Click",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(main,new object[]{apiDown,new RoutedEventArgs()});
+                Check(ParticipantRows()[0]=="synthetic-coder"&&ParticipantRows()[1]=="synthetic-api","roster should follow main model ordering while settings are open");
+                var apiParticipation=(System.Windows.Controls.Primitives.ToggleButton)main.FindName("ApiParticipation");apiParticipation.IsChecked=false;
+                typeof(MainWindow).GetMethod("Participation_Click",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(main,new object[]{apiParticipation,new RoutedEventArgs()});
+                Check(ParticipantRows()[0]=="synthetic-coder"&&
+                    interactionRoster.Children.OfType<Grid>().Skip(2).First().Children.OfType<TextBlock>().ElementAt(4).Text==AppText.Pick("Выключено","Off"),
+                    "roster should follow main participation controls while settings are open");
                 var memorySettingsTab=generalSections.Items.OfType<TabItem>().Single(x=>x.Tag?.ToString()=="Память");
                 generalSections.SelectedItem=memorySettingsTab;main.UpdateLayout();
                 var memoryList=(ListBox)typeof(ControlPanelView).GetField("memoryComponentList",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(localPanel)!;
@@ -626,7 +888,7 @@ internal static class Program
                 var componentList=(ListBox)typeof(ControlPanelView).GetField("contextComponentList",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(localPanel)!;
                 Check(componentList.Height>=500&&componentList.BorderThickness==new Thickness(0),"context component list should have a borderless rounded full-height surface");
                 var componentListScroll=VisualDescendants(componentList).OfType<ScrollViewer>().Single();
-                Check(componentList.Items.Count>=15&&componentListScroll.ScrollableHeight<=0.5,
+                Check(componentList.Items.Count>=13&&componentListScroll.ScrollableHeight<=0.5,
                     "all context component entries should fit in the visible list");
                 var statusHost=(Border)main.FindName("ContextSettingsHost");
                 var budget=(TextBlock)main.FindName("Budget");
@@ -648,6 +910,16 @@ internal static class Program
                 apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));main.UpdateLayout();
                 var store=(ChatStore)typeof(MainWindow).GetField("chatStore",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(main)!;
                 Check(store.SystemInstructions=="embedded apply check","embedded apply did not save settings");
+                Check(preferences.Participants.Select(x=>x.ParticipantId).SequenceEqual(new[]{ModelParticipantCatalog.LocalParticipantId,ModelParticipantCatalog.ApiParticipantId})&&
+                    !preferences.Participants.Single(x=>x.ParticipantId==ModelParticipantCatalog.ApiParticipantId).IsActive,
+                    "Apply restored a stale participant roster or order from the settings draft");
+                typeof(MainWindow).GetMethod("ModelSettings_Click",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(main,new object[]{main.FindName("ModelSettingsButton"),new RoutedEventArgs()});main.UpdateLayout();
+                typeof(MainWindow).GetMethod("ModelOrderUp_Click",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(main,new object[]{main.FindName("ApiUpButton"),new RoutedEventArgs()});
+                Check(preferences.Participants[0].ParticipantId==ModelParticipantCatalog.ApiParticipantId,"live order change before closing settings");
+                var closeSettings=Descendants((DependencyObject)chatArea.Child).OfType<Button>().Single(x=>x.Content?.ToString()==AppText.Pick("Закрыть","Close"));
+                closeSettings.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));main.UpdateLayout();
+                Check(preferences.Participants[0].ParticipantId==ModelParticipantCatalog.ApiParticipantId,
+                    "closing settings without applying an instruction draft restored a stale participant order");
                 var savedMemory=new TaskMemorySession(laboratory.ArchiveRoot??Path.Combine(OrfenData.ProfileRoot,"Laboratory","ModularAgent"),
                     activeChat.Id,new ReflectivePlan{Modules=new MemoryModuleOptions()});
                 Check(savedMemory.ActiveDocument!.Contains("edited from UI",StringComparison.Ordinal),"Apply did not persist edited working memory through the task archive");
@@ -690,6 +962,54 @@ internal static class Program
                 closePanel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));main.UpdateLayout();
                 Check(typeof(MainWindow).GetField("mainAreaMode",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(main)!.ToString()=="Chat"&&ReferenceEquals(chatArea.Child,previousContent)&&prompt.Text=="draft text survives settings","embedded panel close should restore chat and prompt");
                 Console.WriteLine("PASS embedded monitoring and logs lifecycle, switching and close");
+
+                var openSettingsMethod=typeof(MainWindow).GetMethod("ModelSettings_Click",BindingFlags.NonPublic|BindingFlags.Instance)!;
+                var closeSettingsMethod=typeof(MainWindow).GetMethod("CloseSettingsView",BindingFlags.NonPublic|BindingFlags.Instance)!;
+                var setBusyMethod=typeof(MainWindow).GetMethod("SetCpuCalibrationUiBusy",BindingFlags.NonPublic|BindingFlags.Instance)!;
+                var settingsVisibleField=typeof(MainWindow).GetField("settingsVisible",BindingFlags.NonPublic|BindingFlags.Instance)!;
+                var localSettingsField=typeof(MainWindow).GetField("localSettingsPanel",BindingFlags.NonPublic|BindingFlags.Instance)!;
+                var cpuCancelOutcome=new CpuCalibrationRunOutcome(
+                    new CpuCalibrationStoredRecord(1,"ui-close",DateTimeOffset.UtcNow,
+                        new CpuCalibrationFingerprint("cpu",16,"model","Q4_K_M","runtime","build",32768,2048,512,"auto"),
+                        new CpuThreadConfiguration(0,0),[],null,CpuCalibrationStatus.Cancelled,"closed by test",false),new(true));
+                CpuCalibrationPanelActions CloseActions() => new("synthetic.gguf",
+                    async (_,_,progress,token)=>
+                    {
+                        progress.Report(new(CpuCalibrationPhase.Measuring,0,new CpuThreadConfiguration(0,0)));
+                        try{await Task.Delay(TimeSpan.FromSeconds(30),token);}
+                        catch(OperationCanceledException) when(token.IsCancellationRequested){return cpuCancelOutcome;}
+                        return cpuCancelOutcome;
+                    },_=>null,_=>true,busy=>setBusyMethod.Invoke(main,new object[]{busy}));
+
+                openSettingsMethod.Invoke(main,new object[]{main.FindName("ModelSettingsButton"),new RoutedEventArgs()});
+                var closingPanel=Panel(calibrationActions:CloseActions());
+                var closingHost=new Window{Content=closingPanel,Width=760,Height=680,Left=-12000,Top=-12000,ShowInTaskbar=false};closingHost.Show();
+                localSettingsField.SetValue(main,closingPanel);
+                ((Button)typeof(ControlPanelView).GetField("cpuCalibrationStart",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(closingPanel)!)
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                PumpUntil(main.Dispatcher,()=>closingPanel.CpuCalibrationRunning,"settings-close fake did not start");
+                Check(!((Button)main.FindName("ModelSettingsButton")).IsEnabled&&
+                    !((System.Windows.Controls.Primitives.ToggleButton)developmentPanel.FindName("RestrictWorkspaceCheckBox")).IsEnabled&&
+                    !((System.Windows.Controls.Primitives.ToggleButton)developmentPanel.FindName("ToolsModeToggle")).IsEnabled,
+                    "calibration locks settings, workspace, and development mode operations");
+                openSettingsMethod.Invoke(main,new object[]{main.FindName("ModelSettingsButton"),new RoutedEventArgs()});
+                Check((bool)settingsVisibleField.GetValue(main)!,"main settings command must not race with a running calibration");
+                closeSettingsMethod.Invoke(main,null);
+                PumpUntil(main.Dispatcher,()=>!(bool)settingsVisibleField.GetValue(main)!,"closing settings did not cancel and wait for runtime restoration");
+                Check(!closingPanel.CpuCalibrationRunning,"settings close must wait until calibration and restoration complete");
+                closingHost.Close();
+
+                openSettingsMethod.Invoke(main,new object[]{main.FindName("ModelSettingsButton"),new RoutedEventArgs()});
+                var appClosingPanel=Panel(calibrationActions:CloseActions());
+                var appClosingHost=new Window{Content=appClosingPanel,Width=760,Height=680,Left=-12000,Top=-12000,ShowInTaskbar=false};appClosingHost.Show();
+                localSettingsField.SetValue(main,appClosingPanel);
+                ((Button)typeof(ControlPanelView).GetField("cpuCalibrationStart",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(appClosingPanel)!)
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                PumpUntil(main.Dispatcher,()=>appClosingPanel.CpuCalibrationRunning,"application-close fake did not start");
+                main.Close();
+                PumpUntil(main.Dispatcher,()=>!main.IsVisible,"application close did not cancel calibration before closing");
+                appClosingHost.Close();
+                Console.WriteLine("PASS calibration cancellation on settings/application close and conflict locking");
             }
             finally{main.Close();}
         }
@@ -725,6 +1045,22 @@ internal static class Program
             var child=VisualTreeHelper.GetChild(root,i);yield return child;
             foreach(var descendant in VisualDescendants(child))yield return descendant;
         }
+    }
+    static void PumpUntil(System.Windows.Threading.Dispatcher dispatcher,Func<bool> condition,string failure)
+    {
+        var deadline=DateTime.UtcNow.AddSeconds(5);
+        var frame=new System.Windows.Threading.DispatcherFrame();
+        System.Windows.Threading.DispatcherTimer? timer=null;
+        timer=new System.Windows.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(10),
+            System.Windows.Threading.DispatcherPriority.Background,(_,_)=>
+            {
+                if(condition()||DateTime.UtcNow>=deadline)
+                {
+                    timer!.Stop();frame.Continue=false;
+                }
+            },dispatcher);
+        timer.Start();System.Windows.Threading.Dispatcher.PushFrame(frame);timer.Stop();
+        Check(condition(),failure);
     }
     static void Check(bool condition,string message){if(!condition)throw new Exception(message);}
 }

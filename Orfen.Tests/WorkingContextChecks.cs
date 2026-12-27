@@ -40,9 +40,8 @@ internal static class WorkingContextChecks
         Task<long> Count(IReadOnlyList<object> m,CancellationToken _) => Task.FromResult(m.Count*10L);
         Task<bool> Fits(IReadOnlyList<object> m,CancellationToken _) => Task.FromResult(m.Count<=5);
         var selected=await AgentWorkingSelection.SelectAsync(all,2,20,Count,Fits,CancellationToken.None);
-        if(selected.Messages.Length!=5||selected.Tokens!=20||selected.ExcludedBlocks!=1||
-           !ReferenceEquals(selected.Messages[2],call2)||!ReferenceEquals(selected.Messages[3],result2)||
-           !ReferenceEquals(selected.Messages[4],extra)||all.Length!=7)
+        if(selected.Messages.Length!=3||selected.Tokens!=0||selected.ExcludedBlocks!=2||
+           !ReferenceEquals(selected.Messages[2],extra)||all.Length!=7)
             throw new Exception("Hard boundary, atomicity or pinned content failed.");
         selected=await AgentWorkingSelection.SelectAsync(all,2,15,Count,Fits,CancellationToken.None);
         if(selected.Messages.Length!=3||selected.Tokens!=0||selected.ExcludedBlocks!=2)

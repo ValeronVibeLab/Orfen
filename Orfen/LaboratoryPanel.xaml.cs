@@ -22,6 +22,7 @@ public partial class LaboratoryPanel : System.Windows.Controls.UserControl
 
     public event Action<string>? WorkspacePathChanged;
     public event Action<bool>? WorkspaceRestrictionChanged;
+    public event Action? JournalSplitChanged;
     public event Action? MonitoringRequested;
     public event Action? LogsRequested;
 
@@ -122,9 +123,10 @@ public partial class LaboratoryPanel : System.Windows.Controls.UserControl
             DetailsRow.Height=new GridLength(1-ratio,GridUnitType.Star);
         }
     }
+    void JournalSplit_DragCompleted(object sender,System.Windows.Controls.Primitives.DragCompletedEventArgs e)=>JournalSplitChanged?.Invoke();
     public void SetToolsActive(bool active)
     {
-        TaskTitle.Foreground=OrfenPalette.Get(active?"TextBrushFFFFFF":"TextBrush8C8C8C");
+        TaskTitle.Foreground=OrfenPalette.Get(active?"DevelopmentHighlightBrush":"TextBrush8C8C8C");
         if(currentMetrics==null)IdlePhase();DevelopmentTitle.Foreground=OrfenPalette.Get("DevelopmentHighlightBrush");
     }
     void ToolsModeToggle_Changed(object sender,RoutedEventArgs e){if(synchronizingModes)return;SetToolsActive(ToolsModeToggle.IsChecked==true);ToolsModeChanged?.Invoke(ToolsModeToggle.IsChecked==true);}
@@ -169,6 +171,8 @@ public partial class LaboratoryPanel : System.Windows.Controls.UserControl
         var actor=(operation.Actor=="Модель"||operation.Actor=="Model")?AppText.DefaultModelLabel:operation.Actor;
         var text=new StringBuilder()
             .AppendLine($"#{operation.Sequence} | {operation.Time:dd.MM.yyyy HH:mm:ss}")
+            .AppendLine($"{AppText.Pick("Задача","Task")}: {operation.TaskGroupId?.ToString()??"—"}")
+            .AppendLine($"{AppText.Pick("Участник","Participant")}: {operation.ParticipantId??"—"}; {AppText.Pick("источник","source")}: {operation.ModelSource??"—"}; ModelKey: {operation.ModelKey??"—"}")
             .AppendLine($"Diagnostic stage: {operation.DiagnosticStage??"tool operation"}; agent step: {operation.AgentStep}; turn: {(operation.TurnId==Guid.Empty?"n/a":operation.TurnId)}")
             .AppendLine($"{AppText.Pick("Исполнитель","Actor")}: {actor}")
             .AppendLine($"{AppText.Pick("Модель","Model")}: {operation.ModelName}")
