@@ -97,7 +97,7 @@ internal sealed record InteractionParticipantPanelInfo(string ParticipantId,stri
 
 internal sealed class ControlPanelView : System.Windows.Controls.UserControl
 {
-    internal int ApiWorkingContextLimit {get;private set;}=8192;
+    internal int ApiWorkingContextLimit {get;private set;}=AppPreferences.FactoryApiWorkingContextLimit;
     internal int GgufWorkingContextLimit {get;private set;}=32768;
     TextBox? apiWorkLimitBox,ggufWorkLimitBox;
     internal bool LocalFullHistory {get;private set;}
@@ -228,7 +228,7 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
     internal ControlPanelView(bool local, bool loaded, bool canEdit, bool canReason, ModelPanelInfo model,
         AgentModuleSettings modules, bool inspector, ResponseProcessingPreferences display, ModelProfile? loadProfile, ThinkingSupport thinkingSupport, string? cloudEffort, ContextPanelInfo contextInfo,
         AgentExecutionOptions executionOptions, Action refreshEnvironment, int cloudMaxTokens=0, bool cleanMode=false, bool developmentMode=false, bool localFullHistory=false, int historyTokenLimit=8192,
-        int apiWorkingContextLimit=8192, int ggufWorkingContextLimit=32768, Func<IReadOnlyDictionary<string,ContextComponent>>? contextComponents=null,
+        int apiWorkingContextLimit=65536, int ggufWorkingContextLimit=32768, Func<IReadOnlyDictionary<string,ContextComponent>>? contextComponents=null,
         IReadOnlyDictionary<string,string>? instructionTemplates=null,MemoryPanelInfo? memoryInfo=null,
         IReadOnlyList<InteractionParticipantPanelInfo>? interactionParticipants=null,
         CpuCalibrationPanelActions? cpuCalibrationActions=null)

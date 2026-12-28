@@ -15,6 +15,7 @@ internal static class SettingsSnapshotChecks
         {
             Language = "en",
             HistoryTokenLimit = 4096,
+            ApiWorkingContextLimit = AppPreferences.FactoryApiWorkingContextLimit,
             LaboratoryToolsEnabled = true,
             LaboratoryFullAccessEnabled = true,
             LaboratoryRestrictToWorkspace = false,
@@ -54,6 +55,14 @@ internal static class SettingsSnapshotChecks
             "Application metadata missing");
         Check(document.UpdatedAtUtc == new DateTimeOffset(2026, 12, 26, 12, 34, 56, TimeSpan.Zero), "Timestamp changed");
         Check(json.Contains("HistoryTokenLimit") == false && json.Contains("historyTokenLimit") && json.Contains("4096"), "Applied settings missing");
+        using (var applied = JsonDocument.Parse(json))
+        {
+            var context=applied.RootElement.GetProperty("settings").GetProperty("ConversationAndContext");
+            Check(context.GetProperty("apiWorkingContextLimit").GetInt32()==65536&&
+                context.GetProperty("historyTokenLimit").GetInt32()==4096&&
+                context.GetProperty("ggufWorkingContextLimit").GetInt32()==32768,
+                "API working limit changed history or GGUF settings.");
+        }
         Check(json.Contains("modelGenerationProfiles") && json.Contains("16384") && json.Contains("0.31"), "Model profiles missing");
         using (var applied = JsonDocument.Parse(json))
         {
@@ -134,8 +143,13 @@ internal static class SettingsSnapshotChecks
             var resetDocument = SettingsSnapshot.CreateDocument(SettingsSnapshot.CreateSections(reset, new ModelProfileStore(), window), DateTimeOffset.UtcNow);
             Check(SettingsSnapshot.TryWrite(path, resetDocument) && File.Exists(path), "Deleted snapshot was not recreated");
             using (var saved = JsonDocument.Parse(File.ReadAllText(path)))
-                Check(saved.RootElement.GetProperty("settings").GetProperty("ConversationAndContext").GetProperty("historyTokenLimit").GetInt32() == 8192,
-                    "Reset factory value was not written");
+            {
+                var context=saved.RootElement.GetProperty("settings").GetProperty("ConversationAndContext");
+                Check(context.GetProperty("historyTokenLimit").GetInt32() == 8192&&
+                    context.GetProperty("apiWorkingContextLimit").GetInt32()==65536&&
+                    context.GetProperty("ggufWorkingContextLimit").GetInt32()==32768,
+                    "Reset factory values were not written independently.");
+            }
 
             var blocker = Path.Combine(folder, "not-a-directory");
             File.WriteAllText(blocker, "blocker");

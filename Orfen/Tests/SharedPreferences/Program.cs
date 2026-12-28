@@ -65,6 +65,8 @@ Check(preferences.ModelSource == "openai-api" && preferences.OpenAiModelId == "t
     && preferences.AgentExecution == new AgentExecutionOptions(12, 90, 45)
     && !preferences.AgentModules.MemoryRead && preferences.AgentModules.MemoryWrite == MemoryWriteMode.Automatic
     && !preferences.AgentModules.CommentActions, "Common settings were not loaded.");
+Check(preferences.ApiWorkingContextLimit==65536&&preferences.HistoryTokenLimit==8192&&preferences.GgufWorkingContextLimit==32768,
+    "Factory context defaults changed outside the API working limit.");
 Check(preferences.Participants.Count==2&&
     preferences.Participants[0].ParticipantId=="openai-api"&&preferences.Participants[0].IsActive&&
     preferences.Participants[0].ModelReference=="test-model"&&
@@ -132,4 +134,24 @@ using(var process=System.Diagnostics.Process.Start(restart)??throw new InvalidOp
     var output=process.StandardOutput.ReadToEnd();var errors=process.StandardError.ReadToEnd();process.WaitForExit();
     Check(process.ExitCode==0,"Instruction restart verification failed: "+errors);Console.Write(output);
 }
+
+// Existing 0.9.0 profiles serialized the old factory value 8192. Upgrade only
+// that unversioned default, preserve other configured values, and persist the
+// migration so a later explicit user choice of 8192 remains stable.
+File.WriteAllText(appPath,"""{"ApiWorkingContextLimit":8192,"HistoryTokenLimit":7777,"GgufWorkingContextLimit":24576}""");
+var upgradedFactory=AppPreferences.Load();
+Check(upgradedFactory.ApiWorkingContextLimit==65536&&upgradedFactory.HistoryTokenLimit==7777&&upgradedFactory.GgufWorkingContextLimit==24576,
+    "Old API factory value was not upgraded independently of history and GGUF values.");
+var migratedDocument=JsonNode.Parse(File.ReadAllText(appPath))!;
+Check(migratedDocument["ApiWorkingContextLimit"]!.GetValue<int>()==65536&&
+    migratedDocument["ApiWorkingContextLimitSchemaVersion"]!.GetValue<int>()==1,
+    "Updated API factory value and migration marker were not persisted.");
+File.WriteAllText(appPath,"""{"ApiWorkingContextLimit":24576,"HistoryTokenLimit":4444,"GgufWorkingContextLimit":16384}""");
+var preservedCustom=AppPreferences.Load();
+Check(preservedCustom.ApiWorkingContextLimit==24576&&preservedCustom.HistoryTokenLimit==4444&&preservedCustom.GgufWorkingContextLimit==16384,
+    "Existing custom context values were not preserved.");
+preservedCustom.ApiWorkingContextLimit=8192;
+preservedCustom.Save();
+Check(AppPreferences.Load().ApiWorkingContextLimit==8192,
+    "A user-selected 8192 API working limit was re-migrated on restart.");
 Console.WriteLine("PASS isolated legacy and common preference compatibility");

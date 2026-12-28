@@ -40,7 +40,7 @@ Check(string.IsNullOrEmpty(factoryPreferences.OpenAiModelId)&&factoryPreferences
     factoryPreferences.LocalModelHistory.Count==0&&factoryPreferences.DevelopmentWorkspacePath==null&&
     !factoryJson.Contains("C:\\Users",StringComparison.OrdinalIgnoreCase)&&!factoryJson.Contains("sk-",StringComparison.OrdinalIgnoreCase)&&
     !factoryJson.Contains("OPENAI_API_KEY",StringComparison.OrdinalIgnoreCase),"Factory settings contain a personal path or credential.");
-Check(factoryPreferences.ApiWorkingContextLimit==8192&&factoryPreferences.GgufWorkingContextLimit==32768&&
+Check(factoryPreferences.ApiWorkingContextLimit==65536&&factoryPreferences.GgufWorkingContextLimit==32768&&
     factoryPreferences.HistoryEnabled&&!factoryPreferences.LocalFullHistory&&factoryPreferences.HistoryTokenLimit==8192,
     "Factory context and history settings did not match the active instance.");
 Check(!factoryPreferences.CleanMode&&factoryPreferences.StartupContextInspector&&factoryPreferences.Language=="ru"&&

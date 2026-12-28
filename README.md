@@ -1,4 +1,4 @@
-# Project Orfen 0.9.0-beta — SYNTAX
+# Project Orfen 0.9.1-beta — SYNTAX
 
 <img src="Orfen/Assets/OrfenIcon.png" width="64" height="64" alt="Orfen symbol">
 
@@ -37,9 +37,9 @@ See LICENSE and THIRD_PARTY_NOTICES.md for licensing. User data is stored locall
 
 Release details and beta limitations are in [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
-## SYNTAX 0.9.0-beta
+## SYNTAX 0.9.1-beta
 
-This beta adds ordered multi-model participation, shared task history in Development, persistent context-window boundaries, optional per-model KV-cache formats, adaptive CPU calibration, and memory-aware automatic context selection. Q8 KV remains experimental; see RELEASE_NOTES.md for verification limits.
+This patch release raises the factory API Development working-context limit to 65,536 tokens. Requests remain bounded by the actual model context window. The history limit and GGUF working-context limit are unchanged. Q8 KV remains experimental; see RELEASE_NOTES.md for verification limits.
 ## METAMORPH 0.8.2-beta
 
 Русский: в чате доступны форматирование Markdown, таблицы, ссылки и подсветка синтаксиса в блоках кода. Потоковая отрисовка сохраняет завершённые блоки, а финальная высота сообщения соответствует потоковому представлению. Добавлены поиск по текущему диалогу, экспорт в Markdown и действия редактирования, повторной генерации и удаления сообщений в обычном чате. Настройки, мониторинг и логи можно просматривать в области диалога. Расширены просмотр контекста и редактирование инструкций; улучшены порядок участников совместного чата, авторство и статистика ответов.

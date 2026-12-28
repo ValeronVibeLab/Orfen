@@ -46,7 +46,9 @@ internal static class WorkingContextChecks
         selected=await AgentWorkingSelection.SelectAsync(all,2,15,Count,Fits,CancellationToken.None);
         if(selected.Messages.Length!=3||selected.Tokens!=0||selected.ExcludedBlocks!=2)
             throw new Exception("Oversized block must be excluded.");
-        selected=await AgentWorkingSelection.SelectAsync(all,2,100,Count,Fits,CancellationToken.None);
+        // A larger API working limit may retain more blocks but the real model
+        // window still applies through the full-context Fit callback.
+        selected=await AgentWorkingSelection.SelectAsync(all,2,65536,Count,Fits,CancellationToken.None);
         if(selected.Messages.Length!=5||selected.ExcludedBlocks!=1)throw new Exception("Model window failed.");
         selected=await AgentWorkingSelection.SelectAsync(all,2,100,Count,(_,_)=>Task.FromResult(false),CancellationToken.None);
         if(selected.Messages.Length!=3||selected.Tokens!=0||selected.ExcludedBlocks!=2)

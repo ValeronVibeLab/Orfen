@@ -7,6 +7,9 @@ namespace Orfen;
 
 public sealed class AppPreferences
 {
+    internal const int FactoryApiWorkingContextLimit = 65536;
+    internal const int PreviousFactoryApiWorkingContextLimit = 8192;
+    internal const int ApiWorkingContextLimitMigrationVersion = 1;
     List<ModelParticipantSettings> participants=ModelParticipantCatalog.FactoryDefaults();
     public List<ModelParticipantSettings> Participants
     {
@@ -47,7 +50,10 @@ public sealed class AppPreferences
     public bool HistoryEnabled { get; set; } = true;
     public bool LocalFullHistory { get; set; } = false;
     public int HistoryTokenLimit { get; set; } = 8192;
-    public int ApiWorkingContextLimit {get;set;}=8192;
+    public int ApiWorkingContextLimit {get;set;}=FactoryApiWorkingContextLimit;
+    // Persisted migration marker lets a later user choice of 8192 remain distinct
+    // from the old factory default that existing profiles saved before 0.9.1.
+    public int ApiWorkingContextLimitSchemaVersion {get;set;}=ApiWorkingContextLimitMigrationVersion;
     public int GgufWorkingContextLimit {get;set;}=32768;
     public bool LaboratoryToolsEnabled { get; set; } = false;
     public bool LaboratoryFullAccessEnabled { get; set; } = false;
@@ -72,6 +78,19 @@ public sealed class AppPreferences
             using var document=JsonDocument.Parse(json);
             var root=document.RootElement;
             var settings=JsonSerializer.Deserialize<AppPreferences>(json,JsonOptions)??new();
+            bool migrateApiWorkingContext=!root.TryGetProperty(nameof(ApiWorkingContextLimitSchemaVersion),out var apiLimitVersion)||
+                apiLimitVersion.ValueKind!=JsonValueKind.Number||!apiLimitVersion.TryGetInt32(out int savedApiLimitVersion)||
+                savedApiLimitVersion<ApiWorkingContextLimitMigrationVersion;
+            if(migrateApiWorkingContext)
+            {
+                // 8192 was the previous factory default and is upgraded. Any
+                // other stored value is treated as an explicit user choice.
+                if(root.TryGetProperty(nameof(ApiWorkingContextLimit),out var savedApiLimit)&&
+                    savedApiLimit.ValueKind==JsonValueKind.Number&&savedApiLimit.TryGetInt32(out int savedLimit)&&
+                    savedLimit==PreviousFactoryApiWorkingContextLimit)
+                    settings.ApiWorkingContextLimit=FactoryApiWorkingContextLimit;
+                settings.ApiWorkingContextLimitSchemaVersion=ApiWorkingContextLimitMigrationVersion;
+            }
             settings.ResponseProcessing??=new();
             settings.InstructionTemplates??=new();
             settings.Language=string.Equals(settings.Language,"en",StringComparison.OrdinalIgnoreCase)?"en":"ru";
@@ -79,6 +98,11 @@ public sealed class AppPreferences
             settings.AdditionalSettings??=new(StringComparer.OrdinalIgnoreCase);
             foreach(var key in new[]{"ModelSource","ModelOrder","OpenAiModelId","LastModelPath"})settings.AdditionalSettings.Remove(key);
             settings.LocalModelHistory??=new();
+            if(migrateApiWorkingContext)
+            {
+                try{settings.Save();}
+                catch(Exception error){AppDiagnostics.Log($"API working-context default migration could not be persisted: {error.Message}");}
+            }
             return settings;
         }
         catch{return new();}

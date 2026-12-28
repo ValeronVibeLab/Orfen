@@ -136,7 +136,7 @@ public sealed partial class HybridModelEngine : ICpuCalibrationRuntimeHost
     }
     internal void UpdateLocalGenerationSettings(ModelProfile profile){EnsureNotCalibrating();local.UpdateGenerationSettings(profile);}
     public void UpdateGenerationSettings(ModelProfile profile){EnsureNotCalibrating();if(!useCloud)local.UpdateGenerationSettings(profile);}
-    internal int ApiWorkingContextLimit {get;set;}=8192;
+    internal int ApiWorkingContextLimit {get;set;}=AppPreferences.FactoryApiWorkingContextLimit;
     internal int GgufWorkingContextLimit {get;set;}=32768;
     internal int WorkingContextLimit=>Math.Max(1,useCloud?ApiWorkingContextLimit:GgufWorkingContextLimit);
     sealed class ContextState
