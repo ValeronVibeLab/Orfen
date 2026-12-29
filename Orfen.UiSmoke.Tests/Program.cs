@@ -580,8 +580,8 @@ internal static class Program
         Console.WriteLine("PASS context and interaction instruction selection/editing RU/EN");
         {
             var sourceParticipants=new InteractionParticipantPanelInfo[]{
-                new("api", "gpt-test", ModelSourceKind.OpenAiApi, "gpt-test", true, true, true, 1),
-                new("local", "coder-test", ModelSourceKind.LocalGguf, "coder-test", true, false, false, 2)
+                new("api", "gpt-test", "gpt-test", "gpt-test", null, ModelSourceKind.OpenAiApi, "gpt-test", true, true, true, true, 1),
+                new("local", "coder-test", "coder-test", "coder-test", null, ModelSourceKind.LocalGguf, "coder-test", true, false, false, true, 2)
             };
             var settings=Panel(interactionParticipants:sourceParticipants);
             var host=new Window{Content=settings,Width=960,Height=720,Left=-12000,Top=-12000,ShowInTaskbar=false};host.Show();

@@ -119,12 +119,21 @@ public partial class MainWindow
     void ShowMore(object sender,RoutedEventArgs e)
     {
         var m=new ContextMenu();
-        foreach(var toggle in new[]{LocalParticipation,ApiParticipation})
+        foreach(var participant in appPreferences.Participants)
         {
-            var item=new MenuItem{Header=toggle==LocalParticipation?"Local GGUF":"OpenAI API",IsCheckable=true,IsChecked=toggle.IsChecked==true,IsEnabled=toggle.IsEnabled};
-            item.Click+=(_,_)=>{toggle.IsChecked=item.IsChecked;Participation_Click(toggle,new RoutedEventArgs());};
+            var item=new MenuItem{Header=participant.ParticipantId==ModelParticipantCatalog.LocalParticipantId?"Local GGUF":
+                AppText.Pick($"{ApiParticipantLabel(participant.ParticipantId)} · {OpenAiModelFor(participant.ParticipantId)}",$"{ApiParticipantLabel(participant.ParticipantId)} · {OpenAiModelFor(participant.ParticipantId)}"),
+                Tag=participant.ParticipantId,IsCheckable=true,IsChecked=participant.IsActive,IsEnabled=ParticipantReady(participant.ParticipantId)&&ParticipantsCanBeEdited()};
+            item.Click+=(_,_)=>
+            {
+                if(item.Tag is not string id)return;
+                var toggle=id==ModelParticipantCatalog.LocalParticipantId?LocalParticipation:
+                    apiParticipantRows.TryGetValue(id,out var row)?row.Participation:null;
+                if(toggle is null)return;toggle.IsChecked=item.IsChecked;Participation_Click(toggle,new RoutedEventArgs());
+            };
             m.Items.Add(item);
         }
+        m.Items.Add(new Separator());
         foreach(var b in new[]{ModelSettingsButton,EmbeddedLaboratory.MonitoringButton,EmbeddedLaboratory.OpenContextFolderButton})Link(m,b);
         Open(More,m);
     }
@@ -149,7 +158,7 @@ public partial class MainWindow
         if(cpuCalibrationUiBusy||server.IsCpuCalibrationActive)return;
         powerBusy=value;
         if(value&&powerCloud is bool cloud)
-            SetParticipantActive(cloud?ModelParticipantCatalog.ApiParticipantId:ModelParticipantCatalog.LocalParticipantId,false);
+            SetParticipantActive(cloud?powerParticipantId??selectedApiParticipantId:ModelParticipantCatalog.LocalParticipantId,false);
         UpdateModelOrderUi();
         LanguageToggleButton.IsEnabled=!value&&!cpuCalibrationUiBusy;
         PromptBox.IsEnabled=!value&&!cpuCalibrationUiBusy&&!server.IsCpuCalibrationActive&&ResolveModelExecutionPlan().IsReady;
@@ -157,20 +166,26 @@ public partial class MainWindow
         ModelSettingsButton.IsEnabled=!value;
         if(value)
         {
-            LoadButton.IsEnabled=ApiPowerButton.IsEnabled=SendButton.IsEnabled=false;
-            LocalParticipation.IsEnabled=ApiParticipation.IsEnabled=ModelSelectionPanel.IsEnabled=OpenAiModelBox.IsEnabled=false;
+            LoadButton.IsEnabled=SendButton.IsEnabled=false;
+            LocalParticipation.IsEnabled=ModelSelectionPanel.IsEnabled=false;
+            foreach(var row in apiParticipantRows.Values)
+                row.Power.IsEnabled=row.Participation.IsEnabled=row.Model.IsEnabled=row.Remove.IsEnabled=row.Up.IsEnabled=row.Down.IsEnabled=false;
+            AddApiParticipantButton.IsEnabled=false;
             RefreshRecipients();
             SetVoiceReady(false);
             var source=powerCloud==true?ModelSourceKind.OpenAiApi:ModelSourceKind.LocalGguf;
-            var path=source==ModelSourceKind.OpenAiApi?"openai:"+SelectedOpenAiModel():selectedModelPath??localLoadedPath??string.Empty;
-            var isLoaded=source==ModelSourceKind.OpenAiApi?cloudLoadedPath!=null:localLoadedPath!=null;
+            var participantId=source==ModelSourceKind.OpenAiApi?powerParticipantId??selectedApiParticipantId:ModelParticipantCatalog.LocalParticipantId;
+            var path=source==ModelSourceKind.OpenAiApi?server.CloudModelReference(participantId)??"openai:"+OpenAiModelFor(participantId):selectedModelPath??localLoadedPath??string.Empty;
+            var isLoaded=source==ModelSourceKind.OpenAiApi?server.IsCloudParticipantReady(participantId):localLoadedPath!=null;
             SetModelActivityStatus(source,path,isLoaded
                 ?source==ModelSourceKind.OpenAiApi?ModelActivityPhase.Disconnecting:ModelActivityPhase.Unloading
-                :source==ModelSourceKind.OpenAiApi?ModelActivityPhase.Connecting:ModelActivityPhase.Loading);
+                :source==ModelSourceKind.OpenAiApi?ModelActivityPhase.Connecting:ModelActivityPhase.Loading,participantId:participantId);
         }
         else
         {
-            powerCloud=null;server.SelectTransport(PreferredParticipantTransport());
+            powerCloud=null;powerParticipantId=null;
+            var target=ResolveModelExecutionPlan().Targets.FirstOrDefault();
+            if(target is null)SelectModelTransport(false);else SelectModelTransport(target.Source==ModelSourceKind.OpenAiApi,target.ParticipantId);
             SetLoadedModel(loadedModelPath);RefreshSend();SetVoiceReady(ResolveModelExecutionPlan().IsReady);
             if(!activityError)SetActivityStatus(IdleStatus());
         }

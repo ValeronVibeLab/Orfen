@@ -10,6 +10,10 @@ public static class ModelPickerPresentation
         "Kind",typeof(string),typeof(ModelPickerPresentation),new PropertyMetadata(""));
     public static void SetKind(DependencyObject target,string value)=>target.SetValue(KindProperty,value);
     public static string GetKind(DependencyObject target)=>(string)target.GetValue(KindProperty);
+    public static readonly DependencyProperty DisplayTextProperty=DependencyProperty.RegisterAttached(
+        "DisplayText",typeof(string),typeof(ModelPickerPresentation),new PropertyMetadata(string.Empty));
+    public static void SetDisplayText(DependencyObject target,string? value)=>target.SetValue(DisplayTextProperty,value??string.Empty);
+    public static string GetDisplayText(DependencyObject target)=>(string)target.GetValue(DisplayTextProperty);
 }
 
 public sealed record LocalModelHistoryEntry(string Name,string Path);
@@ -43,28 +47,21 @@ public partial class MainWindow
     }
     void UpdateModelOrderUi()
     {
-        if(LocalOrderControls==null||ApiOrderControls==null)return;
-        var knownOrder=appPreferences.Participants.Where(x=>x.ParticipantId is ModelParticipantCatalog.LocalParticipantId or ModelParticipantCatalog.ApiParticipantId)
-            .Select(x=>x.ParticipantId).ToArray();
-        if(knownOrder.Length!=2)knownOrder=[ModelParticipantCatalog.ApiParticipantId,ModelParticipantCatalog.LocalParticipantId];
-        var local=Array.IndexOf(knownOrder,ModelParticipantCatalog.LocalParticipantId)*2;
-        var api=Array.IndexOf(knownOrder,ModelParticipantCatalog.ApiParticipantId)*2;
-        Grid.SetRow(LocalOrderControls,local);Grid.SetRow(LocalParticipation,local);
-        Grid.SetRow(ModelSelectionPanel,local);Grid.SetRow(LoadButton,local);
-        Grid.SetRow(ApiOrderControls,api);Grid.SetRow(ApiParticipation,api);
-        Grid.SetRow(OpenAiModelBox,api);Grid.SetRow(ApiPowerButton,api);
-        bool unlocked=gen==null&&!powerBusy&&!VoiceConversation&&!cpuCalibrationUiBusy&&!server.IsCpuCalibrationActive;
-        LocalUpButton.IsEnabled=unlocked&&local>0;
-        LocalDownButton.IsEnabled=unlocked&&local<2*(knownOrder.Length-1);
-        ApiUpButton.IsEnabled=unlocked&&api>0;
-        ApiDownButton.IsEnabled=unlocked&&api<2*(knownOrder.Length-1);
-        foreach(var (button,up) in new[]{(LocalUpButton,true),(LocalDownButton,false),(ApiUpButton,true),(ApiDownButton,false)})
-            button.ToolTip=up?AppText.Pick("Поднять модель в очереди","Move model up"):AppText.Pick("Опустить модель в очереди","Move model down");
+        if(ParticipantRowsHost==null)return;
+        UpdateParticipantRows();
+        bool unlocked=gen==null&&!powerBusy&&!VoiceConversation&&!settingsVisible&&!cpuCalibrationUiBusy&&!server.IsCpuCalibrationActive;
+        int localIndex=appPreferences.Participants.FindIndex(x=>x.ParticipantId==ModelParticipantCatalog.LocalParticipantId);
+        LocalUpButton.IsEnabled=unlocked&&localIndex>0;
+        LocalDownButton.IsEnabled=unlocked&&localIndex>=0&&localIndex<appPreferences.Participants.Count-1;
+        LocalUpButton.ToolTip=AppText.Pick("Поднять модель в очереди","Move model up");
+        LocalDownButton.ToolTip=AppText.Pick("Опустить модель в очереди","Move model down");
         RefreshInteractionParticipants();
     }
-    ModelExecutionPlan ResolveModelExecutionPlan()=>ModelParticipantResolver.Resolve(appPreferences.Participants,RuntimeReference);
-    string PreferredParticipantTransport()=>ResolveModelExecutionPlan().Targets.FirstOrDefault()?.Source??
-        (RuntimeReference(ModelSourceKind.OpenAiApi)!=null?ModelSourceKind.OpenAiApi:ModelSourceKind.LocalGguf);
+    ModelExecutionPlan ResolveModelExecutionPlan()
+        =>ResolveModelExecutionPlanForChat(true);
+    ModelExecutionPlan ResolveModelExecutionPlanForChat(bool allowMultipleOpenAiParticipants)
+        =>ModelParticipantResolver.Resolve(appPreferences.Participants,RuntimeReference,allowMultipleOpenAiParticipants);
+    string PreferredParticipantTransport()=>ResolveModelExecutionPlan().Targets.FirstOrDefault()?.Source??ModelSourceKind.LocalGguf;
     sealed record LocalPickerChoice(string? Path,string Title)
     {
         public override string ToString()=>Title;
@@ -73,13 +70,16 @@ public partial class MainWindow
     void UpdateParticipationStyle()
     {
         LocalParticipation.Tag=OrfenPalette.Get("ModelLocalTextBrush");
-        ApiParticipation.Tag=OrfenPalette.Get("ModelApiTextBrush");
         LocalParticipation.ToolTip=ParticipantReady(ModelParticipantCatalog.LocalParticipantId)
             ?AppText.Pick("Участие готовой модели Local GGUF в чате","Include the ready Local GGUF model in chat")
             :AppText.Pick("Загрузите выбранную модель, чтобы включить участие в чате","Load the selected model to enable chat participation");
-        ApiParticipation.ToolTip=ParticipantReady(ModelParticipantCatalog.ApiParticipantId)
-            ?AppText.Pick("Участие подключённой модели OpenAI API в чате","Include the connected OpenAI API model in chat")
-            :AppText.Pick("Подключите выбранную модель, чтобы включить участие в чате","Connect the selected model to enable chat participation");
+        foreach(var (id,row) in apiParticipantRows)
+        {
+            row.Participation.Tag=OrfenPalette.Get("ModelApiTextBrush");
+            row.Participation.ToolTip=ParticipantReady(id)
+                ?AppText.Pick("Участие подключённой облачной модели в чате","Include this connected cloud model in chat")
+                :AppText.Pick("Подключите выбранную модель, чтобы включить участие в чате","Connect the selected model to enable chat participation");
+        }
     }
     void RememberLocalModel(string path)=>LocalModelHistory.Remember(appPreferences.LocalModelHistory,path);
     void RebuildLocalPicker()
@@ -98,6 +98,7 @@ public partial class MainWindow
                 var full=LocalModelHistory.FullPath(entry.Path);
                 if(full!=null&&paths.Add(full))choices.Add(new(full,entry.Name));
             }
+            if(selected!=null&&paths.Add(selected))choices.Add(new(selected,Path.GetFileNameWithoutExtension(selected)));
             if(choices.Count>0)ModelSelectionPanel.Items.Add(new Separator());
             foreach(var choice in choices)
             {
@@ -107,6 +108,26 @@ public partial class MainWindow
             }
         }
         finally{updatingLocalList=false;}
+        UpdateLocalPickerDisplayText();
+    }
+
+    void UpdateLocalPickerDisplayText()
+    {
+        if(ModelSelectionPanel==null)return;
+        string? path=ModelSelectionPanel.SelectedItem switch
+        {
+            ComboBoxItem{Tag:LocalPickerChoice choice}=>choice.Path,
+            LocalPickerChoice choice=>choice.Path,
+            _=>null
+        };
+        if(string.IsNullOrWhiteSpace(path))
+        {
+            ModelPickerPresentation.SetDisplayText(ModelSelectionPanel,string.Empty);
+            return;
+        }
+        string modelName=ModelIdentity.FromPath(path).Name;
+        string displayName=ReadInteractionParticipants().FirstOrDefault(x=>x.ParticipantId==ModelParticipantCatalog.LocalParticipantId)?.DisplayName??modelName;
+        ModelPickerPresentation.SetDisplayText(ModelSelectionPanel,ChatAttribution.ParticipantDisplayLabel(displayName,modelName));
     }
     void LocalPicker_Opened(object? sender,EventArgs e)
     {
@@ -136,6 +157,7 @@ public partial class MainWindow
         appPreferences.LastModelPath=choice.Path;
         if(!suppressPreferenceSave)SavePreferences();
         ModelSelectionPanel.ToolTip=choice.Path;
+        UpdateLocalPickerDisplayText();
         RefreshInteractionParticipants();
         UpdateModelSourceUi();
     }

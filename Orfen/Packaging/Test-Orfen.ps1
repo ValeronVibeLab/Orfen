@@ -43,6 +43,20 @@ try {
         New-Item -ItemType File -Path (Join-Path $out 'portable-profile.enabled') | Out-Null
         & dotnet (Join-Path $out "$name.dll")
         if($LASTEXITCODE -ne 0){throw "Test failed: $name"}
+        if($name -eq 'Orfen.Tests'){
+            & dotnet (Join-Path $out "$name.dll") '--model-panel-ui'
+            if($LASTEXITCODE -ne 0){
+                $failureFile=Join-Path $out 'model-panel-ui-error.txt'
+                if(Test-Path -LiteralPath $failureFile){Get-Content -LiteralPath $failureFile}
+                throw 'MODEL-STATE model-panel UI check failed.'
+            }
+            & dotnet (Join-Path $out "$name.dll") '--participant-ui'
+            if($LASTEXITCODE -ne 0){
+                $failureFile=Join-Path $out 'participant-ui-error.txt'
+                if(Test-Path -LiteralPath $failureFile){Get-Content -LiteralPath $failureFile}
+                throw 'Participant UI check failed.'
+            }
+        }
     }
 } finally {
     if(!(Test-OrfenWithinPath $scratch ([IO.Path]::GetTempPath()))){throw 'Invalid scratch path.'}

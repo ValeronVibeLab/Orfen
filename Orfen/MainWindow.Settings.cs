@@ -25,26 +25,55 @@ public partial class MainWindow
             }
             return reference.StartsWith("openai:",StringComparison.OrdinalIgnoreCase)?reference["openai:".Length..]:reference;
         }
-        return appPreferences.Participants.Select((participant,index)=>
-        {
-            string? expectedSource=participant.ParticipantId switch
+        var configured=appPreferences.Participants.ToArray();
+        var targets=configured.Where(participant=>!string.IsNullOrWhiteSpace(participant.ModelReference)&&
+                participant.SourceKind is ModelSourceKind.LocalGguf or ModelSourceKind.OpenAiApi)
+            .Select(participant=>
             {
-                ModelParticipantCatalog.LocalParticipantId=>ModelSourceKind.LocalGguf,
-                ModelParticipantCatalog.ApiParticipantId=>ModelSourceKind.OpenAiApi,
-                _=>null
-            };
+                string reference=participant.ModelReference!;
+                if(string.Equals(participant.SourceKind,ModelSourceKind.OpenAiApi,StringComparison.OrdinalIgnoreCase)&&
+                   !reference.StartsWith("openai:",StringComparison.OrdinalIgnoreCase))reference="openai:"+reference;
+                string key=ModelIdentity.FromPath(reference).Key;
+                return new ModelExecutionTarget(participant.ParticipantId,participant.SourceKind,reference,reference,key);
+            }).ToArray();
+        var resolved=ModelParticipantCatalog.ResolveIdentities(targets,configured)
+            .ToDictionary(identity=>identity.ParticipantId,StringComparer.OrdinalIgnoreCase);
+        var automaticSettings=configured.Select(participant=>participant with{DisplayNameOverride=null}).ToArray();
+        var automatic=ModelParticipantCatalog.ResolveIdentities(targets,automaticSettings)
+            .ToDictionary(identity=>identity.ParticipantId,StringComparer.OrdinalIgnoreCase);
+        bool editable=gen==null&&!powerBusy&&!VoiceConversation&&!VoiceRecording&&!cpuCalibrationUiBusy&&!server.IsCpuCalibrationActive;
+        return configured.Select((participant,index)=>
+        {
+            string? expectedSource=string.Equals(participant.SourceKind,ModelSourceKind.OpenAiApi,StringComparison.OrdinalIgnoreCase)
+                ?ModelSourceKind.OpenAiApi
+                :string.Equals(participant.ParticipantId,ModelParticipantCatalog.LocalParticipantId,StringComparison.OrdinalIgnoreCase)&&
+                 string.Equals(participant.SourceKind,ModelSourceKind.LocalGguf,StringComparison.OrdinalIgnoreCase)?ModelSourceKind.LocalGguf:null;
             bool runtimeAvailable=expectedSource!=null&&string.Equals(expectedSource,participant.SourceKind,StringComparison.OrdinalIgnoreCase);
             string? connectedReference=runtimeAvailable&&string.Equals(participant.SourceKind,ModelSourceKind.LocalGguf,StringComparison.OrdinalIgnoreCase)?localLoadedPath:
-                runtimeAvailable&&string.Equals(participant.SourceKind,ModelSourceKind.OpenAiApi,StringComparison.OrdinalIgnoreCase)?cloudLoadedPath:null;
+                runtimeAvailable&&string.Equals(participant.SourceKind,ModelSourceKind.OpenAiApi,StringComparison.OrdinalIgnoreCase)?server.CloudModelReference(participant.ParticipantId):null;
             bool connected=!string.IsNullOrWhiteSpace(connectedReference);
             string configuredName=DisplayName(participant.ModelReference,participant.SourceKind);
             string actualName=connected?DisplayName(connectedReference,participant.SourceKind):configuredName;
+            string automaticName=automatic.TryGetValue(participant.ParticipantId,out var autoIdentity)?autoIdentity.DisplayName:
+                (!string.IsNullOrWhiteSpace(participant.AutomaticDisplayName)?participant.AutomaticDisplayName:
+                    string.IsNullOrWhiteSpace(participant.ModelReference)?AppText.Pick("Модель не выбрана","No model selected"):configuredName);
+            string displayName=resolved.TryGetValue(participant.ParticipantId,out var identity)?identity.DisplayName:
+                string.IsNullOrWhiteSpace(participant.DisplayNameOverride)?automaticName:participant.DisplayNameOverride.Trim();
             string tooltip=connected&&!string.Equals(configuredName,actualName,StringComparison.OrdinalIgnoreCase)
                 ?AppText.Pick($"Подключена: {actualName}\nВыбрана: {configuredName}",$"Connected: {actualName}\nSelected: {configuredName}")
                 :actualName;
-            return new InteractionParticipantPanelInfo(participant.ParticipantId,actualName,participant.SourceKind,tooltip,
-                runtimeAvailable,connected,participant.IsActive,index+1);
+            return new InteractionParticipantPanelInfo(participant.ParticipantId,actualName,displayName,automaticName,
+                participant.DisplayNameOverride,participant.SourceKind,tooltip,runtimeAvailable,connected,participant.IsActive,editable,index+1);
         }).ToArray();
+    }
+
+    void SaveParticipantDisplayName(string participantId,string? displayName)
+    {
+        if(gen!=null||powerBusy||VoiceConversation||VoiceRecording||cpuCalibrationUiBusy||server.IsCpuCalibrationActive)return;
+        appPreferences.SetParticipantDisplayName(participantId,displayName);
+        SavePreferences();
+        UpdateModelSourceUi();
+        RefreshInteractionParticipants();
     }
 
     void RefreshInteractionParticipants()
@@ -60,9 +89,10 @@ public partial class MainWindow
         if(settingsVisible)CloseSettingsView();else OpenSettingsView();
     }
 
-    ControlPanelView CreateSettingsPanel(bool local)
+    ControlPanelView CreateSettingsPanel(bool local,string? apiParticipantId=null)
     {
-        var selection=local?(localLoadedPath??selectedModelPath):SelectedOpenAiModel();
+        apiParticipantId??=selectedApiParticipantId;
+        var selection=local?(localLoadedPath??selectedModelPath):OpenAiModelFor(apiParticipantId);
         string? profilePath=local?selection:null;
         if(!string.IsNullOrWhiteSpace(profilePath))
         {
@@ -70,7 +100,8 @@ public partial class MainWindow
             catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or OverflowException){}
         }
         var loadProfile=string.IsNullOrWhiteSpace(profilePath)?null:modelProfiles.Get(profilePath);
-        var modelInfo=ModelPanelInfo.Read(local,selection,local?localLoadedPath!=null:cloudLoadedPath!=null,server);
+        var modelInfo=ModelPanelInfo.Read(local,selection,local?localLoadedPath!=null:ParticipantReady(apiParticipantId),server);
+        var apiProfile=appPreferences.GetOpenAiProfile(apiParticipantId);
         var contextInfo=ReadContextPanelInfo(local,modelInfo,loadProfile);
         CpuCalibrationPanelActions? calibration = local && profilePath is not null
             ? new CpuCalibrationPanelActions(profilePath,
@@ -85,28 +116,31 @@ public partial class MainWindow
             : null;
         return new ControlPanelView(local,local?localLoadedPath!=null:cloudLoadedPath!=null,
             local&&selectedModelPath!=null&&localLoadedPath==null,
-            !local&&OpenAiApiEngine.SupportsReasoningEffort(SelectedOpenAiModel()),modelInfo,laboratory.Modules,
+            !local&&OpenAiApiEngine.SupportsReasoningEffort(selection),modelInfo,laboratory.Modules,
             ContextInspector.Enabled,appPreferences.ResponseProcessing,loadProfile,
             local&&localLoadedPath!=null?server.ThinkingSupport:ThinkingSupport.Unknown,
-            !local?appPreferences.OpenAiReasoningEfforts?.GetValueOrDefault(SelectedOpenAiModel()):null,
+            !local?apiProfile.ReasoningEffort:null,
             contextInfo,laboratory.ExecutionOptions,EmbeddedLaboratory.RefreshEnvironment,
-            !local?(appPreferences.OpenAiMaxTokens?.GetValueOrDefault(SelectedOpenAiModel())??0):0,
+            !local?apiProfile.MaxTokens:0,
             interactionPolicy.CleanMode,laboratory.Enabled,appPreferences.LocalFullHistory,appPreferences.HistoryTokenLimit,
             appPreferences.ApiWorkingContextLimit,appPreferences.GgufWorkingContextLimit,()=>
             {
                 var chat=settingsChat??currentChat;
                 string? localName=localLoadedPath==null?null:ModelIdentity.FromPath(localLoadedPath).Name;
-                string? cloudName=cloudLoadedPath==null?null:cloudLoadedPath["openai:".Length..];
+                string? cloudName=CurrentCloudLoadedPath==null?null:CurrentCloudLoadedPath["openai:".Length..];
+                var contextPlan=ResolveModelExecutionPlan();
+                var participantIdentities=appPreferences.ResolveParticipantIdentities(contextPlan.Targets);
                 bool authorized=AgentModuleSettings.IsExplicitMemoryRequest(chat.Messages.LastOrDefault(m=>m.role=="user")?.content);
                 return ContextComponents.Read(new ContextComponentInputs(GlobalInstructions:chatStore.SystemInstructions,
                     ChatInstructions:chat.Instructions,CurrentModel:local?localName:cloudName,OtherModel:local?cloudName:localName,
                     WorkspaceRoot:laboratoryWorkspace.RootPath,RestrictToWorkspace:laboratoryWorkspace.RestrictToWorkspace,
                     FullAccess:laboratory.FullAccessEnabled,MemoryRead:laboratory.Modules.MemoryRead,
                     MemoryWrite:laboratory.Modules.CanWrite(authorized),AutomaticMemory:laboratory.Modules.MemoryWrite==MemoryWriteMode.Automatic,
-                    Plan:new ReflectivePlan{Modules=new MemoryModuleOptions()}),laboratory);
+                    Plan:new ReflectivePlan{Modules=new MemoryModuleOptions()},Participants:participantIdentities,
+                    CurrentParticipantId:server.SelectedParticipantId,ParticipantInstructionTemplates:appPreferences.InstructionTemplates),laboratory);
             },appPreferences.InstructionTemplates,
             new MemoryPanelInfo(settingsChat??currentChat,laboratory.ArchiveRoot??Path.Combine(OrfenData.ProfileRoot,"Laboratory","ModularAgent")),
-            ReadInteractionParticipants(),calibration);
+            ReadInteractionParticipants(),calibration,SaveParticipantDisplayName);
     }
 
     async Task<CpuCalibrationRunOutcome> RunCpuCalibrationAsync(string modelPath, ModelProfile profile,
@@ -174,9 +208,12 @@ public partial class MainWindow
         RefreshSend();
     }
 
-    void OpenSettingsView()
+    void OpenSettingsView(string? apiParticipantId=null)
     {
         if(powerBusy||gen!=null||VoiceConversation||VoiceRecording)return;
+        if(!string.IsNullOrWhiteSpace(apiParticipantId))selectedApiParticipantId=apiParticipantId;
+        settingsApiParticipantId=selectedApiParticipantId;
+        server.SelectParticipant(settingsApiParticipantId,ModelSourceKind.OpenAiApi);
         PrepareChatAreaForPanel();
         settingsChat=currentChat;
         settingsLocalProfilePath=localLoadedPath??selectedModelPath;
@@ -185,8 +222,8 @@ public partial class MainWindow
             try{settingsLocalProfilePath=GgufModelFiles.Resolve(settingsLocalProfilePath).FirstPath;}
             catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or OverflowException){}
         }
-        settingsApiModel=SelectedOpenAiModel();
-        localSettingsPanel=CreateSettingsPanel(true);apiSettingsPanel=CreateSettingsPanel(false);
+        settingsApiModel=OpenAiModelFor(settingsApiParticipantId);
+        localSettingsPanel=CreateSettingsPanel(true);apiSettingsPanel=CreateSettingsPanel(false,settingsApiParticipantId);
         ConfigureVoicePanel(localSettingsPanel);
         localSettingsPanel.ActionRequested+=HandleSettingsAction;apiSettingsPanel.ActionRequested+=HandleSettingsAction;
 
@@ -196,7 +233,10 @@ public partial class MainWindow
         categories.Items.Add(SettingsCategory(AppText.Pick("Общие настройки","General settings"),
             BuildSettingsSections(localSettingsPanel,x=>x is not ("Модель" or "Загрузка" or "Генерация"))));
         categories.Items.Add(SettingsCategory("Local GGUF",BuildSettingsSections(localSettingsPanel,x=>x is "Модель" or "Загрузка" or "Генерация")));
-        categories.Items.Add(SettingsCategory("OpenAI API",BuildSettingsSections(apiSettingsPanel,x=>x is "Модель" or "Генерация")));
+        var apiSettingsTitle=settingsApiParticipantId==ModelParticipantCatalog.ApiParticipantId
+            ?"OpenAI API"
+            :"OpenAI API · "+ApiParticipantLabel(settingsApiParticipantId);
+        categories.Items.Add(SettingsCategory(apiSettingsTitle,BuildSettingsSections(apiSettingsPanel,x=>x is "Модель" or "Генерация")));
         content.Children.Add(categories);
         var errors=new StackPanel();errors.Children.Add(localSettingsPanel.LoadError);errors.Children.Add(apiSettingsPanel.LoadError);
         Grid.SetRow(errors,1);content.Children.Add(errors);
@@ -219,7 +259,7 @@ public partial class MainWindow
     static TabItem SettingsCategory(string header,UIElement content)
     {
         var item=new TabItem{Header=header,Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenTabItemStyle"),Content=content};
-        item.Foreground=OrfenPalette.Get(header switch{"Local GGUF"=>"ModelLocalTextBrush","OpenAI API"=>"ModelApiTextBrush",_=>"NeutralHeadingBrush"});
+        item.Foreground=OrfenPalette.Get(header switch{"Local GGUF"=>"ModelLocalTextBrush",_ when header.StartsWith("OpenAI API",StringComparison.Ordinal)=>"ModelApiTextBrush",_=>"NeutralHeadingBrush"});
         return item;
     }
 
@@ -291,18 +331,26 @@ public partial class MainWindow
                 if(chatChanged)SaveChats();else ChatStorage.Save(chatStore);
             }
         }
-        var apiModel=settingsApiModel??SelectedOpenAiModel();
+        var apiParticipantId=settingsApiParticipantId??selectedApiParticipantId;
+        var apiModel=settingsApiModel??OpenAiModelFor(apiParticipantId);
+        var apiProfile=appPreferences.GetOpenAiProfile(apiParticipantId);
         if(apiPanel.CloudMaxChanged)
         {
             appPreferences.OpenAiMaxTokens??=new();appPreferences.OpenAiMaxTokens[apiModel]=apiPanel.CloudMaxTokens;
-            if(string.Equals(cloudLoadedPath,"openai:"+apiModel,StringComparison.OrdinalIgnoreCase))server.SetCloudMaxTokens(apiPanel.CloudMaxTokens);
+            apiProfile=apiProfile with{MaxTokens=apiPanel.CloudMaxTokens};
+            if(string.Equals(server.CloudModel(apiParticipantId),apiModel,StringComparison.OrdinalIgnoreCase))
+                server.SetCloudMaxTokens(apiParticipantId,apiPanel.CloudMaxTokens);
         }
         if(apiPanel.CloudEffortChanged)
         {
             appPreferences.OpenAiReasoningEfforts??=new();
             if(apiPanel.CloudEffort==null)appPreferences.OpenAiReasoningEfforts.Remove(apiModel);else appPreferences.OpenAiReasoningEfforts[apiModel]=apiPanel.CloudEffort;
-            if(string.Equals(cloudLoadedPath,"openai:"+apiModel,StringComparison.OrdinalIgnoreCase))server.SetCloudReasoningEffort(apiPanel.CloudEffort);
+            apiProfile=apiProfile with{ReasoningEffort=apiPanel.CloudEffort};
+            if(string.Equals(server.CloudModel(apiParticipantId),apiModel,StringComparison.OrdinalIgnoreCase))
+                server.SetCloudReasoningEffort(apiParticipantId,apiPanel.CloudEffort);
         }
+        if(apiPanel.CloudMaxChanged||apiPanel.CloudEffortChanged)
+            appPreferences.SetOpenAiProfile(apiParticipantId,apiProfile);
         interactionPolicy.CleanMode=appPreferences.CleanMode=panel.CleanMode;
         EmbeddedLaboratory.SetCleanModeState(interactionPolicy.CleanMode,gen!=null||VoiceConversation);
         if(!PlaybackActive)SetActivityStatus(IdleStatus());
@@ -354,7 +402,7 @@ public partial class MainWindow
 
     void FinishSettingsLeave()
     {
-        settingsVisible=false;localSettingsPanel=apiSettingsPanel=null;settingsChat=null;settingsLocalProfilePath=settingsApiModel=null;settingsApplyButton=null;
+        settingsVisible=false;localSettingsPanel=apiSettingsPanel=null;settingsChat=null;settingsLocalProfilePath=settingsApiModel=settingsApiParticipantId=null;settingsApplyButton=null;
         ModelSettingsButton.ToolTip=AppText.Pick("Настройки","Settings");
         ChatList.IsEnabled=true;NewChatButton.IsEnabled=true;UpdateModelSourceUi();
     }

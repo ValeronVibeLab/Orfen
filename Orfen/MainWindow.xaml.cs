@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Input;
@@ -45,22 +46,18 @@ public partial class MainWindow : Window
     CancellationTokenSource? gen; string? generationCancellationReason; ChatMessageBody? modelText; bool closing; string? selectedModelPath;
     bool cpuCalibrationUiBusy, calibrationClosePending;
     bool updatingRecipients,participantStateNeedsSave;
-    bool sendToBoth=>ModelParticipantCatalog.Find(appPreferences.Participants,ModelParticipantCatalog.LocalParticipantId)?.IsActive==true&&
-        ModelParticipantCatalog.Find(appPreferences.Participants,ModelParticipantCatalog.ApiParticipantId)?.IsActive==true;
-    bool? powerCloud; bool activityError; Guid? activeActivityRun; string? currentActivitySource,currentActivityPath,currentQueuedSource,currentQueuedPath;
-    string? localLoadedPath,cloudLoadedPath;
+    bool sendToBoth=>appPreferences.Participants.Count(x=>x.IsActive)>1;
+    bool? powerCloud; bool activityError; Guid? activeActivityRun; string? currentActivitySource,currentActivityPath,currentQueuedSource,currentQueuedPath,currentActivityParticipantId,currentQueuedParticipantId,currentActivityDisplayName,currentQueuedDisplayName;
+    string? localLoadedPath;
     bool settingsVisible;
     UIElement? chatContentBeforeSettings;
     MainAreaMode mainAreaMode;
     ControlPanelView? localSettingsPanel,apiSettingsPanel;
-    string? settingsLocalProfilePath,settingsApiModel;
+    string? settingsLocalProfilePath,settingsApiModel,settingsApiParticipantId;
     ChatSession? settingsChat;
-    string? loadedModelPath
-    {
-        get=>IsOpenAiSource()?cloudLoadedPath:localLoadedPath;
-        set { if(IsOpenAiSource())cloudLoadedPath=value;else localLoadedPath=value; }
-    }
-    System.Windows.Controls.Button ActivePowerButton=>IsOpenAiSource()?ApiPowerButton:LoadButton; LaboratorySupplementQueue? laboratorySupplements; ChatSession? laboratoryChat; string? laboratoryIterationModelKey,laboratoryIterationModelName;
+    string? cloudLoadedPath=>CurrentCloudLoadedPath;
+    string? loadedModelPath=>IsOpenAiSource()?CurrentCloudLoadedPath:localLoadedPath;
+    System.Windows.Controls.Button ActivePowerButton=>IsOpenAiSource()&&apiParticipantRows.TryGetValue(selectedApiParticipantId,out var row)?row.Power:LoadButton; LaboratorySupplementQueue? laboratorySupplements; ChatSession? laboratoryChat; string? laboratoryIterationModelKey,laboratoryIterationModelName;
     public MainWindow(){AppText.Language=appPreferences.Language;InitializeComponent();InitializeChatScrolling();interactionPolicy=new(appPreferences.CleanMode);
         server.LocalFullHistory=appPreferences.LocalFullHistory;
         server.HistoryTokenLimit=Math.Max(1,appPreferences.HistoryTokenLimit);
@@ -109,7 +106,7 @@ public partial class MainWindow : Window
 
         RefreshRecipients();
         UpdateModelSourceUi();
-        ConfigureOpenAiButton();
+        UpdateModelSourceUi();
         var displayPath=ResolveModelExecutionPlan().Targets.FirstOrDefault()?.Path??cloudLoadedPath??localLoadedPath;
         var modelName=displayPath!=null?ModelIdentity.FromPath(displayPath).Name:AppText.DefaultModelLabel;
         laboratory.CurrentModelName=modelName;
@@ -139,15 +136,15 @@ public partial class MainWindow : Window
         SetVoiceReady(false);suppressPreferenceSave=false;
         if(participantStateNeedsSave){participantStateNeedsSave=false;SavePreferences();}
     }
-    string? RuntimeReference(string source)=>source==ModelSourceKind.OpenAiApi
-        ?server.IsCloudReady?cloudLoadedPath:null
-        :source==ModelSourceKind.LocalGguf&&server.IsLocalReady?localLoadedPath:null;
+    string? RuntimeReference(ModelParticipantSettings participant)=>string.Equals(participant.SourceKind,ModelSourceKind.OpenAiApi,StringComparison.OrdinalIgnoreCase)
+        ?server.CloudModelReference(participant.ParticipantId)
+        :string.Equals(participant.ParticipantId,ModelParticipantCatalog.LocalParticipantId,StringComparison.OrdinalIgnoreCase)&&server.IsLocalReady?localLoadedPath:null;
     string? SelectedReference(string source)
     {
         if(source==ModelSourceKind.OpenAiApi)
         {
             var model=SelectedOpenAiModel();
-            return string.IsNullOrWhiteSpace(model)?cloudLoadedPath:"openai:"+model;
+            return string.IsNullOrWhiteSpace(model)?server.CloudModelReference(selectedApiParticipantId):"openai:"+model;
         }
         return selectedModelPath??localLoadedPath;
     }
@@ -155,8 +152,8 @@ public partial class MainWindow : Window
     {
         var participant=ModelParticipantCatalog.Find(appPreferences.Participants,participantId);
         if(participant==null)return false;
-        string? runtime=RuntimeReference(participant.SourceKind);
-        return runtime!=null&&ModelParticipantCatalog.ReferenceMatchesRuntime(participant.SourceKind,SelectedReference(participant.SourceKind)??participant.ModelReference,runtime);
+        string? runtime=RuntimeReference(participant);
+        return runtime!=null&&ModelParticipantCatalog.ReferenceMatchesRuntime(participant.SourceKind,participant.ModelReference,runtime);
     }
     void SetParticipantActive(string participantId,bool active)
     {
@@ -168,10 +165,9 @@ public partial class MainWindow : Window
     }
     bool RefreshRecipients()
     {
-        if(LocalParticipation==null||ApiParticipation==null)return false;
+        if(LocalParticipation==null)return false;
         bool changed=false;
         if(localLoadedPath!=null&&!server.IsLocalReady){localLoadedPath=null;changed=true;}
-        if(cloudLoadedPath!=null&&!server.IsCloudReady){cloudLoadedPath=null;changed=true;}
         foreach(var participant in appPreferences.Participants.ToArray())
         {
             if(participant.IsActive&&!ParticipantReady(participant.ParticipantId))
@@ -190,12 +186,10 @@ public partial class MainWindow : Window
         try
         {
             bool local=ModelParticipantCatalog.Find(appPreferences.Participants,ModelParticipantCatalog.LocalParticipantId)?.IsActive==true;
-            bool api=ModelParticipantCatalog.Find(appPreferences.Participants,ModelParticipantCatalog.ApiParticipantId)?.IsActive==true;
             LocalParticipation.IsChecked=local;
-            ApiParticipation.IsChecked=api;
             bool available=!powerBusy&&gen==null&&!VoiceConversation&&!settingsVisible&&!cpuCalibrationUiBusy&&!server.IsCpuCalibrationActive;
             LocalParticipation.IsEnabled=available&&ParticipantReady(ModelParticipantCatalog.LocalParticipantId);
-            ApiParticipation.IsEnabled=available&&ParticipantReady(ModelParticipantCatalog.ApiParticipantId);
+            UpdateParticipantRows();
             UpdateParticipationStyle();
         }
         finally{updatingRecipients=false;}
@@ -205,107 +199,59 @@ public partial class MainWindow : Window
     void Participation_Click(object sender,RoutedEventArgs e)
     {
         if(updatingRecipients||powerBusy||gen!=null||VoiceConversation||cpuCalibrationUiBusy||server.IsCpuCalibrationActive){RefreshRecipients();return;}
-        string participantId=sender==ApiParticipation?ModelParticipantCatalog.ApiParticipantId:ModelParticipantCatalog.LocalParticipantId;
-        bool requested=sender==ApiParticipation?ApiParticipation.IsChecked==true:LocalParticipation.IsChecked==true;
+        if(sender is not ToggleButton toggle)return;
+        string participantId=toggle.Uid??ModelParticipantCatalog.LocalParticipantId;
+        if(!string.Equals(participantId,ModelParticipantCatalog.LocalParticipantId,StringComparison.OrdinalIgnoreCase))selectedApiParticipantId=participantId;
+        bool requested=toggle.IsChecked==true;
         if(requested&&!ParticipantReady(participantId)){RefreshRecipients();return;}
         SetParticipantActive(participantId,requested);
-        server.SelectTransport(ResolveModelExecutionPlan().Targets.FirstOrDefault()?.Source??
-            (cloudLoadedPath!=null?ModelSourceKind.OpenAiApi:ModelSourceKind.LocalGguf));
+        var target=ResolveModelExecutionPlan().Targets.FirstOrDefault();
+        if(target is not null)SelectModelTransport(target.Source==ModelSourceKind.OpenAiApi,target.ParticipantId);
+        else SelectModelTransport(participantId!=ModelParticipantCatalog.LocalParticipantId,participantId);
         RefreshRecipients();SetLoadedModel(loadedModelPath);RefreshSend();
-        var source=participantId==ModelParticipantCatalog.ApiParticipantId?ModelSourceKind.OpenAiApi:ModelSourceKind.LocalGguf;
-        var path=source==ModelSourceKind.OpenAiApi?cloudLoadedPath:localLoadedPath;
-        if(path!=null)SetModelActivityStatus(source,path,requested?ModelActivityPhase.Ready:ModelActivityPhase.NotParticipating);
+        var source=ModelParticipantCatalog.Find(appPreferences.Participants,participantId)?.SourceKind??ModelSourceKind.LocalGguf;
+        var path=source==ModelSourceKind.OpenAiApi?server.CloudModelReference(participantId):localLoadedPath;
+        if(path!=null)SetModelActivityStatus(source,path,requested?ModelActivityPhase.Ready:ModelActivityPhase.NotParticipating,participantId:participantId);
     }
-    void ConfigureModelSources(){RefreshRecipients();if(!string.IsNullOrWhiteSpace(appPreferences.OpenAiModelId)){OpenAiModelBox.Items.Add(appPreferences.OpenAiModelId);OpenAiModelBox.SelectedItem=appPreferences.OpenAiModelId;}ConfigureApiTokenSummary();UpdateModelSourceUi();ConfigureOpenAiButton();}
+    void ConfigureModelSources(){RefreshRecipients();ConfigureApiTokenSummary();UpdateModelSourceUi();}
     void ConfigureApiTokenSummary(){if(apiTokenSummary==null){apiTokenSummary=new TextBlock{Foreground=OrfenPalette.Get("TextBrush8E9DA4"),FontSize=UiTypography.Hint,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(8,0,0,0),MaxWidth=182,TextTrimming=TextTrimming.CharacterEllipsis,Visibility=Visibility.Collapsed};apiTokenSummary.SetBinding(FrameworkElement.ToolTipProperty,new System.Windows.Data.Binding("Text"){Source=apiTokenSummary});ComposerLeftPanel.Children.Add(apiTokenSummary);}UpdateApiTokenSummary();}
     void UpdateApiTokenSummary(){if(apiTokenSummary==null)return;var summary=currentChat==null?null:ChatStatisticsFormatter.FormatConversationSummary(currentChat.Measurements);apiTokenSummary.Visibility=string.IsNullOrWhiteSpace(summary)?Visibility.Collapsed:Visibility.Visible;apiTokenSummary.Text=summary??string.Empty;}
     string? MessageTokenSummary(Guid messageId)=>currentChat==null?null:ChatStatisticsFormatter.FormatMessage(currentChat.Measurements.LastOrDefault(x=>x.MessageId==messageId));
     string? MessageTokenDetails(Guid messageId)=>currentChat==null?null:ChatStatisticsFormatter.FormatMessageDetails(currentChat.Measurements.LastOrDefault(x=>x.MessageId==messageId));
     bool IsOpenAiSource()=>powerCloud??(ResolveModelExecutionPlan().Targets.FirstOrDefault()?.Source==ModelSourceKind.OpenAiApi);
-    void SelectModelTransport(bool cloud)
+    void SelectModelTransport(bool cloud,string? participantId=null)
     {
         powerCloud=cloud;
-        server.SelectTransport(cloud?ModelSourceKind.OpenAiApi:ModelSourceKind.LocalGguf);
-    }
-    void OpenAiModel_SelectionChanged(object sender,SelectionChangedEventArgs e)
-    {
-        if(cpuCalibrationUiBusy||server.IsCpuCalibrationActive)return;
-        if(updatingApiList)return;
-        if(cloudLoadedPath!=null&&!string.Equals(SelectedOpenAiModel(),cloudLoadedPath["openai:".Length..],StringComparison.OrdinalIgnoreCase))
+        if(cloud)
         {
-            OpenAiModelBox.Tag=AppText.Pick("Сначала отключите API","Disconnect API first");
-            updatingApiList=true;
-            try{OpenAiModelBox.SelectedItem=cloudLoadedPath["openai:".Length..];}
-            finally{updatingApiList=false;}
-            return;
+            if(!string.IsNullOrWhiteSpace(participantId))selectedApiParticipantId=participantId;
+            server.SelectParticipant(selectedApiParticipantId,ModelSourceKind.OpenAiApi);
         }
-        SaveOpenAiModelId();
+        else server.SelectParticipant(ModelParticipantCatalog.LocalParticipantId,ModelSourceKind.LocalGguf);
     }
-    string SelectedOpenAiModel()=>OpenAiModelBox.SelectedItem as string??string.Empty;
+    string SelectedOpenAiModel()=>OpenAiModelFor(selectedApiParticipantId);
     void SaveOpenAiModelId()
     {
         var model=SelectedOpenAiModel();
-        OpenAiModelBox.ToolTip=string.IsNullOrEmpty(model)?null:model;
-        if(!string.IsNullOrEmpty(model))appPreferences.OpenAiModelId=model;
+        appPreferences.SetOpenAiModelReference(selectedApiParticipantId,model);
         if(!suppressPreferenceSave)SavePreferences();
         RefreshInteractionParticipants();
-        ConfigureOpenAiButton();
-    }
-    void ConfigureOpenAiButton()
-    {
-        bool connected=cloudLoadedPath!=null;
-        ApiPowerButton.Content=connected?AppText.Pick("Отключить API","Disconnect API"):AppText.Pick("Подключить API","Connect API");
-        ApiPowerButton.ClearValue(BackgroundProperty);ApiPowerButton.ClearValue(ForegroundProperty);
-        ApiPowerButton.Style=(Style)FindResource(connected?"UnloadModelButtonStyle":"LoadModelButtonStyle");
-        bool available=true;
-        bool hasSelectedModel=!string.IsNullOrWhiteSpace(SelectedOpenAiModel());
-        ApiPowerButton.IsEnabled=available&&!powerBusy&&gen==null&&!VoiceConversation&&!cpuCalibrationUiBusy&&!server.IsCpuCalibrationActive&&(connected||hasSelectedModel);
-        OpenAiModelBox.IsEnabled=!powerBusy&&gen==null&&!VoiceConversation&&!cpuCalibrationUiBusy&&!server.IsCpuCalibrationActive;
-    }
-    bool updatingApiList,refreshingApiList;
-    async void OpenAiPicker_Opened(object? sender,EventArgs e)
-    {
-        if(refreshingApiList)return;
-        refreshingApiList=true;OpenAiModelBox.Tag=AppText.Pick("↻ Обновление…","↻ Refreshing…");
-        try
-        {
-            using var token=new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            var models=await server.ListOpenAiModelsAsync(token.Token);
-            if(models.Count==0)throw new InvalidOperationException();
-            var current=SelectedOpenAiModel();
-            updatingApiList=true;
-            try
-            {
-                OpenAiModelBox.Items.Clear();
-                foreach(var model in models.Distinct(StringComparer.OrdinalIgnoreCase))OpenAiModelBox.Items.Add(model);
-                if(!string.IsNullOrEmpty(current)&&!OpenAiModelBox.Items.Contains(current))OpenAiModelBox.Items.Insert(0,current);
-                OpenAiModelBox.SelectedItem=string.IsNullOrEmpty(current)?null:current;
-            }
-            finally{updatingApiList=false;}
-            OpenAiModelBox.Tag=null;
-        }
-        catch(Exception){OpenAiModelBox.Tag=AppText.Pick("Не удалось обновить список","Could not refresh model list");}
-        finally{refreshingApiList=false;ConfigureOpenAiButton();}
+        UpdateModelSourceUi();
     }
     void UpdateModelSourceUi()
     {
-        if(ApiPowerButton==null)return;
+        if(ModelSelectionPanel==null)return;
         LocalModelLabel.Text=AppText.Pick("Чат","Chat");
         bool available=!powerBusy&&gen==null&&!VoiceConversation&&!settingsVisible&&!cpuCalibrationUiBusy&&!server.IsCpuCalibrationActive;
         SetModelPowerState(localLoadedPath!=null,available&&(localLoadedPath!=null||selectedModelPath!=null));
         ModelSelectionPanel.IsEnabled=available;
         RefreshRecipients();
         LocalParticipation.IsEnabled=available&&ParticipantReady(ModelParticipantCatalog.LocalParticipantId);
-        ApiParticipation.IsEnabled=available&&ParticipantReady(ModelParticipantCatalog.ApiParticipantId);
         bool chatReady=ResolveModelExecutionPlan().IsReady;
         PromptBox.IsEnabled=!powerBusy&&!cpuCalibrationUiBusy&&!server.IsCpuCalibrationActive&&(chatReady||(gen!=null&&laboratorySupplements!=null));
         SetVoiceReady(chatReady&&!powerBusy&&!cpuCalibrationUiBusy&&!server.IsCpuCalibrationActive);
         UpdateModelSelectionPanel();
-        bool cloudConnected=cloudLoadedPath!=null&&string.Equals(cloudLoadedPath,"openai:"+SelectedOpenAiModel(),StringComparison.OrdinalIgnoreCase);
-        bool cloudParticipates=ApiParticipation.IsChecked==true;
-        OpenAiModelBox.Foreground=OrfenPalette.Get(cloudConnected?"ModelApiTextBrush":"ModelMutedTextBrush");
-        OpenAiModelBox.BorderBrush=OrfenPalette.Get(!cloudConnected?"TextBrush686868":cloudParticipates?"ModelApiBorderBrush":"ModelApiStandbyBorderBrush");
-        ConfigureOpenAiButton();UpdateModelOrderUi();RefreshSend();
+        UpdateModelOrderUi();RefreshSend();
     }
     void ChatList_RightClick(object sender,MouseButtonEventArgs e)
     {
@@ -463,12 +409,12 @@ public partial class MainWindow : Window
     {
         var path=selectedModelPath??localLoadedPath;
         ModelSelectionPanel.Uid=string.IsNullOrWhiteSpace(path)?AppText.Pick("Выбрать локальную модель","Select local model"):Path.GetFileNameWithoutExtension(path);
-        OpenAiModelBox.Uid=AppText.Pick("Выбрать удалённую модель","Select remote model");
         ModelSelectionPanel.ToolTip=path;
         bool localConnected=localLoadedPath!=null&&string.Equals(path,localLoadedPath,StringComparison.OrdinalIgnoreCase);
         bool localParticipates=LocalParticipation.IsChecked==true;
         ModelSelectionPanel.Foreground=OrfenPalette.Get(localConnected?"ModelLocalTextBrush":"ModelMutedTextBrush");
         ModelSelectionPanel.BorderBrush=OrfenPalette.Get(!localConnected?"TextBrush686868":localParticipates?"ModelLocalBorderBrush":"ModelLocalStandbyBorderBrush");
+        UpdateLocalPickerDisplayText();
         if(!ModelSelectionPanel.IsDropDownOpen)RebuildLocalPicker();
         UpdateContextStatus();
     }
@@ -482,10 +428,10 @@ public partial class MainWindow : Window
     void InitializeChats(){if(chatStore.Chats.Count==0)chatStore.Chats.Add(new());currentChat=chatStore.Chats.FirstOrDefault(x=>x.Id==chatStore.CurrentChatId)??chatStore.Chats[0];chatStore.CurrentChatId=currentChat.Id;RefreshChatList();RenderCurrentChat();ChatStorage.Save(chatStore);}
     void RefreshChatList(){loadingChats=true;ChatList.ItemsSource=null;ChatList.ItemsSource=chatStore.Chats;ChatList.SelectedItem=currentChat;loadingChats=false;}
 
-    void RenderCurrentChat(){EmbeddedLaboratory.SetCurrentChatTitle(currentChat.Title,currentChat.Id);var changedChat=BeginChatRender(currentChat.Id);var scrollOffset=ChatScrollOffset();ConversationBox.Document.Blocks.Clear();messageCards.Clear();cardForBody.Clear();bodyIds.Clear();foreach(var message in currentChat.Messages){if(message.role=="activity"){AddActivityMessage(message);continue;}var fromUser=message.role=="user";AddMessage(fromUser?AppText.UserSender:ChatAttribution.Label(message),message.content,fromUser?"#B7D987":"",fromUser,MessageTokenSummary(message.Id),message.Id,message.ModelKey);}UpdateCopyChatAvailability();UpdateApiTokenSummary();QueueChatScroll(changedChat?null:scrollOffset);}
+    void RenderCurrentChat(){EmbeddedLaboratory.SetCurrentChatTitle(currentChat.Title,currentChat.Id);var changedChat=BeginChatRender(currentChat.Id);var scrollOffset=ChatScrollOffset();ConversationBox.Document.Blocks.Clear();messageCards.Clear();cardForBody.Clear();bodyIds.Clear();foreach(var message in currentChat.Messages){if(message.role=="activity"){AddActivityMessage(message);continue;}var fromUser=message.role=="user";AddParticipantMessage(fromUser?AppText.UserSender:ChatAttribution.Label(message),message.content,fromUser?"#B7D987":"",fromUser,MessageTokenSummary(message.Id),message.Id,message.ModelKey,message.ParticipantId,message.ParticipantDisplayName);}UpdateCopyChatAvailability();UpdateApiTokenSummary();QueueChatScroll(changedChat?null:scrollOffset);}
     void UpdateCopyChatAvailability()=>CopyChatButton.IsEnabled=currentChat!=null&&currentChat.Messages.Count>0;
     void SaveChats(){var scrollOffset=!followChat?ChatScrollOffset():(double?)null;currentChat.UpdatedAt=DateTime.Now;chatStore.CurrentChatId=currentChat.Id;ChatStorage.Save(chatStore);if(modelText?.Tag is TextBlock tokenInfo&&currentChat.Messages.LastOrDefault(x=>x.role=="assistant") is { } latest){tokenInfo.Text=MessageTokenSummary(latest.Id)??string.Empty;tokenInfo.ToolTip=MessageTokenDetails(latest.Id);}UpdateApiTokenSummary();if(scrollOffset.HasValue)QueueChatScroll(scrollOffset);}
-    void SetChatControls(bool enabled){if(!enabled){LoadButton.IsEnabled=ApiPowerButton.IsEnabled=false;LocalParticipation.IsEnabled=ApiParticipation.IsEnabled=ModelSelectionPanel.IsEnabled=OpenAiModelBox.IsEnabled=false;}else UpdateModelSourceUi();HistoryCheck.IsEnabled=enabled&&!cpuCalibrationUiBusy;ChatList.IsEnabled=enabled&&!cpuCalibrationUiBusy;EmbeddedLaboratory.SetBusy(!enabled||cpuCalibrationUiBusy,laboratorySupplements!=null);CompactMode.IsEnabled=Access.IsEnabled=Folder.IsEnabled=enabled&&!cpuCalibrationUiBusy;ChatList.IsHitTestVisible=enabled&&!cpuCalibrationUiBusy;NewChatButton.IsEnabled=enabled&&!cpuCalibrationUiBusy;ModelSettingsButton.IsEnabled=enabled&&!powerBusy&&!cpuCalibrationUiBusy&&!server.IsCpuCalibrationActive;UpdateVoiceControls();}
+    void SetChatControls(bool enabled){if(!enabled){LoadButton.IsEnabled=false;LocalParticipation.IsEnabled=ModelSelectionPanel.IsEnabled=false;foreach(var row in apiParticipantRows.Values){row.Power.IsEnabled=row.Participation.IsEnabled=row.Model.IsEnabled=row.Remove.IsEnabled=row.Up.IsEnabled=row.Down.IsEnabled=false;}AddApiParticipantButton.IsEnabled=false;}else UpdateModelSourceUi();HistoryCheck.IsEnabled=enabled&&!cpuCalibrationUiBusy;ChatList.IsEnabled=enabled&&!cpuCalibrationUiBusy;EmbeddedLaboratory.SetBusy(!enabled||cpuCalibrationUiBusy,laboratorySupplements!=null);CompactMode.IsEnabled=Access.IsEnabled=Folder.IsEnabled=enabled&&!cpuCalibrationUiBusy;ChatList.IsHitTestVisible=enabled&&!cpuCalibrationUiBusy;NewChatButton.IsEnabled=enabled&&!cpuCalibrationUiBusy;ModelSettingsButton.IsEnabled=enabled&&!powerBusy&&!cpuCalibrationUiBusy&&!server.IsCpuCalibrationActive;UpdateVoiceControls();}
     void UpdateGenerationExclusiveControls(){var generating=gen!=null;EmbeddedLaboratory.SetCleanModeState(interactionPolicy.CleanMode,generating||VoiceConversation);EmbeddedLaboratory.SetBusy(generating||VoiceConversation,laboratorySupplements!=null&&generating);UpdateModelSourceUi();UpdateVoiceControls();}
     void CopyConversation_Click(object s,RoutedEventArgs e){CopyToClipboard(ChatMessageActions.FormatConversation(currentChat,gen!=null?modelText?.Text:null,modelText?.AuthorLabel));}
     void CopyToClipboard(string text){if(string.IsNullOrWhiteSpace(text))return;try{System.Windows.Clipboard.SetText(text);}catch(Exception ex){OrfenDialog.Show(this,AppText.Pick("Ошибка","Error"),AppText.Pick("Не удалось скопировать текст","Failed to copy text"),ex.Message,OrfenDialogKind.Error);}}
@@ -569,30 +515,7 @@ public partial class MainWindow : Window
         return new(maximum,context,generation,source,HistoryCheck.IsChecked==true,history,
             chatStore.SystemInstructions,currentChat.Instructions);
 }
-    void ModelPower_Click(object s,RoutedEventArgs e){if(powerBusy||gen!=null||VoiceConversation||cpuCalibrationUiBusy||server.IsCpuCalibrationActive)return;SelectModelTransport(s==ApiPowerButton);SetPowerBusy(true);if(IsOpenAiSource()){if(loadedModelPath==null)LoadOpenAi_Click();else Unload_Click(s,e);return;}if(loadedModelPath==null)Load_Click(s,e);else Unload_Click(s,e);}
-    async void LoadOpenAi_Click()
-    {
-        var model=SelectedOpenAiModel();var path="openai:"+model;
-        try
-        {
-            SetModelPowerState(false,false);ApiPowerButton.Content=AppText.Pick("Подключение…","Connecting…");
-            SetModelActivityStatus(ModelSourceKind.OpenAiApi,path,ModelActivityPhase.Connecting);
-            await server.ConnectCloudAsync(model,appPreferences.OpenAiReasoningEfforts?.GetValueOrDefault(model));
-            server.SetCloudMaxTokens(appPreferences.OpenAiMaxTokens?.GetValueOrDefault(model)??0);
-            cloudLoadedPath=path;SetParticipantActive(ModelParticipantCatalog.ApiParticipantId,true);
-            SetLoadedModel(path);SetModelPowerState(true);ConfigureOpenAiButton();
-            SetEngineStatus(AppText.Pick("OpenAI API готов","OpenAI API ready"));
-            SetModelActivityStatus(ModelSourceKind.OpenAiApi,path,ModelActivityPhase.Ready);
-        }
-        catch(Exception x)
-        {
-            cloudLoadedPath=null;SetParticipantActive(ModelParticipantCatalog.ApiParticipantId,false);
-            SetLoadedModel(null);ConfigureOpenAiButton();SetEngineStatus(AppText.Pick("Ошибка OpenAI API","OpenAI API error"));
-            SetModelActivityStatus(ModelSourceKind.OpenAiApi,path,ModelActivityPhase.Error);
-            OrfenDialog.Show(this,"OpenAI API",AppText.Pick("Не удалось подключить модель","Could not connect the model"),x.Message,OrfenDialogKind.Error);
-        }
-        finally{SetPowerBusy(false);}
-    }
+    void ModelPower_Click(object s,RoutedEventArgs e){if(powerBusy||gen!=null||VoiceConversation||cpuCalibrationUiBusy||server.IsCpuCalibrationActive)return;powerParticipantId=ModelParticipantCatalog.LocalParticipantId;SelectModelTransport(false);SetPowerBusy(true);if(localLoadedPath==null)Load_Click(s,e);else Unload_Click(s,e);}
     async void Load_Click(object s,RoutedEventArgs e)
     {
         try
@@ -606,7 +529,7 @@ public partial class MainWindow : Window
             string executable=Environment.ProcessPath??System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName??"unknown";
             string profileRoot=OrfenData.ProfileRoot;
             AppDiagnostics.Log($"GGUF context preparation: executable={executable}, edition={OrfenData.Edition}, profile_root={profileRoot}");
-            SetModelActivityStatus(ModelSourceKind.LocalGguf,model,ModelActivityPhase.PreparingContext);
+            SetModelActivityStatus(ModelSourceKind.LocalGguf,model,ModelActivityPhase.PreparingContext,participantId:ModelParticipantCatalog.LocalParticipantId);
             SetEngineStatus(profile.AutomaticContext?AppText.Pick("Расчёт безопасного контекста…","Calculating safe context…"):AppText.Pick("Проверка памяти…","Checking memory…"));
             var plan=await ContextPlanner.CreateAsync(model,profile,AppContext.BaseDirectory);
             if(plan.AutomaticContext&&!plan.FitsBudget)
@@ -638,42 +561,42 @@ public partial class MainWindow : Window
             var runtimeProfile=profile.Copy();runtimeProfile.ContextSize=plan.ContextSize;
             contextPlans[Path.GetFullPath(model)]=plan;
             AppDiagnostics.Log($"GGUF context plan: executable={executable}, edition={OrfenData.Edition}, profile_root={profileRoot}, model={Path.GetFileName(model)}, mode={(plan.AutomaticContext?"automatic":"manual")}, selection={plan.Selection}, selected_context={plan.ContextSize}, configured_context={profile.ContextSize}, kv_k={plan.KvCacheTypeK}, kv_v={plan.KvCacheTypeV}, flash_attention={plan.FlashAttentionMode}, kv_estimate={(plan.ConservativeKvEstimate?"conservative_f16_f16":"requested_format")}, over_budget={plan.ExceedsBudget}, budget_override_confirmed={plan.BudgetOverrideConfirmed}, model_maximum={plan.ModelMaximum}, file_bytes={plan.FileBytes}, shards={plan.ShardCount}, estimator={plan.ModelMiB}+{plan.ContextMiB}+{plan.ComputeMiB} MiB, peak_weight_mib={plan.PeakWeightMiB}, lazy_weight_allowance_mib={plan.LazyWeightReserveMiB}, estimated_margin_mib={plan.EstimatedMarginMiB}, required_mib={plan.RequiredMiB}, budget_mib={plan.BudgetMiB}, available_mib={plan.AvailableMiB}, policy_max_gib={plan.Policy.MaximumGiB}, policy_reserve_gib={plan.Policy.ReserveGiB}, policy_safety_percent={plan.Policy.SafetyPercent}, policy_additional_gib={plan.Policy.AdditionalGiB}");
-            SetModelActivityStatus(ModelSourceKind.LocalGguf,model,ModelActivityPhase.Loading);
+            SetModelActivityStatus(ModelSourceKind.LocalGguf,model,ModelActivityPhase.Loading,participantId:ModelParticipantCatalog.LocalParticipantId);
             await server.ConnectLocalAsync(model,runtimeProfile);
             selectedModelPath=model;localLoadedPath=model;SetParticipantActive(ModelParticipantCatalog.LocalParticipantId,true);
             RememberLocalModel(model);UpdateModelSelectionPanel();SetLoadedModel(model);
             ModelSelectionPanel.ToolTip=model+"\n"+plan.Describe();
 
 
-            SendButton.IsEnabled=true;SetVoiceReady(true);SetModelPowerState(true);appPreferences.LastModelPath=model;SavePreferences();SetModelActivityStatus(ModelSourceKind.LocalGguf,model,ModelActivityPhase.Ready);
+            SendButton.IsEnabled=true;SetVoiceReady(true);SetModelPowerState(true);appPreferences.LastModelPath=model;SavePreferences();SetModelActivityStatus(ModelSourceKind.LocalGguf,model,ModelActivityPhase.Ready,participantId:ModelParticipantCatalog.LocalParticipantId);
         }
         catch(Exception x)
         {
             SetVoiceReady(false);localLoadedPath=null;SetParticipantActive(ModelParticipantCatalog.LocalParticipantId,false);SetLoadedModel(null);SetModelPowerState(false);
-            SetEngineStatus(AppText.Pick("Ошибка загрузки","Load error"));SetModelActivityStatus(ModelSourceKind.LocalGguf,selectedModelPath??string.Empty,ModelActivityPhase.Error);AppDiagnostics.Log($"model load/context planning failed: {x}");
+            SetEngineStatus(AppText.Pick("Ошибка загрузки","Load error"));SetModelActivityStatus(ModelSourceKind.LocalGguf,selectedModelPath??string.Empty,ModelActivityPhase.Error,participantId:ModelParticipantCatalog.LocalParticipantId);AppDiagnostics.Log($"model load/context planning failed: {x}");
             OrfenDialog.Show(this,AppText.Pick("Загрузка модели","Model loading"),AppText.Pick("Не удалось загрузить модель","Failed to load model"),x.Message,OrfenDialogKind.Error);
         }
         finally{SetPowerBusy(false);}
     }
     async void Unload_Click(object s,RoutedEventArgs e)
     {
-        var source=IsOpenAiSource()?ModelSourceKind.OpenAiApi:ModelSourceKind.LocalGguf;
-        var path=source==ModelSourceKind.OpenAiApi?cloudLoadedPath??string.Empty:localLoadedPath??string.Empty;
-        SetParticipantActive(source==ModelSourceKind.OpenAiApi?ModelParticipantCatalog.ApiParticipantId:ModelParticipantCatalog.LocalParticipantId,false);
+        var source=ModelSourceKind.LocalGguf;
+        var path=localLoadedPath??string.Empty;
+        SetParticipantActive(ModelParticipantCatalog.LocalParticipantId,false);
         try
         {
             SetModelPowerState(true,false);
-            SetModelActivityStatus(source,path,source==ModelSourceKind.OpenAiApi?ModelActivityPhase.Disconnecting:ModelActivityPhase.Unloading);
+            SetModelActivityStatus(source,path,source==ModelSourceKind.OpenAiApi?ModelActivityPhase.Disconnecting:ModelActivityPhase.Unloading,participantId:ModelParticipantCatalog.LocalParticipantId);
             ActivePowerButton.Content=AppText.Pick("Выгрузка…","Unloading…");await StopVoiceConversationAsync();
-            if(source==ModelSourceKind.OpenAiApi)await server.DisconnectCloudAsync();else await server.DisconnectLocalAsync();
-            if(source==ModelSourceKind.OpenAiApi)cloudLoadedPath=null;else localLoadedPath=null;
+            await server.DisconnectLocalAsync();
+            localLoadedPath=null;
             SetLoadedModel(null);SendButton.IsEnabled=false;SetVoiceReady(false);SetModelPowerState(false);SetEngineStatus(AppText.EngineNotLoaded);
         }
         catch(Exception x)
         {
-            bool ready=source==ModelSourceKind.OpenAiApi?server.IsCloudReady:server.IsLocalReady;
-            if(source==ModelSourceKind.OpenAiApi)cloudLoadedPath=ready?path:null;else localLoadedPath=ready?path:null;
-            SetLoadedModel(null);SetModelActivityStatus(source,path,ModelActivityPhase.Error);
+            bool ready=server.IsLocalReady;
+            localLoadedPath=ready?path:null;
+            SetLoadedModel(null);SetModelActivityStatus(source,path,ModelActivityPhase.Error,participantId:ModelParticipantCatalog.LocalParticipantId);
             AppDiagnostics.Log($"model disconnect failed; runtime_ready={ready}, source={source}: {x}");
             OrfenDialog.Show(this,AppText.Pick("Отключение модели","Model disconnect"),AppText.Pick("Не удалось подтвердить отключение","Could not confirm disconnection"),
                 AppText.Pick("Проверьте состояние модели. Участие отключено до повторной проверки.","Check the model state. Participation remains off until readiness is confirmed."),OrfenDialogKind.Error);
@@ -688,19 +611,26 @@ public partial class MainWindow : Window
         {
             if(!ResolveModelExecutionPlan().IsReady)return;
             if(laboratorySupplements==null||laboratoryChat!=currentChat)return;
-            PromptBox.Clear();var supplementMessage=new ChatMessage("user",text);laboratorySupplements.Add(supplementMessage);currentChat.Messages.Add(supplementMessage);SaveChats();RefreshChatList();UpdateCopyChatAvailability();AddMessage(AppText.UserSender,text,"#7899B7",true);SetActivityStatus(AppText.Pick("Дополнение принято","Note added"));return;
+            PromptBox.Clear();var supplementMessage=new ChatMessage("user",text);laboratorySupplements.Add(supplementMessage);
+            try{new TaskMemorySession(laboratory.ArchiveRoot??Path.Combine(OrfenData.ProfileRoot,"Laboratory","ModularAgent"),currentChat.Id,new ReflectivePlan{Modules=new MemoryModuleOptions()}).AppendUserRefinement(supplementMessage);}
+            catch(Exception error){LaboratoryDiagnostics.Log($"protected task refinement save failed: {error}");}
+            currentChat.Messages.Add(supplementMessage);SaveChats();RefreshChatList();UpdateCopyChatAvailability();AddMessage(AppText.UserSender,text,"#7899B7",true);SetActivityStatus(AppText.Pick("Дополнение принято","Note added"));return;
         }
-        var plan=ResolveModelExecutionPlan();
-        if(!plan.IsReady){AppDiagnostics.Log($"model participant plan is not executable: {plan.Error}");SetActivityStatus(AppText.Pick("Нет активных готовых моделей","No ready active models"));return;}
-        StopVoicePlayback();var activeChat=currentChat;var laboratoryRequest=interactionPolicy.UseAgent(laboratory.Enabled);var plannedTargets=plan.Targets;
-        var modelPathForResponse=plannedTargets[0].Path;if(existingPrompt==null)PromptBox.Clear();generationCancellationReason=null;gen=new();var activityRun=Guid.NewGuid();activeActivityRun=activityRun;laboratorySupplements=laboratoryRequest?new LaboratorySupplementQueue():null;laboratoryChat=laboratoryRequest?activeChat:null;UpdateGenerationExclusiveControls();SendButton.IsEnabled=laboratoryRequest;SendButton.Content=laboratoryRequest?AppText.Pick("Дополнить задание","Add note"):AppText.Pick("Отправить","Send");PromptBox.IsEnabled=true;UpdateStop();SetChatControls(false);RefreshSend();
+        var laboratoryRequest=interactionPolicy.UseAgent(laboratory.Enabled);
+        var plan=ResolveModelExecutionPlanForChat(allowMultipleOpenAiParticipants:true);
+        if(!plan.IsReady){AppDiagnostics.Log($"model participant plan is not executable: {plan.Error}; participant_issues={string.Join(";",plan.Issues?.Select(x=>$"{x.ParticipantId}:{x.Code}")??[])}");SetActivityStatus(AppText.Pick("Нет активных готовых моделей","No ready active models"));return;}
+        StopVoicePlayback();var activeChat=currentChat;var plannedTargets=plan.Targets;
+        var participantIdentities=appPreferences.ResolveParticipantIdentities(plannedTargets);
+        string? ParticipantDisplayName(string? id)=>id==null?null:participantIdentities.FirstOrDefault(x=>string.Equals(x.ParticipantId,id,StringComparison.OrdinalIgnoreCase))?.DisplayName;
+        var modelPathForResponse=plannedTargets[0].Path;string? participantIdForResponse=plannedTargets[0].ParticipantId;bool developmentCompleted=false;Guid? developmentTaskGroupId=null;Guid? developmentCompletionMessageId=null;
+        if(existingPrompt==null)PromptBox.Clear();generationCancellationReason=null;gen=new();var activityRun=Guid.NewGuid();activeActivityRun=activityRun;laboratorySupplements=laboratoryRequest?new LaboratorySupplementQueue():null;laboratoryChat=laboratoryRequest?activeChat:null;UpdateGenerationExclusiveControls();SendButton.IsEnabled=laboratoryRequest;SendButton.Content=laboratoryRequest?AppText.Pick("Дополнить задание","Add note"):AppText.Pick("Отправить","Send");PromptBox.IsEnabled=true;UpdateStop();SetChatControls(false);RefreshSend();
         var userMessage=existingPrompt??new ChatMessage("user",text);if(existingPrompt==null)activeChat.Messages.Add(userMessage);if(activeChat.Messages.Count(x=>x.role=="user")==1&&AppText.IsDefaultChatTitle(activeChat.Title))activeChat.Title=text.Length<=36?text:text[..36]+"…";SaveChats();RefreshChatList();UpdateCopyChatAvailability();
         var answer=new StringBuilder();
         ChatResult? chatResult=null;
         var firstIdentity=ModelIdentity.FromPath(modelPathForResponse!);
         laboratoryIterationModelKey=laboratoryRequest?firstIdentity.Key:null;
         laboratoryIterationModelName=laboratoryRequest?firstIdentity.Name:null;
-        if(existingPrompt==null)AddMessage(AppText.UserSender,text,"#7899B7",true,messageId:userMessage.Id);modelText=laboratoryRequest?null:AddMessage($"{AppText.ModelSender} · {firstIdentity.Name}","","#C5A2D8",false,modelKey:firstIdentity.Key);
+        if(existingPrompt==null)AddMessage(AppText.UserSender,text,"#7899B7",true,messageId:userMessage.Id);modelText=laboratoryRequest?null:AddParticipantMessage($"{AppText.ModelSender} · {firstIdentity.Name}","","#C5A2D8",false,null,null,firstIdentity.Key,plannedTargets[0].ParticipantId,ParticipantDisplayName(plannedTargets[0].ParticipantId));
         var displayQueue=new ConcurrentQueue<string>();var displayed=new StringBuilder();
         var displayTimer=new DispatcherTimer(DispatcherPriority.Background,Dispatcher){Interval=TimeSpan.FromMilliseconds(75)};
         bool displayPending=false,updatingDisplay=false;
@@ -726,55 +656,97 @@ public partial class MainWindow : Window
         displayTimer.Tick+=(_,_)=>FlushDisplay();displayTimer.Start();
         bool requestFailed=false;
         string? failureMessage=null;
+        string? failedSource=null,failedPath=null;
         try
         {
             var instructions=interactionPolicy.UserInstructions(chatStore.SystemInstructions,activeChat.Instructions);
             var history=interactionPolicy.ChatHistory(activeChat.Messages);
-            bool hybridChat=plannedTargets.Count>1&&!laboratoryRequest;
-            string? Participants(bool cloud)=>hybridChat?ChatAttribution.HybridInstructions(
-                ModelIdentity.FromPath((cloud?cloudLoadedPath:localLoadedPath)!).Name,
-                ModelIdentity.FromPath((cloud?localLoadedPath:cloudLoadedPath)!).Name,appPreferences.InstructionTemplates):null;
-            ChatMessage[] Recipient(IEnumerable<ChatMessage> items,string key)=>hybridChat
-                ?ChatAttribution.ForHybridRecipient(items,key):ChatAttribution.ForRecipient(items,key);
+            string? ParticipantInstructions(string participantId)
+            {
+                int position=participantIdentities.ToList().FindIndex(x=>string.Equals(x.ParticipantId,participantId,StringComparison.OrdinalIgnoreCase));
+                if(position<0)throw new InvalidOperationException("The active participant identity is missing from the execution plan.");
+                string identity=ModelParticipantPromptContext.Create(participantIdentities,position).ToIdentityPromptText();
+                return !laboratoryRequest&&participantIdentities.Count>1
+                    ?ModelParticipantPromptContext.AddExplicitHybridInstruction(identity,appPreferences.InstructionTemplates)
+                    :identity;
+            }
+            ChatMessage[] Recipient(IEnumerable<ChatMessage> items,ModelExecutionTarget target)
+            {
+                var identity=participantIdentities.First(x=>string.Equals(x.ParticipantId,target.ParticipantId,StringComparison.OrdinalIgnoreCase));
+                return ChatAttribution.ForParticipantRecipient(items,identity,participantIdentities);
+            }
             SetModelActivityStatus(plannedTargets[0].Source,plannedTargets[0].Path,ModelActivityPhase.PreparingContext,
-                plannedTargets.Count>1?plannedTargets[1].Source:null,plannedTargets.Count>1?plannedTargets[1].Path:null);
-            if(!laboratoryRequest)server.SelectTransport(plannedTargets[0].Source);
-            var messages=laboratoryRequest?InstructionComposer.FullDevelopmentHistory(history,HistoryCheck.IsChecked==true,instructions.Common,instructions.Chat):
-                await server.BuildContextAsync(Recipient(history,firstIdentity.Key),HistoryCheck.IsChecked==true,instructions.Common,instructions.Chat,gen.Token,
-                    Participants(plannedTargets[0].Source==ModelSourceKind.OpenAiApi),activeChat.Id,plannedTargets[0].ParticipantId);
+                plannedTargets.Count>1?plannedTargets[1].Source:null,plannedTargets.Count>1?plannedTargets[1].Path:null,
+                plannedTargets[0].ParticipantId,plannedTargets.Count>1?plannedTargets[1].ParticipantId:null,
+                ParticipantDisplayName(plannedTargets[0].ParticipantId),plannedTargets.Count>1?ParticipantDisplayName(plannedTargets[1].ParticipantId):null);
+            IReadOnlyList<ChatMessage> messages=laboratoryRequest
+                ?InstructionComposer.FullDevelopmentHistory(history,HistoryCheck.IsChecked==true,instructions.Common,instructions.Chat)
+                :Array.Empty<ChatMessage>();
             if(laboratoryRequest)
             {
-                EmbeddedLaboratory.BeginTask(text,userMessage.Id);SetActivityStatus(laboratory.ThinkingStatus);
+                var taskSession=new TaskMemorySession(laboratory.ArchiveRoot??Path.Combine(OrfenData.ProfileRoot,"Laboratory","ModularAgent"),activeChat.Id,
+                    new ReflectivePlan{Modules=new MemoryModuleOptions(),InstructionTemplates=laboratory.InstructionTemplates});
+                developmentTaskGroupId=taskSession.EnsureDevelopmentTask(userMessage.Id,activeChat.Messages.ToArray(),userMessage);
+            }
+            if(laboratoryRequest)
+            {
+                EmbeddedLaboratory.BeginTask(text,developmentTaskGroupId??userMessage.Id);SetActivityStatus(laboratory.ThinkingStatus);
                 Guid link=userMessage.Id;
+                var developmentFailures=new List<ModelParticipantFailure>();
                 await ModelParticipantRunner.RunAsync(plannedTargets,async (target,queued,turn,token)=>
                 {
                     token.ThrowIfCancellationRequested();
-                    server.SelectTransport(target.Source);modelPathForResponse=target.Path;
-                    SetModelActivityStatus(target.Source,target.Path,ModelActivityPhase.PreparingContext,queued?.Source,queued?.Path);
-                    var identity=ModelIdentity.FromPath(target.Path);laboratory.CurrentModelName=identity.Name;EmbeddedLaboratory.ModelTitle=identity.Name;
+                    server.SelectParticipant(target.ParticipantId,target.Source);modelPathForResponse=target.Path;participantIdForResponse=target.ParticipantId;
+                    SetModelActivityStatus(target.Source,target.Path,ModelActivityPhase.PreparingContext,queued?.Source,queued?.Path,target.ParticipantId,queued?.ParticipantId,ParticipantDisplayName(target.ParticipantId),ParticipantDisplayName(queued?.ParticipantId));
+                    var identity=ModelIdentity.FromPath(target.Path);laboratory.CurrentModelName=identity.Name;
+                    EmbeddedLaboratory.ModelTitle=ChatAttribution.ParticipantDisplayLabel(ParticipantDisplayName(target.ParticipantId),identity.Name)??identity.Name;
                     laboratoryIterationModelKey=identity.Key;laboratoryIterationModelName=identity.Name;
                     IReadOnlyList<ChatMessage>? source=HistoryCheck.IsChecked==true?activeChat.Messages:null;
                     if(turn==0&&source==null)
-                        source=laboratory.PreviousExecutorHistory(activeChat.Messages,activeChat.Id,identity.Key);
+                        source=laboratory.PreviousExecutorHistory(activeChat.Messages,activeChat.Id,identity.Key,target.ParticipantId);
                     if(turn>0)
                     {
                         modelText=null;displayTarget=null;displayed.Clear();displayPending=false;
                         source??=activeChat.Messages.SkipWhile(m=>m.Id!=userMessage.Id).ToArray();
                         messages=InstructionComposer.FullDevelopmentHistory(source,true,instructions.Common,instructions.Chat);
                     }
-                    var participantContext=ModelParticipantPromptContext.Create(plannedTargets,turn);
-                    var response=await laboratory.RunWithParticipantContextAsync(messages,token,laboratorySupplements,source,activeChat.Id,link,handoff:turn>0,activityStatus:phase=>Dispatcher.BeginInvoke(()=>{if(activeActivityRun==activityRun&&gen!=null)SetModelActivityStatus(target.Source,target.Path,phase,queued?.Source,queued?.Path);},DispatcherPriority.Background),taskGroupId:userMessage.Id,participantId:target.ParticipantId,modelSource:target.Source,participantContext:participantContext,includeChatHistory:HistoryCheck.IsChecked==true);
+                    var participantContext=ModelParticipantPromptContext.Create(participantIdentities,turn,developmentFailures);
+                    string response;
+                    try
+                    {
+                        response=await laboratory.RunWithParticipantContextAsync(messages,token,laboratorySupplements,source,activeChat.Id,link,handoff:turn>0,activityStatus:phase=>Dispatcher.BeginInvoke(()=>{if(activeActivityRun==activityRun&&gen!=null)SetModelActivityStatus(target.Source,target.Path,phase,queued?.Source,queued?.Path,target.ParticipantId,queued?.ParticipantId,ParticipantDisplayName(target.ParticipantId),ParticipantDisplayName(queued?.ParticipantId));},DispatcherPriority.Background),taskGroupId:developmentTaskGroupId??userMessage.Id,participantId:target.ParticipantId,modelSource:target.Source,participantContext:participantContext,includeChatHistory:HistoryCheck.IsChecked==true);
+                    }
+                    catch(Exception error) when(error is not OperationCanceledException&&laboratory.LastRunCanContinueAfterFailure)
+                    {
+                        requestFailed=true;failureMessage=error.Message;failedSource=target.Source;failedPath=target.Path;
+                        developmentFailures.Add(new(target.ParticipantId,identity.Name,target.Source,error.GetType().Name));
+                        string noticeText=AppText.Pick(
+                            $"[Orfen: участник {identity.Name} завершился с ошибкой. Неполная группа вызовов инструментов не передана; проверьте текущее состояние задачи и продолжите работу.] ",
+                            $"[Orfen: participant {identity.Name} stopped with an error. No incomplete tool-call group was handed off; inspect the current task state before continuing.] ");
+                        var notice=new ChatMessage("assistant",noticeText){ModelName="Orfen"};
+                        activeChat.Messages.Add(notice);link=notice.Id;
+                        modelText=AddParticipantMessage("Orfen",noticeText,"#E08A80",false,null,notice.Id,null,null);
+                        BindMessageCard(modelText,notice.Id);displayTarget=modelText;displayed.Clear();displayPending=false;SaveChats();
+                        SetModelActivityStatus(target.Source,target.Path,ModelActivityPhase.Error,participantId:target.ParticipantId,participantDisplayName:ParticipantDisplayName(target.ParticipantId));
+                        if(queued!=null)return true;
+                        return false;
+                    }
                     if(queued!=null&&laboratory.LastRunCanHandoff)
                     {
-                        var first=new ChatMessage("assistant",response){ModelKey=identity.Key,ModelName=identity.Name};
+                        var displayName=ParticipantDisplayName(target.ParticipantId);
+                        var first=new ChatMessage("assistant",response){ModelKey=identity.Key,ModelName=identity.Name,ParticipantId=target.ParticipantId,ParticipantDisplayName=displayName};
+                        if(developmentTaskGroupId.HasValue)
+                            new TaskMemorySession(laboratory.ArchiveRoot??Path.Combine(OrfenData.ProfileRoot,"Laboratory","ModularAgent"),activeChat.Id,
+                                new ReflectivePlan{Modules=new MemoryModuleOptions(),InstructionTemplates=laboratory.InstructionTemplates}).AppendParticipantMessage(first,turn+1);
                         activeChat.Messages.Add(first);link=first.Id;
                         if(laboratory.LastUsage is {ModelResponses:>0} usage)
-                            activeChat.Measurements.Add(new ModelResponseMeasurement{MessageId=first.Id,ModelKey=identity.Key,ModelName=identity.Name,ModelSize=identity.Size,Quantization=identity.Quantization,MetricsVersion=2,InputTokens=usage.InputTokens,OutputTokens=usage.OutputTokens,CachedTokens=laboratory.LastMetrics?.CachedSum,CacheWriteTokens=laboratory.LastMetrics?.CacheWriteSum,ReasoningTokens=laboratory.LastMetrics?.ReasoningSum,ContextTokens=laboratory.LastMetrics?.LastInput,PeakContextTokens=laboratory.LastMetrics?.PeakInput,ContextWindow=server.ContextSize,TaskSeconds=laboratory.LastMetrics?.DurationMs/1000});
-                        AddMessage(ChatAttribution.Label(first),response,"#C5A2D8",false,modelKey:identity.Key);
+                            activeChat.Measurements.Add(new ModelResponseMeasurement{MessageId=first.Id,ParticipantId=target.ParticipantId,ModelKey=identity.Key,ModelName=identity.Name,ParticipantDisplayName=displayName,ModelSize=identity.Size,Quantization=identity.Quantization,MetricsVersion=2,InputTokens=usage.InputTokens,OutputTokens=usage.OutputTokens,CachedTokens=laboratory.LastMetrics?.CachedSum,CacheWriteTokens=laboratory.LastMetrics?.CacheWriteSum,ReasoningTokens=laboratory.LastMetrics?.ReasoningSum,ContextTokens=laboratory.LastMetrics?.LastInput,PeakContextTokens=laboratory.LastMetrics?.PeakInput,ContextWindow=server.ContextSize,TaskSeconds=laboratory.LastMetrics?.DurationMs/1000});
+                        AddParticipantMessage(ChatAttribution.Label(first),response,"#C5A2D8",false,null,first.Id,identity.Key,target.ParticipantId,displayName);
                         SaveChats();return true;
                     }
-                    answer.Append(response);modelText??=AddMessage($"{AppText.ModelSender} · {identity.Name}","","#C5A2D8",false,modelKey:identity.Key);
+                    answer.Append(response);modelText??=AddParticipantMessage($"{AppText.ModelSender} · {identity.Name}","","#C5A2D8",false,null,null,identity.Key,target.ParticipantId,ParticipantDisplayName(target.ParticipantId));
                     displayTarget=modelText;displayQueue.Enqueue(response);
+                    if(queued==null&&laboratory.LastRunCanHandoff)developmentCompleted=true;
                     return false;
                 },gen.Token);
             }
@@ -784,17 +756,17 @@ public partial class MainWindow : Window
                 {
                     token.ThrowIfCancellationRequested();
                     modelPathForResponse=target.Path;var identity=ModelIdentity.FromPath(target.Path);
-                    SetModelActivityStatus(target.Source,target.Path,ModelActivityPhase.PreparingContext,queued?.Source,queued?.Path);
-                    server.SelectTransport(target.Source);
+                    SetModelActivityStatus(target.Source,target.Path,ModelActivityPhase.PreparingContext,queued?.Source,queued?.Path,target.ParticipantId,queued?.ParticipantId,ParticipantDisplayName(target.ParticipantId),ParticipantDisplayName(queued?.ParticipantId));
+                    server.SelectParticipant(target.ParticipantId,target.Source);
                     if(turn>0)
                     {
                         if(modelText!=null && appPreferences.ResponseProcessing.RemoveMarkdown) FinishChatBody(modelText,displayed.ToString());
-                        modelText=AddMessage($"{AppText.ModelSender} · {identity.Name}","","#C5A2D8",false,modelKey:identity.Key);
+                        modelText=AddParticipantMessage($"{AppText.ModelSender} · {identity.Name}","","#C5A2D8",false,null,null,identity.Key,target.ParticipantId);
                         displayTarget=modelText;displayed.Clear();displayPending=false;
-                        var nextHistory=interactionPolicy.ChatHistory(activeChat.Messages);
-                        messages=await server.BuildContextAsync(Recipient(nextHistory,identity.Key),HistoryCheck.IsChecked==true,instructions.Common,instructions.Chat,token,
-                            Participants(target.Source==ModelSourceKind.OpenAiApi),activeChat.Id,target.ParticipantId);
                     }
+                    var targetHistory=interactionPolicy.ChatHistory(activeChat.Messages);
+                    messages=await server.BuildContextAsync(Recipient(targetHistory,target),HistoryCheck.IsChecked==true,instructions.Common,instructions.Chat,token,
+                        ParticipantInstructions(target.ParticipantId),activeChat.Id,target.ParticipantId);
                     bool? turnThinking=server.SupportsThinking?modelProfiles.Get(target.Path).ThinkingEnabled:null;
                     using var chatMonitor=new TaskMonitor(activeChat.Id,Guid.NewGuid(),identity.Name,server.ContextSize,ContextInspector.Enabled,server.ResourceSample,
                         taskGroupId:userMessage.Id,participantId:target.ParticipantId,modelSource:target.Source,modelKey:identity.Key);
@@ -803,9 +775,9 @@ public partial class MainWindow : Window
                     chatResult=null;
                     try
                     {
-                        SetModelActivityStatus(target.Source,target.Path,ModelActivityPhase.Processing,queued?.Source,queued?.Path);
-                        chatResult=await server.ChatAsync(messages,turnThinking,t=>{Dispatcher.BeginInvoke(()=>{if(activeActivityRun==activityRun&&gen!=null)SetModelActivityStatus(target.Source,target.Path,ModelActivityPhase.Generating,queued?.Source,queued?.Path);},DispatcherPriority.Background);answer.Append(t);displayQueue.Enqueue(t);
-                        },isReasoning=>Dispatcher.BeginInvoke(()=>{if(activeActivityRun==activityRun&&gen!=null)SetModelActivityStatus(target.Source,target.Path,isReasoning?ModelActivityPhase.Thinking:ModelActivityPhase.Generating,queued?.Source,queued?.Path);},DispatcherPriority.Background),token);
+                        SetModelActivityStatus(target.Source,target.Path,ModelActivityPhase.Processing,queued?.Source,queued?.Path,target.ParticipantId,queued?.ParticipantId,ParticipantDisplayName(target.ParticipantId),ParticipantDisplayName(queued?.ParticipantId));
+                        chatResult=await server.ChatAsync(messages,turnThinking,t=>{Dispatcher.BeginInvoke(()=>{if(activeActivityRun==activityRun&&gen!=null)SetModelActivityStatus(target.Source,target.Path,ModelActivityPhase.Generating,queued?.Source,queued?.Path,target.ParticipantId,queued?.ParticipantId,ParticipantDisplayName(target.ParticipantId),ParticipantDisplayName(queued?.ParticipantId));},DispatcherPriority.Background);answer.Append(t);displayQueue.Enqueue(t);
+                        },isReasoning=>Dispatcher.BeginInvoke(()=>{if(activeActivityRun==activityRun&&gen!=null)SetModelActivityStatus(target.Source,target.Path,isReasoning?ModelActivityPhase.Thinking:ModelActivityPhase.Generating,queued?.Source,queued?.Path,target.ParticipantId,queued?.ParticipantId,ParticipantDisplayName(target.ParticipantId),ParticipantDisplayName(queued?.ParticipantId));},DispatcherPriority.Background),token);
                         complete=chatResult.HasContent&&chatResult.FinishReason!="length"&&chatResult.FinishReason?.StartsWith("incomplete:")!=true;
                         chatMonitor.Model(new(Guid.NewGuid(),"chat",turn+1,DateTimeOffset.UtcNow-chatClock.Elapsed,chatClock.Elapsed.TotalMilliseconds,server.ContextSize,null,
                             chatResult.Timing??new ServerTiming(chatResult.PromptTokens,chatResult.CompletionTokens,null,null,null,null),null,null));
@@ -816,15 +788,30 @@ public partial class MainWindow : Window
                         FlushDisplay();
                         if(answer.Length>0)
                         {
-                            var response=new ChatMessage("assistant",answer.ToString()){ModelKey=identity.Key,ModelName=identity.Name,Interrupted=!complete};
+                            string? displayName=ParticipantDisplayName(target.ParticipantId);
+                            var response=new ChatMessage("assistant",answer.ToString()){ModelKey=identity.Key,ModelName=identity.Name,ParticipantId=target.ParticipantId,ParticipantDisplayName=displayName,Interrupted=!complete};
                             activeChat.Messages.Add(response);if(modelText!=null)BindMessageCard(modelText,response.Id);
                             if(chatResult is {HasContent:true} turnResult)
-                                activeChat.Measurements.Add(new ModelResponseMeasurement{MetricsVersion=2,MessageId=response.Id,ModelKey=identity.Key,ModelName=identity.Name,ModelSize=identity.Size,Quantization=identity.Quantization,PeakContextTokens=turnResult.PromptTokens,PrefillSeconds=turnResult.Timing?.PrefillMs/1000,DecodeSeconds=turnResult.Timing?.DecodeMs/1000,InputTokens=turnResult.Timing?.Input??turnResult.PromptTokens,OutputTokens=turnResult.Timing?.Output??turnResult.CompletionTokens,CachedTokens=turnResult.Timing?.Cached,CacheWriteTokens=turnResult.Timing?.CacheWriteTokens,ReasoningTokens=turnResult.Timing?.ReasoningTokens,ContextTokens=turnResult.PromptTokens,ContextWindow=server.ContextSize,TimeToFirstTokenSeconds=turnResult.TimeToFirstToken?.TotalSeconds,GenerationSeconds=turnResult.GenerationDuration?.TotalSeconds});
+                                activeChat.Measurements.Add(new ModelResponseMeasurement{MetricsVersion=2,MessageId=response.Id,ParticipantId=target.ParticipantId,ModelKey=identity.Key,ModelName=identity.Name,ParticipantDisplayName=displayName,ModelSize=identity.Size,Quantization=identity.Quantization,PeakContextTokens=turnResult.PromptTokens,PrefillSeconds=turnResult.Timing?.PrefillMs/1000,DecodeSeconds=turnResult.Timing?.DecodeMs/1000,InputTokens=turnResult.Timing?.Input??turnResult.PromptTokens,OutputTokens=turnResult.Timing?.Output??turnResult.CompletionTokens,CachedTokens=turnResult.Timing?.Cached,CacheWriteTokens=turnResult.Timing?.CacheWriteTokens,ReasoningTokens=turnResult.Timing?.ReasoningTokens,ContextTokens=turnResult.PromptTokens,ContextWindow=server.ContextSize,TimeToFirstTokenSeconds=turnResult.TimeToFirstToken?.TotalSeconds,GenerationSeconds=turnResult.GenerationDuration?.TotalSeconds});
+                            if(modelText!=null)modelText.AuthorLabel=ChatAttribution.Label(response);
                             answer.Clear();SaveChats();
                         }
                     }
                     return complete;
-                },gen.Token);
+                },gen.Token,continueAfterParticipantFailure:true,participantFailed:(target,error)=>
+                {
+                    requestFailed=true;failureMessage=error.Message;
+                    failedSource=target.Source;failedPath=target.Path;
+                    var identity=ModelIdentity.FromPath(target.Path);
+                    var text=AppText.Pick($"[Участник {identity.Name} завершил ход с ошибкой: {error.Message}]",
+                        $"[Participant {identity.Name} failed this turn: {error.Message}]");
+                    string? displayName=ParticipantDisplayName(target.ParticipantId);
+                    var failure=new ChatMessage("assistant",text){ModelKey=identity.Key,ModelName=identity.Name,ParticipantId=target.ParticipantId,ParticipantDisplayName=displayName};
+                    activeChat.Messages.Add(failure);
+                    modelText=AddParticipantMessage(ChatAttribution.Label(failure),text,"#E08A80",false,null,null,identity.Key,target.ParticipantId,displayName);
+                    BindMessageCard(modelText,failure.Id);displayTarget=modelText;displayed.Clear();displayPending=false;
+                    SaveChats();SetModelActivityStatus(target.Source,target.Path,ModelActivityPhase.Error,participantId:target.ParticipantId,participantDisplayName:displayName);
+                });
             }
             displayTimer.Stop();FlushDisplay();
             if(!laboratoryRequest&&chatResult is { HasContent:false } result&&modelText!=null)modelText.Text=result.FinishReason=="length"&&result.HadReasoning?AppText.Pick("[Ответ не сформирован: модель израсходовала лимит токенов на размышление.]","[No response produced: the model spent the token limit on thinking.]"):AppText.Pick("[Модель завершила генерацию без текстового ответа.]","[The model finished generation without a text response.]");
@@ -835,24 +822,27 @@ public partial class MainWindow : Window
         catch(TaskCanceledException x) when(gen?.IsCancellationRequested!=true){requestFailed=true;failureMessage=x.Message;displayTimer.Stop();FlushDisplay();StopVoicePlayback();SetModelActivityStatus(currentActivitySource??plannedTargets[0].Source,currentActivityPath??modelPathForResponse!,ModelActivityPhase.Error);if(laboratoryRequest)LaboratoryDiagnostics.Log($"request timed out without application cancellation: {x}");ShowGenerationNotice(AppText.Pick(" [тайм-аут запроса]"," [request timed out]"));}
         catch(OperationCanceledException x){displayTimer.Stop();FlushDisplay();StopVoicePlayback();var reason=generationCancellationReason??AppText.Pick("запрос отменён приложением","request cancelled by application");if(laboratoryRequest)LaboratoryDiagnostics.Log($"request cancelled: reason={reason}, exception={x.GetType().Name}");ShowGenerationNotice($" [{reason}]");}
         catch(Exception x){requestFailed=true;failureMessage=x.Message;displayTimer.Stop();FlushDisplay();StopVoicePlayback();SetModelActivityStatus(currentActivitySource??plannedTargets[0].Source,currentActivityPath??modelPathForResponse!,ModelActivityPhase.Error);if(laboratoryRequest)LaboratoryDiagnostics.Log($"request failed: {x}");if(modelText!=null)ShowGenerationNotice($" [{AppText.Pick("ошибка","error")}: {x.Message}]");else if(laboratoryRequest)AddMessage(AppText.ModelSender,AppText.Pick("Выполнение остановлено. ","Execution stopped. ")+x.Message,"#E08A80",false);}
-        finally{displayTimer.Stop();FlushDisplay();if(modelText!=null && displayed.Length>0 && appPreferences.ResponseProcessing.RemoveMarkdown) FinishChatBody(modelText,displayed.ToString()+displayNotice);if(answer.Length>0){var responseIdentity=ModelIdentity.FromPath(modelPathForResponse!);var responseMessage=new ChatMessage("assistant",answer.ToString()){ModelKey=responseIdentity.Key,ModelName=responseIdentity.Name};activeChat.Messages.Add(responseMessage);if(laboratoryRequest&&laboratory.LastUsage is { ModelResponses:>0 } labUsage){var identity=responseIdentity;activeChat.Measurements.Add(new ModelResponseMeasurement{MessageId=responseMessage.Id,ModelKey=identity.Key,ModelName=identity.Name,ModelSize=identity.Size,Quantization=identity.Quantization,MetricsVersion=2,InputTokens=labUsage.InputTokens,OutputTokens=labUsage.OutputTokens,CachedTokens=laboratory.LastMetrics?.CachedSum,CacheWriteTokens=laboratory.LastMetrics?.CacheWriteSum,ReasoningTokens=laboratory.LastMetrics?.ReasoningSum,ContextTokens=laboratory.LastMetrics?.LastInput,PeakContextTokens=laboratory.LastMetrics?.PeakInput,ContextWindow=server.ContextSize,PrefillSeconds=laboratory.LastMetrics?.PrefillMs/1000,DecodeSeconds=laboratory.LastMetrics?.DecodeMs/1000,TaskSeconds=laboratory.LastMetrics?.DurationMs/1000});}else if(chatResult is { HasContent:true }&&modelPathForResponse!=null){var identity=ModelIdentity.FromPath(modelPathForResponse);activeChat.Measurements.Add(new ModelResponseMeasurement{MetricsVersion=2,MessageId=responseMessage.Id,ModelKey=identity.Key,ModelName=identity.Name,ModelSize=identity.Size,Quantization=identity.Quantization,PeakContextTokens=chatResult.PromptTokens,PrefillSeconds=chatResult.Timing?.PrefillMs/1000,DecodeSeconds=chatResult.Timing?.DecodeMs/1000,InputTokens=chatResult.Timing?.Input??chatResult.PromptTokens,OutputTokens=chatResult.Timing?.Output??chatResult.CompletionTokens,CachedTokens=chatResult.Timing?.Cached,CacheWriteTokens=chatResult.Timing?.CacheWriteTokens,ReasoningTokens=chatResult.Timing?.ReasoningTokens,ContextTokens=chatResult.PromptTokens,ContextWindow=server.ContextSize,TimeToFirstTokenSeconds=chatResult.TimeToFirstToken?.TotalSeconds,GenerationSeconds=chatResult.GenerationDuration?.TotalSeconds});}SaveChats();}server.SelectTransport(PreferredParticipantTransport());
-        var readyPlan=ResolveModelExecutionPlan();var selectedName=readyPlan.Targets.FirstOrDefault() is{} first?ModelIdentity.FromPath(first.Path).Name:AppText.NotLoaded;
-        laboratory.CurrentModelName=selectedName;EmbeddedLaboratory.ModelTitle=selectedName;modelText=null;laboratorySupplements=null;laboratoryChat=null;laboratoryIterationModelKey=laboratoryIterationModelName=null;gen.Dispose();gen=null;activeActivityRun=null;UpdateGenerationExclusiveControls();SendButton.Content=AppText.Pick("Отправить","Send");SendButton.IsEnabled=readyPlan.IsReady;PromptBox.IsEnabled=readyPlan.IsReady;UpdateStop();RefreshSend();if(!VoiceConversation){SetChatControls(true);if(requestFailed)SetModelActivityStatus(currentActivitySource??plannedTargets[0].Source,currentActivityPath??modelPathForResponse!,ModelActivityPhase.Error);else SetActivityStatus(PostGenerationStatus());}NotifyVoiceGenerationFinished();}
+        finally{displayTimer.Stop();FlushDisplay();if(modelText!=null && displayed.Length>0 && appPreferences.ResponseProcessing.RemoveMarkdown) FinishChatBody(modelText,displayed.ToString()+displayNotice);if(answer.Length>0){var responseIdentity=ModelIdentity.FromPath(modelPathForResponse!);string? responseDisplayName=ParticipantDisplayName(participantIdForResponse);var responseMessage=new ChatMessage("assistant",answer.ToString()){ModelKey=responseIdentity.Key,ModelName=responseIdentity.Name,ParticipantId=participantIdForResponse,ParticipantDisplayName=responseDisplayName};if(laboratoryRequest&&developmentTaskGroupId.HasValue){int position=Math.Max(1,Array.FindIndex(plannedTargets.ToArray(),target=>target.ParticipantId==participantIdForResponse)+1);try{new TaskMemorySession(laboratory.ArchiveRoot??Path.Combine(OrfenData.ProfileRoot,"Laboratory","ModularAgent"),activeChat.Id,new ReflectivePlan{Modules=new MemoryModuleOptions(),InstructionTemplates=laboratory.InstructionTemplates}).AppendParticipantMessage(responseMessage,position);}catch(Exception error){LaboratoryDiagnostics.Log($"protected participant result save failed: {error}");}}activeChat.Messages.Add(responseMessage);if(laboratoryRequest&&developmentTaskGroupId.HasValue)developmentCompletionMessageId=responseMessage.Id;if(laboratoryRequest&&laboratory.LastUsage is { ModelResponses:>0 } labUsage){var identity=responseIdentity;activeChat.Measurements.Add(new ModelResponseMeasurement{MessageId=responseMessage.Id,ParticipantId=participantIdForResponse,ModelKey=identity.Key,ModelName=identity.Name,ParticipantDisplayName=responseDisplayName,ModelSize=identity.Size,Quantization=identity.Quantization,MetricsVersion=2,InputTokens=labUsage.InputTokens,OutputTokens=labUsage.OutputTokens,CachedTokens=laboratory.LastMetrics?.CachedSum,CacheWriteTokens=laboratory.LastMetrics?.CacheWriteSum,ReasoningTokens=laboratory.LastMetrics?.ReasoningSum,ContextTokens=laboratory.LastMetrics?.LastInput,PeakContextTokens=laboratory.LastMetrics?.PeakInput,ContextWindow=server.ContextSize,PrefillSeconds=laboratory.LastMetrics?.PrefillMs/1000,DecodeSeconds=laboratory.LastMetrics?.DecodeMs/1000,TaskSeconds=laboratory.LastMetrics?.DurationMs/1000});}else if(chatResult is { HasContent:true }&&modelPathForResponse!=null){var identity=ModelIdentity.FromPath(modelPathForResponse);activeChat.Measurements.Add(new ModelResponseMeasurement{MetricsVersion=2,MessageId=responseMessage.Id,ParticipantId=participantIdForResponse,ModelKey=identity.Key,ModelName=identity.Name,ParticipantDisplayName=responseDisplayName,ModelSize=identity.Size,Quantization=identity.Quantization,PeakContextTokens=chatResult.PromptTokens,PrefillSeconds=chatResult.Timing?.PrefillMs/1000,DecodeSeconds=chatResult.Timing?.DecodeMs/1000,InputTokens=chatResult.Timing?.Input??chatResult.PromptTokens,OutputTokens=chatResult.Timing?.Output??chatResult.CompletionTokens,CachedTokens=chatResult.Timing?.Cached,CacheWriteTokens=chatResult.Timing?.CacheWriteTokens,ReasoningTokens=chatResult.Timing?.ReasoningTokens,ContextTokens=chatResult.PromptTokens,ContextWindow=server.ContextSize,TimeToFirstTokenSeconds=chatResult.TimeToFirstToken?.TotalSeconds,GenerationSeconds=chatResult.GenerationDuration?.TotalSeconds});}SaveChats();}if(laboratoryRequest&&developmentCompleted&&developmentTaskGroupId is Guid completedGroup)try{new TaskMemorySession(laboratory.ArchiveRoot??Path.Combine(OrfenData.ProfileRoot,"Laboratory","ModularAgent"),activeChat.Id,new ReflectivePlan{Modules=new MemoryModuleOptions()}).ArchiveCompleted(completedGroup,developmentCompletionMessageId);}catch(Exception error){LaboratoryDiagnostics.Log($"protected task archive failed: {error}");}var preferred=ResolveModelExecutionPlan().Targets.FirstOrDefault();if(preferred is not null)SelectModelTransport(preferred.Source==ModelSourceKind.OpenAiApi,preferred.ParticipantId);else SelectModelTransport(false);
+        var readyPlan=ResolveModelExecutionPlan();var selectedTarget=readyPlan.Targets.FirstOrDefault();var selectedName=selectedTarget is{} first?ModelIdentity.FromPath(first.Path).Name:AppText.NotLoaded;
+        laboratory.CurrentModelName=selectedName;EmbeddedLaboratory.ModelTitle=selectedTarget is{} selected?ChatAttribution.ParticipantDisplayLabel(ParticipantDisplayName(selected.ParticipantId),selectedName)??selectedName:selectedName;modelText=null;laboratorySupplements=null;laboratoryChat=null;laboratoryIterationModelKey=laboratoryIterationModelName=null;gen.Dispose();gen=null;activeActivityRun=null;UpdateGenerationExclusiveControls();SendButton.Content=AppText.Pick("Отправить","Send");SendButton.IsEnabled=readyPlan.IsReady;PromptBox.IsEnabled=readyPlan.IsReady;UpdateStop();RefreshSend();if(!VoiceConversation){SetChatControls(true);if(laboratoryRequest&&requestFailed&&!developmentCompleted)SetModelActivityStatus(failedSource??plannedTargets[0].Source,failedPath??modelPathForResponse!,ModelActivityPhase.Error);else if(requestFailed&&failedSource==null)SetModelActivityStatus(currentActivitySource??plannedTargets[0].Source,currentActivityPath??modelPathForResponse!,ModelActivityPhase.Error);else SetActivityStatus(PostGenerationStatus());}NotifyVoiceGenerationFinished();}
     }
     void PromptBox_PreviewKeyDown(object sender,System.Windows.Input.KeyEventArgs e){if(e.Key!=Key.Enter||Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))return;e.Handled=true;if(SendButton.IsEnabled&&!string.IsNullOrWhiteSpace(PromptBox.Text))Send_Click(SendButton,new RoutedEventArgs());}
     ChatMessageBody AddMessage(string sender,string text,string senderColor,bool fromUser,string? tokenSummary=null,Guid? messageId=null,string? modelKey=null)
         =>AddMessageCore(sender,text,fromUser,tokenSummary,messageId,modelKey,null,null);
+    ChatMessageBody AddParticipantMessage(string sender,string text,string senderColor,bool fromUser,string? tokenSummary,Guid? messageId,string? modelKey,string? participantId,string? participantDisplayName=null)
+        =>AddMessageCore(sender,text,fromUser,tokenSummary,messageId,modelKey,null,null,participantId,participantDisplayName);
     ChatMessageBody AddActivityMessage(ChatMessage message)
-        =>AddMessageCore(AppText.ModelSender,message.content,false,null,message.Id,message.ModelKey,message.ModelName,message.AgentIteration);
-    ChatMessageBody AddMessageCore(string sender,string text,bool fromUser,string? tokenSummary,Guid? messageId,string? modelKey,string? modelName,long? agentIteration)
+        =>AddMessageCore(AppText.ModelSender,message.content,false,null,message.Id,message.ModelKey,message.ModelName,message.AgentIteration,message.ParticipantId,message.ParticipantDisplayName);
+    ChatMessageBody AddMessageCore(string sender,string text,bool fromUser,string? tokenSummary,Guid? messageId,string? modelKey,string? modelName,long? agentIteration,string? participantId=null,string? participantDisplayName=null)
     {
         var chatFont=(System.Windows.Media.FontFamily)FindResource("ChatFont");
-        var attribution=new ChatMessage(fromUser?"user":"assistant",""){ModelKey=modelKey,ModelName=modelName};
+        var attribution=new ChatMessage(fromUser?"user":"assistant",""){ModelKey=modelKey,ModelName=modelName,ParticipantId=participantId,ParticipantDisplayName=participantDisplayName};
+        if(!fromUser&&participantId!=null)sender=ChatAttribution.Label(attribution);
         var senderBrush=OrfenPalette.Get(ChatAttribution.SenderColorResourceKey(attribution));
         var label=new TextBlock{Foreground=senderBrush,FontFamily=chatFont,FontWeight=UiTypography.Emphasis,FontSize=UiTypography.Body,Margin=new Thickness(0,0,0,3)};
         if(agentIteration is long iteration)
         {
-            var name=ChatAttribution.ModelName(attribution);
+            var name=ChatAttribution.ParticipantDisplayLabel(participantDisplayName,ChatAttribution.ModelName(attribution));
             label.Inlines.Add(new Run(string.IsNullOrWhiteSpace(name)?AppText.DefaultModelLabel:name){Foreground=senderBrush});
             label.Inlines.Add(new Run($" · {AppText.Pick("итерация","iteration")} {iteration}"){Foreground=OrfenPalette.Get("NeutralSecondaryBrush")});
         }
@@ -911,13 +901,35 @@ public partial class MainWindow : Window
         body.SelectionChanged+=OnSelectionChanged;
         body.LostKeyboardFocus+=OnLostFocus;
     }
-    void Stop_Click(object s,RoutedEventArgs e){MarkVoiceResponseStopped();StopVoicePlayback();if(gen!=null){generationCancellationReason=AppText.Pick("остановлено пользователем","stopped by user");if(currentActivitySource!=null&&currentActivityPath!=null)SetModelActivityStatus(currentActivitySource,currentActivityPath,ModelActivityPhase.Stopping,currentQueuedSource,currentQueuedPath);gen.Cancel();}laboratory.StopProcesses();} void Clear_Click(object s,RoutedEventArgs e){if(gen!=null||VoiceConversation)return;server.ResetHistoryWindows(currentChat.Id);currentChat.Messages.Clear();SaveChats();ConversationBox.Document.Blocks.Clear();UpdateCopyChatAvailability();}
+    void Stop_Click(object s,RoutedEventArgs e){MarkVoiceResponseStopped();StopVoicePlayback();if(gen!=null){generationCancellationReason=AppText.Pick("остановлено пользователем","stopped by user");if(currentActivitySource!=null&&currentActivityPath!=null)SetModelActivityStatus(currentActivitySource,currentActivityPath,ModelActivityPhase.Stopping,currentQueuedSource,currentQueuedPath,currentActivityParticipantId,currentQueuedParticipantId,currentActivityDisplayName,currentQueuedDisplayName);gen.Cancel();}laboratory.StopProcesses();} void Clear_Click(object s,RoutedEventArgs e){if(gen!=null||VoiceConversation)return;server.ResetHistoryWindows(currentChat.Id);currentChat.Messages.Clear();SaveChats();ConversationBox.Document.Blocks.Clear();UpdateCopyChatAvailability();}
     void SetEngineStatus(string text){ActivePowerButton.ToolTip=text;if(powerBusy)SetActivityStatus(text);}
-    void SetModelActivityStatus(string source,string modelPath,ModelActivityPhase phase,string? queuedSource=null,string? queuedPath=null)
+    string? ParticipantDisplayForUi(string? participantId,string? modelName)
+    {
+        if(string.IsNullOrWhiteSpace(participantId))return null;
+        var participant=ReadInteractionParticipants().FirstOrDefault(x=>string.Equals(x.ParticipantId,participantId,StringComparison.OrdinalIgnoreCase));
+        return participant?.DisplayName;
+    }
+    void SetModelActivityStatus(string source,string modelPath,ModelActivityPhase phase,string? queuedSource=null,string? queuedPath=null,
+        string? participantId=null,string? queuedParticipantId=null,string? participantDisplayName=null,string? queuedParticipantDisplayName=null)
     {
         currentActivitySource=source;currentActivityPath=modelPath;currentQueuedSource=queuedSource;currentQueuedPath=queuedPath;
-        var display=ModelActivityPresentation.Label(phase);
-        if(queuedSource!=null)display+=AppText.Pick($" · очередь {ModelActivityPresentation.SourceLabel(queuedSource)}",$" · {ModelActivityPresentation.SourceLabel(queuedSource)} queued");
+        if(participantId!=null)currentActivityParticipantId=participantId;
+        currentQueuedParticipantId=queuedParticipantId;
+        string modelName=ModelIdentity.FromPath(modelPath).Name;
+        if(participantDisplayName!=null)currentActivityDisplayName=participantDisplayName;
+        else if(participantId!=null)currentActivityDisplayName=ParticipantDisplayForUi(participantId,modelName);
+        string? displayName=currentActivityDisplayName;
+        string participantLabel=ChatAttribution.ParticipantDisplayLabel(displayName,modelName)??ModelActivityPresentation.SourceLabel(source);
+        var display=participantLabel+" · "+ModelActivityPresentation.Label(phase);
+        if(queuedSource!=null)
+        {
+            string queuedModel=ModelIdentity.FromPath(queuedPath??string.Empty).Name;
+            if(queuedParticipantDisplayName!=null)currentQueuedDisplayName=queuedParticipantDisplayName;
+            else if(queuedParticipantId!=null)currentQueuedDisplayName=ParticipantDisplayForUi(queuedParticipantId,queuedModel);
+            string queuedName=ChatAttribution.ParticipantDisplayLabel(currentQueuedDisplayName,queuedModel)??ModelActivityPresentation.SourceLabel(queuedSource);
+            display+=AppText.Pick($" · очередь {queuedName}",$" · {queuedName} queued");
+        }
+        else currentQueuedDisplayName=null;
         SetActivityStatusDetailed(display,phase,ModelActivityPresentation.Tooltip(source,modelPath,phase,queuedSource,queuedPath),source,modelPath,queuedSource,queuedPath);
     }
     string IdleStatus()

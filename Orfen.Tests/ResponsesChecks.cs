@@ -112,6 +112,9 @@ static class ResponsesChecks
             using var client = new HttpClient(handler);
             var engine = new OpenAiApiEngine(client);
             Check(OpenAiApiEngine.UsesResponses("gpt-6.1-sol"), "Responses routing");
+            Check(OpenAiApiEngine.UsesResponses("gpt-5.6-luna"), "GPT-5.6 Luna Responses routing");
+            Check(OpenAiApiEngine.UsesResponses("gpt-5.6-luna-2026-02-16"), "GPT-5.6 snapshot Responses routing");
+            Check(!OpenAiApiEngine.UsesResponses("gpt-5.5"), "GPT-5.5 keeps Chat Completions routing");
             Check(!OpenAiApiEngine.UsesResponses("gpt-5"), "Chat routing");
             await engine.StartAsync("gpt-6.1-sol", "high");
             var tools = new object[] { new { type = "function", function = new {
@@ -161,6 +164,40 @@ static class ResponsesChecks
             handler.Replies.Enqueue(("data: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"content_filter\"},\"usage\":{\"input_tokens\":2,\"output_tokens\":0}}}\n\n", "text/event-stream"));
             var filtered=await engine.ChatAsync([new ChatMessage("user","Hi")],_=>{},default);
             Check(filtered.FinishReason=="incomplete:content_filter","stream incomplete reason");
+            await engine.StartAsync("gpt-5.6-luna", "high");
+            var gpt56Messages=new List<object>{new{role="user",content="Read"}};
+            handler.Replies.Enqueue(("{\"status\":\"completed\",\"output\":[{\"type\":\"reasoning\",\"encrypted_content\":\"gpt56-private-state\"},{\"type\":\"function_call\",\"call_id\":\"g56c1\",\"name\":\"read\",\"arguments\":\"{}\"}],\"usage\":{\"input_tokens\":11,\"output_tokens\":5,\"input_tokens_details\":{\"cached_tokens\":2},\"output_tokens_details\":{\"reasoning_tokens\":3}}}", "application/json"));
+            int gpt56FirstIndex=handler.Requests.Count;
+            var gpt56First=await engine.ToolChatAsync(gpt56Messages,tools,false,default,100);
+            var gpt56FirstRequest=handler.Requests[gpt56FirstIndex];
+            Check(gpt56FirstRequest.Path=="/v1/responses" && !gpt56FirstRequest.Body.TryGetProperty("reasoning_effort",out _), "GPT-5.6 tool request uses Responses wire format");
+            Check(gpt56FirstRequest.Body.GetProperty("reasoning").GetProperty("effort").GetString()=="high", "GPT-5.6 participant effort preserved");
+            Check(gpt56FirstRequest.Body.GetProperty("tools")[0].GetProperty("name").GetString()=="read", "GPT-5.6 Responses tool schema");
+            Check(gpt56First.ToolCalls.Single().Id=="g56c1" && gpt56First.Timing?.Cached==2 && gpt56First.Timing.ReasoningTokens==3, "GPT-5.6 tool call and usage");
+            gpt56Messages.Add(AgentHistoryArchive.ReadableAssistantMessage(gpt56First.Message));
+            gpt56Messages.Add(new{role="tool",tool_call_id="g56c1",content="result"});
+            handler.Replies.Enqueue(("{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"done\"}]}],\"usage\":{\"input_tokens\":20,\"output_tokens\":2}}", "application/json"));
+            int gpt56SecondIndex=handler.Requests.Count;
+            var gpt56Second=await engine.ToolChatAsync(gpt56Messages,tools,false,default,100);
+            var gpt56SecondInput=handler.Requests[gpt56SecondIndex].Body.GetProperty("input");
+            Check(gpt56SecondInput[1].GetProperty("encrypted_content").GetString()=="gpt56-private-state", "GPT-5.6 reasoning item replay");
+            Check(gpt56SecondInput[2].GetProperty("type").GetString()=="function_call" &&
+                gpt56SecondInput[3].GetProperty("type").GetString()=="function_call_output" &&
+                gpt56SecondInput[3].GetProperty("call_id").GetString()=="g56c1" && gpt56Second.Content=="done", "GPT-5.6 tool result replay");
+            handler.Replies.Enqueue(("data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hi\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":2,\"output_tokens\":1}}}\n\n", "text/event-stream"));
+            var gpt56ChatText=new StringBuilder();
+            int gpt56ChatIndex=handler.Requests.Count;
+            await engine.ChatAsync([new ChatMessage("user","Hi")],text=>{gpt56ChatText.Append(text);},default);
+            var gpt56ChatRequest=handler.Requests[gpt56ChatIndex];
+            Check(gpt56ChatText.ToString()=="Hi" && gpt56ChatRequest.Path=="/v1/responses" &&
+                gpt56ChatRequest.Body.GetProperty("reasoning").GetProperty("effort").GetString()=="high", "GPT-5.6 ordinary chat uses Responses and keeps participant effort");
+            using var defaultHandler=new Handler();
+            using var defaultClient=new HttpClient(defaultHandler);
+            var defaultEngine=new OpenAiApiEngine(defaultClient);
+            await defaultEngine.StartAsync("gpt-5.6-luna");
+            defaultHandler.Replies.Enqueue(("{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}],\"usage\":{\"input_tokens\":2,\"output_tokens\":1}}", "application/json"));
+            await defaultEngine.ToolChatAsync([new{role="user",content="Hi"}],tools,false,default,100);
+            Check(!defaultHandler.Requests[0].Body.TryGetProperty("reasoning",out _), "unset GPT-5.6 effort remains unset");
             await engine.StartAsync("gpt-5", "low");
             handler.Replies.Enqueue(("{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2}}", "application/json"));
             var legacy = await engine.ToolChatAsync([new { role = "user", content = "Hi" }], [], false, default, 100);

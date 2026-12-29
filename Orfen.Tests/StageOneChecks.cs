@@ -127,31 +127,31 @@ static class StageOneChecks
             preferences.Participants[0].ParticipantId==ModelParticipantCatalog.LocalParticipantId&&
             preferences.Participants[0].ModelReference==preferences.LastModelPath,
             "Replacing a model preserves its participant identity and order");
-        var apiFirstPlan=ModelParticipantResolver.Resolve(preferences.Participants,source=>source==api?"openai:test-model":source==local?"C:\\models\\replacement.gguf":null);
+        var apiFirstPlan=ModelParticipantResolver.ResolveBySource(preferences.Participants,source=>source==api?"openai:test-model":source==local?"C:\\models\\replacement.gguf":null);
         Check(apiFirstPlan.IsReady&&apiFirstPlan.Targets.Select(x=>x.Source).SequenceEqual(new[]{local,api}),
             "Resolver returns active participants in canonical order");
         preferences.ModelOrder=[api,local];
-        var reversePlan=ModelParticipantResolver.Resolve(preferences.Participants,source=>source==api?"openai:test-model":source==local?"C:\\models\\replacement.gguf":null);
+        var reversePlan=ModelParticipantResolver.ResolveBySource(preferences.Participants,source=>source==api?"openai:test-model":source==local?"C:\\models\\replacement.gguf":null);
         Check(reversePlan.IsReady&&reversePlan.Targets.Select(x=>x.Source).SequenceEqual(new[]{api,local}),
             "Resolver preserves API-first order");
         preferences.ModelSource=api;
-        var apiOnly=ModelParticipantResolver.Resolve(preferences.Participants,source=>source==api?"openai:test-model":null);
+        var apiOnly=ModelParticipantResolver.ResolveBySource(preferences.Participants,source=>source==api?"openai:test-model":null);
         Check(apiOnly.IsReady&&apiOnly.Targets.Count==1&&apiOnly.Targets[0].ParticipantId==ModelParticipantCatalog.ApiParticipantId,
             "Only an active connected participant is resolved");
-        var unavailable=ModelParticipantResolver.Resolve(preferences.Participants,source=>null);
+        var unavailable=ModelParticipantResolver.ResolveBySource(preferences.Participants,source=>null);
         Check(!unavailable.IsReady&&unavailable.Error?.Contains("No active model participant is ready",StringComparison.Ordinal)==true,
             "No active participant is executable when all configured runtimes are unavailable");
-        var partial=ModelParticipantResolver.Resolve(ModelParticipantCatalog.FactoryDefaults(),source=>source==local?"C:\\models\\ready.gguf":null);
+        var partial=ModelParticipantResolver.ResolveBySource(ModelParticipantCatalog.FactoryDefaults(),source=>source==local?"C:\\models\\ready.gguf":null);
         Check(partial.IsReady&&partial.Targets.Count==1&&partial.Targets[0].Source==local,
             "A ready active participant runs independently when the other active participant is unavailable");
-        var mismatched=ModelParticipantResolver.Resolve([
+        var mismatched=ModelParticipantResolver.ResolveBySource([
             new ModelParticipantSettings{ParticipantId=ModelParticipantCatalog.LocalParticipantId,SourceKind=local,ModelReference="C:\\models\\selected.gguf",IsActive=true}
         ],_=>"C:\\models\\loaded.gguf");
         Check(!mismatched.IsReady,"A different loaded GGUF cannot stand in for the selected GGUF");
         Check(ModelParticipantCatalog.ReferenceMatchesRuntime(api,"gpt-6-luna","openai:gpt-6-luna")&&
             ModelParticipantCatalog.ReferenceMatchesRuntime(local,"C:\\models\\ready.gguf","C:\\models\\READY.gguf"),
             "Selected and runtime references are compared by source-aware identity");
-        var allOff=ModelParticipantResolver.Resolve([
+        var allOff=ModelParticipantResolver.ResolveBySource([
             new ModelParticipantSettings{ParticipantId=ModelParticipantCatalog.ApiParticipantId,SourceKind=api,IsActive=false},
             new ModelParticipantSettings{ParticipantId=ModelParticipantCatalog.LocalParticipantId,SourceKind=local,IsActive=false}
         ],_=>null);
@@ -162,7 +162,7 @@ static class StageOneChecks
             bool localActive=(mask&1)!=0,apiActive=(mask&2)!=0,localReady=(mask&4)!=0,apiReady=(mask&8)!=0;
             var matrix=ModelParticipantCatalog.FactoryDefaults().Select(item=>item.ParticipantId==ModelParticipantCatalog.LocalParticipantId
                 ?item with{IsActive=localActive}:item with{IsActive=apiActive}).ToArray();
-            var matrixPlan=ModelParticipantResolver.Resolve(matrix,source=>source==local
+            var matrixPlan=ModelParticipantResolver.ResolveBySource(matrix,source=>source==local
                 ?localReady?"C:\\models\\matrix.gguf":null
                 :apiReady?"openai:matrix-api":null);
             int expected=(localActive&&localReady?1:0)+(apiActive&&apiReady?1:0);
@@ -170,7 +170,7 @@ static class StageOneChecks
                 $"Participant availability matrix state {mask} resolves only active ready participants");
         }
         preferences.Participants=[];
-        Check(ModelParticipantResolver.Resolve(preferences.Participants,_=>null).Error?.Contains("No model participants",StringComparison.Ordinal)==true,
+        Check(ModelParticipantResolver.ResolveBySource(preferences.Participants,_=>null).Error?.Contains("No model participants",StringComparison.Ordinal)==true,
             "An empty canonical roster is retained and cannot execute");
         ModelParticipantSettings[] future=[
             new ModelParticipantSettings{ParticipantId="writer",SourceKind=local,ModelReference="a.gguf",IsActive=false},
@@ -180,7 +180,7 @@ static class StageOneChecks
         var futurePrefs=new AppPreferences{Participants=future.ToList()};
         Check(futurePrefs.Participants.Count==3&&futurePrefs.Participants[0].ParticipantId=="writer"&&
             futurePrefs.Participants[1].ParticipantId=="reviewer"&&
-            ModelParticipantResolver.Resolve(futurePrefs.Participants,_=>"C:\\models\\one.gguf").Targets.Count==1,
+            ModelParticipantResolver.ResolveBySource(futurePrefs.Participants,_=>"C:\\models\\one.gguf").Targets.Count==1,
             "Multiple same-source participant identities are preserved without launching extra runtimes");
         var canonical=JsonSerializer.Deserialize<AppPreferences>(JsonSerializer.Serialize(futurePrefs))!;
         Check(canonical.Participants.Select(x=>x.ParticipantId).SequenceEqual(futurePrefs.Participants.Select(x=>x.ParticipantId)),

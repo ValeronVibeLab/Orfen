@@ -134,10 +134,8 @@ using(var process=System.Diagnostics.Process.Start(restart)??throw new InvalidOp
     var output=process.StandardOutput.ReadToEnd();var errors=process.StandardError.ReadToEnd();process.WaitForExit();
     Check(process.ExitCode==0,"Instruction restart verification failed: "+errors);Console.Write(output);
 }
-
-// Existing 0.9.0 profiles serialized the old factory value 8192. Upgrade only
-// that unversioned default, preserve other configured values, and persist the
-// migration so a later explicit user choice of 8192 remains stable.
+// Old profiles with the former factory value migrate once. Explicit alternative
+// values remain untouched, and a later deliberate choice of 8192 is preserved.
 File.WriteAllText(appPath,"""{"ApiWorkingContextLimit":8192,"HistoryTokenLimit":7777,"GgufWorkingContextLimit":24576}""");
 var upgradedFactory=AppPreferences.Load();
 Check(upgradedFactory.ApiWorkingContextLimit==65536&&upgradedFactory.HistoryTokenLimit==7777&&upgradedFactory.GgufWorkingContextLimit==24576,

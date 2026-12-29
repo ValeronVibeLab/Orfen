@@ -69,9 +69,10 @@ sealed partial class OpenAiApiEngine
     internal static bool SupportsExplicitCache(string? id)=>id?.Trim().ToLowerInvariant() is
         "gpt-6-sol" or "gpt-6.1-sol" or "gpt-6.2-sol" or "gpt-6.2-astra" or "gpt-6.3-astra";
     readonly ResponsesPromptCache promptCache=new();
-    // GPT-6 tool calling requires Responses. Other existing models retain their transport.
+    // GPT-5.6 reasoning with function tools and GPT-6 tool calling use Responses.
+    // Other existing models retain their transport.
     internal static bool UsesResponses(string? id) => id != null &&
-        System.Text.RegularExpressions.Regex.IsMatch(id, @"^gpt-6(?:[.-]|$)",
+        System.Text.RegularExpressions.Regex.IsMatch(id, @"^(?:gpt-5\.6|gpt-6)(?:[.-]|$)",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
     bool UseResponses => UsesResponses(model);
 

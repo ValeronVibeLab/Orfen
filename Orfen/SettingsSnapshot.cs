@@ -31,7 +31,12 @@ internal static class SettingsSnapshot
             participantId = item.ParticipantId,
             sourceKind = item.SourceKind,
             active = item.IsActive,
-            modelReference = SafeModelReference(item.SourceKind, item.ModelReference)
+            modelReference = SafeModelReference(item.SourceKind, item.ModelReference),
+            displayNameOverride = item.DisplayNameOverride,
+            automaticDisplayName = item.AutomaticDisplayName,
+            automaticNameOrdinal = item.AutomaticNameOrdinal,
+            openAiProfile = string.Equals(item.SourceKind,ModelSourceKind.OpenAiApi,StringComparison.OrdinalIgnoreCase)
+                ?item.OpenAiProfile:null
         }).ToArray();
 
         var redactedInstructions = (preferences.InstructionTemplates ?? new Dictionary<string, string>())
@@ -64,6 +69,8 @@ internal static class SettingsSnapshot
             ["ModelSelection"] = new
             {
                 participants,
+                retiredParticipantIds = preferences.RetiredParticipantIds ?? [],
+                nextAutomaticNameOrdinal = preferences.NextAutomaticNameOrdinal,
                 localModelHistory = localHistory,
                 openAiMaxTokens = preferences.OpenAiMaxTokens ?? new Dictionary<string, int>(),
                 openAiReasoningEfforts = preferences.OpenAiReasoningEfforts ?? new Dictionary<string, string>(),

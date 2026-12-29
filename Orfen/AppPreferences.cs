@@ -11,30 +11,32 @@ public sealed class AppPreferences
     internal const int PreviousFactoryApiWorkingContextLimit = 8192;
     internal const int ApiWorkingContextLimitMigrationVersion = 1;
     List<ModelParticipantSettings> participants=ModelParticipantCatalog.FactoryDefaults();
+    public int NextAutomaticNameOrdinal { get; set; } = 3;
     public List<ModelParticipantSettings> Participants
     {
         get=>participants;
         set=>participants=ModelParticipantCatalog.Normalize(value);
     }
+    public List<string> RetiredParticipantIds { get; set; } = new();
     // Legacy properties remain source-compatible for callers and older profile tools.
     // Their values are projections of Participants and are not persisted as state.
     [JsonIgnore]
     public string ModelSource
     {
         get=>ModelParticipantCatalog.LegacySource(Participants);
-        set=>ModelParticipantCatalog.SetLegacySource(Participants,value);
+        set=>ModelParticipantCatalog.SetLegacySource(Participants,value,RetiredParticipantIds);
     }
     [JsonIgnore]
     public List<string> ModelOrder
     {
         get=>ModelParticipantCatalog.LegacyOrder(Participants);
-        set=>ModelParticipantCatalog.SetLegacyOrder(Participants,value);
+        set=>ModelParticipantCatalog.SetLegacyOrder(Participants,value,RetiredParticipantIds);
     }
     [JsonIgnore]
     public string OpenAiModelId
     {
         get=>ModelParticipantCatalog.Find(Participants,ModelParticipantCatalog.ApiParticipantId)?.ModelReference??"";
-        set=>ModelParticipantCatalog.SetReference(Participants,ModelParticipantCatalog.ApiParticipantId,value);
+        set=>SetOpenAiModelReference(ModelParticipantCatalog.ApiParticipantId,value);
     }
     public Dictionary<string,int> OpenAiMaxTokens { get; set; } = new();
     public Dictionary<string,string> OpenAiReasoningEfforts { get; set; } = new();
@@ -51,8 +53,7 @@ public sealed class AppPreferences
     public bool LocalFullHistory { get; set; } = false;
     public int HistoryTokenLimit { get; set; } = 8192;
     public int ApiWorkingContextLimit {get;set;}=FactoryApiWorkingContextLimit;
-    // Persisted migration marker lets a later user choice of 8192 remain distinct
-    // from the old factory default that existing profiles saved before 0.9.1.
+    // Distinguishes the old factory default from a future explicit user choice of 8192.
     public int ApiWorkingContextLimitSchemaVersion {get;set;}=ApiWorkingContextLimitMigrationVersion;
     public int GgufWorkingContextLimit {get;set;}=32768;
     public bool LaboratoryToolsEnabled { get; set; } = false;
@@ -83,8 +84,7 @@ public sealed class AppPreferences
                 savedApiLimitVersion<ApiWorkingContextLimitMigrationVersion;
             if(migrateApiWorkingContext)
             {
-                // 8192 was the previous factory default and is upgraded. Any
-                // other stored value is treated as an explicit user choice.
+                // Upgrade only the former factory default. Preserve all explicit alternatives.
                 if(root.TryGetProperty(nameof(ApiWorkingContextLimit),out var savedApiLimit)&&
                     savedApiLimit.ValueKind==JsonValueKind.Number&&savedApiLimit.TryGetInt32(out int savedLimit)&&
                     savedLimit==PreviousFactoryApiWorkingContextLimit)
@@ -98,17 +98,20 @@ public sealed class AppPreferences
             settings.AdditionalSettings??=new(StringComparer.OrdinalIgnoreCase);
             foreach(var key in new[]{"ModelSource","ModelOrder","OpenAiModelId","LastModelPath"})settings.AdditionalSettings.Remove(key);
             settings.LocalModelHistory??=new();
-            if(migrateApiWorkingContext)
+            settings.RetiredParticipantIds??=new();
+            settings.NormalizeOpenAiProfiles();
+            bool participantIdentityMigration=settings.NormalizeParticipantIdentity();
+            if(migrateApiWorkingContext||participantIdentityMigration)
             {
                 try{settings.Save();}
-                catch(Exception error){AppDiagnostics.Log($"API working-context default migration could not be persisted: {error.Message}");}
+                catch(Exception error){AppDiagnostics.Log($"Preference migration could not be persisted: {error.Message}");}
             }
             return settings;
         }
         catch{return new();}
     }
 
-    void MigrateLegacy(JsonElement root)
+    internal void MigrateLegacy(JsonElement root)
     {
         var source=root.TryGetProperty("ModelSource",out var sourceNode)&&sourceNode.ValueKind==JsonValueKind.String
             ?sourceNode.GetString():ModelSourceKind.Both;
@@ -118,14 +121,18 @@ public sealed class AppPreferences
         var local=root.TryGetProperty("LastModelPath",out var pathNode)&&pathNode.ValueKind==JsonValueKind.String?pathNode.GetString():null;
         var api=root.TryGetProperty("OpenAiModelId",out var apiNode)&&apiNode.ValueKind==JsonValueKind.String?apiNode.GetString():"";
         Participants=ModelParticipantCatalog.FactoryDefaults();
-        ModelParticipantCatalog.SetLegacyOrder(Participants,order);
-        ModelParticipantCatalog.SetLegacySource(Participants,source);
+        Participants[0]=Participants[0] with{OpenAiProfile=null};
+        ModelParticipantCatalog.SetLegacyOrder(Participants,order,RetiredParticipantIds);
+        ModelParticipantCatalog.SetLegacySource(Participants,source,RetiredParticipantIds);
         ModelParticipantCatalog.SetReference(Participants,ModelParticipantCatalog.LocalParticipantId,local);
         ModelParticipantCatalog.SetReference(Participants,ModelParticipantCatalog.ApiParticipantId,api);
     }
 
     public void Save()
     {
+        RetiredParticipantIds??=new();
+        NormalizeOpenAiProfiles();
+        NormalizeParticipantIdentity();
         var folder=Path.GetDirectoryName(PathName)!;Directory.CreateDirectory(folder);var temporary=PathName+".tmp";
         var json=JsonSerializer.SerializeToNode(this,JsonOptions) as JsonObject??new JsonObject();
         json["ModelSource"]=ModelSource;
@@ -133,6 +140,126 @@ public sealed class AppPreferences
         json["OpenAiModelId"]=OpenAiModelId;
         json["LastModelPath"]=LastModelPath;
         File.WriteAllText(temporary,json.ToJsonString(JsonOptions));File.Move(temporary,PathName,true);
+    }
+
+    internal ModelParticipantSettings AddOpenAiParticipant()
+    {
+        NormalizeParticipantIdentity();
+        if(NextAutomaticNameOrdinal<=0||NextAutomaticNameOrdinal==int.MaxValue)
+            throw new InvalidOperationException("The participant name ordinal range is exhausted.");
+        int ordinal=NextAutomaticNameOrdinal++;
+        var participant=ModelParticipantCatalog.NewOpenAiParticipant(Participants,RetiredParticipantIds,ordinal);
+        participant=participant with{AutomaticDisplayName=ModelParticipantCatalog.CreateUniqueAutomaticName(participant,Participants)};
+        Participants.Add(participant);
+        return participant;
+    }
+
+    internal bool SetParticipantDisplayName(string participantId,string? displayName)
+    {
+        int index=Participants.FindIndex(x=>string.Equals(x.ParticipantId,participantId,StringComparison.OrdinalIgnoreCase));
+        if(index<0)return false;
+        string? normalized=string.IsNullOrWhiteSpace(displayName)?null:displayName.Trim();
+        Participants[index]=Participants[index] with{DisplayNameOverride=normalized};
+        NormalizeParticipantDisplayNames();
+        return true;
+    }
+
+    internal IReadOnlyList<ModelParticipantIdentity> ResolveParticipantIdentities(IReadOnlyList<ModelExecutionTarget> targets)
+    {
+        NormalizeParticipantIdentity();
+        return ModelParticipantCatalog.ResolveIdentities(targets,Participants);
+    }
+
+    internal bool NormalizeParticipantIdentity()
+    {
+        Participants=ModelParticipantCatalog.Normalize(Participants);
+        var ordered=Participants.OrderBy(item=>item.ParticipantId.Equals(ModelParticipantCatalog.LocalParticipantId,StringComparison.OrdinalIgnoreCase)?0:
+                item.ParticipantId.Equals(ModelParticipantCatalog.ApiParticipantId,StringComparison.OrdinalIgnoreCase)?1:2)
+            .ThenBy(item=>item.ParticipantId,StringComparer.OrdinalIgnoreCase).ToArray();
+        var used=new HashSet<int>();
+        bool changed=false;
+        foreach(var participant in ordered)
+        {
+            if(participant.AutomaticNameOrdinal is int ordinal&&ordinal>0&&used.Add(ordinal))continue;
+            int next=1;while(!used.Add(next))next++;
+            int index=Participants.FindIndex(item=>string.Equals(item.ParticipantId,participant.ParticipantId,StringComparison.OrdinalIgnoreCase));
+            Participants[index]=participant with{AutomaticNameOrdinal=next};
+            changed=true;
+        }
+        int highest=used.Count==0?0:used.Max();
+        int minimumNext=highest>=int.MaxValue-1?int.MaxValue:highest+1;
+        if(NextAutomaticNameOrdinal<minimumNext||NextAutomaticNameOrdinal<=0)
+        {NextAutomaticNameOrdinal=minimumNext;changed=true;}
+        changed|=ModelParticipantCatalog.NormalizeDisplayNames(Participants);
+        return changed;
+    }
+
+    bool NormalizeParticipantDisplayNames()=>ModelParticipantCatalog.NormalizeDisplayNames(Participants);
+
+    internal bool RemoveOpenAiParticipant(string participantId)
+    {
+        RetiredParticipantIds??=new();
+        bool removed=ModelParticipantCatalog.Retire(Participants,RetiredParticipantIds,participantId);
+        if(removed)OpenAiParticipantProfiles.NormalizeRetired(RetiredParticipantIds);
+        return removed;
+    }
+
+    internal OpenAiParticipantProfile GetOpenAiProfile(string participantId)
+        =>ModelParticipantCatalog.Find(Participants,participantId)?.OpenAiProfile??new();
+
+    internal void SetOpenAiProfile(string participantId,OpenAiParticipantProfile profile)
+    {
+        int index=Participants.FindIndex(x=>string.Equals(x.ParticipantId,participantId,StringComparison.OrdinalIgnoreCase));
+        if(index<0||!string.Equals(Participants[index].SourceKind,ModelSourceKind.OpenAiApi,StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"OpenAI API participant '{participantId}' was not found.");
+        Participants[index]=Participants[index] with{OpenAiProfile=profile with{MaxTokens=Math.Max(0,profile.MaxTokens)}};
+    }
+
+    internal void SetOpenAiModelReference(string participantId,string? modelId)
+    {
+        int index=Participants.FindIndex(x=>string.Equals(x.ParticipantId,participantId,StringComparison.OrdinalIgnoreCase));
+        if(index<0||!string.Equals(Participants[index].SourceKind,ModelSourceKind.OpenAiApi,StringComparison.OrdinalIgnoreCase))return;
+        var participant=Participants[index];
+        var selected=string.IsNullOrWhiteSpace(modelId)?null:modelId.Trim();
+        var profile=participant.OpenAiProfile??new();
+        if(string.Equals(participantId,ModelParticipantCatalog.ApiParticipantId,StringComparison.OrdinalIgnoreCase)&&selected!=null)
+            profile=new(){MaxTokens=OpenAiMaxTokens?.GetValueOrDefault(selected)??0,
+                ReasoningEffort=OpenAiReasoningEfforts?.GetValueOrDefault(selected)};
+        ModelParticipantCatalog.SetReference(Participants,participantId,selected);
+        index=Participants.FindIndex(x=>string.Equals(x.ParticipantId,participantId,StringComparison.OrdinalIgnoreCase));
+        if(index>=0)Participants[index]=Participants[index] with{OpenAiProfile=profile};
+    }
+
+    internal void NormalizeOpenAiProfiles()
+    {
+        RetiredParticipantIds??=new();
+        OpenAiParticipantProfiles.NormalizeRetired(RetiredParticipantIds);
+        Participants=ModelParticipantCatalog.Normalize(Participants);
+        Participants.RemoveAll(x=>RetiredParticipantIds.Contains(x.ParticipantId,StringComparer.OrdinalIgnoreCase));
+        for(int i=0;i<Participants.Count;i++)
+        {
+            var participant=Participants[i];
+            if(!string.Equals(participant.SourceKind,ModelSourceKind.OpenAiApi,StringComparison.OrdinalIgnoreCase)||participant.OpenAiProfile!=null)continue;
+            string? modelReference=participant.ModelReference;
+            var profile=string.Equals(participant.ParticipantId,ModelParticipantCatalog.ApiParticipantId,StringComparison.OrdinalIgnoreCase)
+                ?new OpenAiParticipantProfile
+                {
+                    MaxTokens=modelReference is {Length:>0}?OpenAiMaxTokens?.GetValueOrDefault(modelReference)??0:0,
+                    ReasoningEffort=modelReference is {Length:>0}?OpenAiReasoningEfforts?.GetValueOrDefault(modelReference):null
+                }
+                :new OpenAiParticipantProfile();
+            Participants[i]=participant with{OpenAiProfile=profile};
+        }
+    }
+}
+
+static class OpenAiParticipantProfiles
+{
+    internal static void NormalizeRetired(List<string> retired)
+    {
+        var unique=retired.Where(x=>!string.IsNullOrWhiteSpace(x)).Select(x=>x.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        retired.Clear();retired.AddRange(unique);
     }
 }
 

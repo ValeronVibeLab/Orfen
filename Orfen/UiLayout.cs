@@ -15,6 +15,7 @@ public static class UiLayout
     public const double MainInset=12, ColumnGrip=8, SectionGap=8, ActionGap=8;
     public const double ModelSwitchWidth=40, ModelSwitchHeight=22, ModelSwitchThumb=16, ModelSwitchTravel=18;
     public const double ChatRailWidth=204, RailHandle=24, ModelPowerWidth=136, SendWidth=152;
+    public static GridLength ModelPowerColumn=>new(ModelPowerWidth);
     public const double PromptLineHeight=64, ConversationSide=38, StatusWidth=216;
     public const double OperationRowHeight=48, TaskSummaryHeight=72;
     public const double MinLeft=560, MinRight=544, SplitThreshold=MinLeft+ColumnGrip+MinRight;

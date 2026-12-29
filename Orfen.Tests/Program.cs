@@ -5,6 +5,7 @@ using Orfen;
 if (args.Length==2 && args[0]=="--chat-visual") return ChatVisualUiCheck.Run(args[1]);
 if (args.Length==2&&args[0]=="--model-header-visual") return ModelPanelUiCheck.CaptureHeader(args[1]);
 if (args.Contains("--model-panel-ui")) return ModelPanelUiCheck.Run();
+if (args.Contains("--participant-ui")) return ParticipantUiCheck.Run();
 if (args.Contains("--chat-scroll-ui")) return ChatScrollUiCheck.Run(args.Contains("--keep-open"),args.Contains("--strict"));
 if (args.Contains("--chat-delete-ui")) return ChatDeletionUiCheck.Run(false);
 if (args.Contains("--chat-delete-restore")) return ChatDeletionUiCheck.Run(true);
@@ -28,6 +29,8 @@ if (args.Contains("--clean-mode-live")) { CleanModeChecks.CheckLive(); return 0;
 if (args.Contains("--clean-mode")) { await CleanModeChecks.Run(); return 0; }
 if (args.Contains("--stage-one")) { StageOneChecks.Unit(); return 0; }
 if (args.Contains("--stage-four")) { StageFourChecks.Unit(); return 0; }
+if (args.Contains("--participant-identity")) { ParticipantIdentityChecks.Unit(); return 0; }
+if (args.Contains("--participant-context")) { ParticipantContextChecks.Unit(); return 0; }
 if (args.Length == 2 && args[0] == "--api-budget-replay") { ResponsesChecks.ReplayBudget(args[1]); return 0; }
 if (args.Contains("--operation-state")) { OperationStateChecks(); return 0; }
 if (args.Contains("--process-diagnostic")) { ProcessDiagnosticChecks(); return 0; }
@@ -77,9 +80,12 @@ var tests = new (string Name, Action Body)[]
     ("Markdown streaming", ChatStreamingChecks.Run),
     ("Markdown syntax and copy", ChatSyntaxChecks.Run),
     ("Reasoning template and profile", ThinkingChecks.Unit),
+    ("OpenAI API transport compatibility", () => ResponsesChecks.Run().GetAwaiter().GetResult()),
     ("Stage 2 monitoring aggregation and export", StageTwoChecks.Unit),
     ("Stage 4 hybrid integration", StageFourChecks.Unit),
     ("Stage 1 budget and memory permissions", StageOneChecks.Unit),
+    ("Stable participant display identity", ParticipantIdentityChecks.Unit),
+    ("Unified participant context and authorship", ParticipantContextChecks.Unit),
     ("Stable history window boundary", () => HistoryBoundaryChecks.Run().GetAwaiter().GetResult()),
     ("Adaptive CPU calibration core", CpuCalibrationChecks.Run),
     ("Memory read omits identical analysis only", MemoryReadDuplicateFields),

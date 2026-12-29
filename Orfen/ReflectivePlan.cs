@@ -154,12 +154,47 @@ public sealed class ReflectivePlan
         RemoveTransportFields(copy);
         return JsonSerializer.SerializeToElement(copy);
     }
-    public string ReadMessages(JsonElement args)
+    public string ReadMessages(JsonElement args)=>ReadMessages(args,null);
+    internal string ReadMessages(JsonElement args,IReadOnlyList<TaskMemorySession.ProtectedTaskMessage>? protectedMessages)
     {
-        int start=args.TryGetProperty("message_start",out var a)&&a.TryGetInt32(out int n)?Math.Clamp(n,1,messages.Count+1):1;
+        string? query=args.TryGetProperty("query",out var queryValue)&&queryValue.ValueKind==JsonValueKind.String?queryValue.GetString():null;
+        bool recent=args.TryGetProperty("recent",out var recentValue)&&recentValue.ValueKind==JsonValueKind.True;
+        if(query?.Length>1000)return "ERROR: query is too long";
         int limit=args.TryGetProperty("limit",out var b)&&b.TryGetInt32(out int l)?Math.Clamp(l,1,20):5;
-        var page=messages.Skip(start-1).Take(limit).Select((m,i)=>new{number=start+i,message=MessageForModel(m)}).ToArray();
-        return Encode(new{messages=page,total=messages.Count,next_start=start+page.Length<=messages.Count?(int?)(start+page.Length):null});
+        var all=new List<JsonElement>();var seenIds=new HashSet<Guid>();var seenContent=new HashSet<string>(StringComparer.Ordinal);
+        if(protectedMessages!=null)
+            foreach(var item in protectedMessages)
+            {
+                string key=item.Role+"\n"+item.Content;
+                if(item.MessageId!=Guid.Empty&&!seenIds.Add(item.MessageId)||!seenContent.Add(key))continue;
+                all.Add(JsonSerializer.SerializeToElement(new{ id=item.MessageId,role=item.Role,content=item.Content,
+                    participant_id=item.ParticipantId,model=item.ModelName,protected_task_context=true }));
+            }
+        foreach(var item in messages)
+        {
+            Guid? id=item.TryGetProperty("Id",out var idValue)&&idValue.TryGetGuid(out var parsedId)?parsedId:
+                item.TryGetProperty("id",out idValue)&&idValue.TryGetGuid(out parsedId)?parsedId:null;
+            string role=item.TryGetProperty("role",out var roleValue)?roleValue.GetString()??"unknown":"unknown";
+            string content=item.TryGetProperty("content",out var contentValue)?contentValue.ValueKind==JsonValueKind.String?contentValue.GetString()??"":contentValue.GetRawText():item.GetRawText();
+            if(id is Guid messageId&&!seenIds.Add(messageId)||!seenContent.Add(role+"\n"+content))continue;
+            all.Add(item);
+        }
+        IEnumerable<JsonElement> selected=all;
+        if(!string.IsNullOrWhiteSpace(query))selected=selected.Where(item=>item.GetRawText().Contains(query,StringComparison.OrdinalIgnoreCase));
+        if(recent)selected=selected.TakeLast(limit);
+        var matches=selected.ToArray();
+        int start=args.TryGetProperty("message_start",out var a)&&a.TryGetInt32(out int n)?Math.Clamp(n,1,matches.Length+1):1;
+        var page=matches.Skip(start-1).Take(limit).Select((m,i)=>new{number=start+i,message=CompactMessage(MessageForModel(m))}).ToArray();
+        return Encode(new{messages=page,total=matches.Length,next_start=start+page.Length<=matches.Length?(int?)(start+page.Length):null,
+            query=string.IsNullOrWhiteSpace(query)?null:query,recent});
+    }
+    static JsonElement CompactMessage(JsonElement message)
+    {
+        if(!message.TryGetProperty("content",out var content)||content.ValueKind!=JsonValueKind.String)return message;
+        string text=content.GetString()??string.Empty;
+        if(text.StartsWith("[Prior participant actions;",StringComparison.Ordinal)&&text.Length>768)
+            return JsonSerializer.SerializeToElement(new{role="user",content=text[..768]+"… Full operation results are available through history_search scope=operations."});
+        return message;
     }
     public void Accept(string plan)
     {

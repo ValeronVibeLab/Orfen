@@ -87,7 +87,7 @@
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <TextBlock Text="{Binding Path=(local:ModelPickerPresentation.Kind),RelativeSource={RelativeSource TemplatedParent}}" Style="{StaticResource ModelPickerKindLabelStyle}" FontSize="12" FontWeight="Normal" VerticalAlignment="Center"/>
                 <Border Grid.Column="1" Width="1" Height="14" Background="{StaticResource BorderBrush595365}" Margin="8,0"/>
-                <TextBlock Grid.Column="2" Text="{Binding SelectionBoxItem,RelativeSource={RelativeSource TemplatedParent}}" Foreground="{TemplateBinding Foreground}" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Grid.Column="2" Text="{Binding Path=(local:ModelPickerPresentation.DisplayText),RelativeSource={RelativeSource TemplatedParent}}" Foreground="{TemplateBinding Foreground}" TextTrimming="CharacterEllipsis"/>
                 <TextBlock Grid.Column="2" x:Name="PickerPlaceholder" Visibility="Collapsed" Text="{TemplateBinding Uid}" Foreground="{StaticResource ModelMutedTextBrush}" FontWeight="Normal" TextTrimming="CharacterEllipsis"/>
               </Grid>
               <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
@@ -149,27 +149,24 @@
  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
  <Border x:Name="ModelFrame" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0" CornerRadius="{x:Static local:UiLayout.ContentPanelCorners}" Padding="{x:Static local:UiLayout.PanelPadding}" Margin="{x:Static local:UiLayout.SectionGapMargin}">
   <Grid x:Name="Utilities">
-   <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="8"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-   <Grid Grid.Column="0" Grid.RowSpan="3" Margin="0,0,12,0">
-    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <Grid.RowDefinitions><RowDefinition Height="32"/><RowDefinition Height="8"/><RowDefinition Height="32"/></Grid.RowDefinitions>
-    <TextBlock x:Name="LocalModelLabel" Grid.RowSpan="3" Text="Chat" VerticalAlignment="Center" Margin="4,0,20,0" FontSize="{x:Static local:UiTypography.AuxiliaryTitle}" FontWeight="{x:Static local:UiTypography.Strong}" Foreground="{StaticResource TextBrushA0A0A0}"/>
-    <StackPanel x:Name="LocalOrderControls" Grid.Column="1" VerticalAlignment="Center" Margin="0,0,6,0">
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <StackPanel x:Name="ParticipantRowsHost">
+    <Grid x:Name="LocalParticipantRow" Visibility="Collapsed" Height="{x:Static local:UiLayout.ButtonHeight}" Margin="0,0,0,8">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/><ColumnDefinition Width="{x:Static local:UiLayout.ModelPowerColumn}"/><ColumnDefinition Width="34"/></Grid.ColumnDefinitions>
+    <Grid x:Name="LocalParticipantControls" Grid.Column="0">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/><ColumnDefinition Width="42"/></Grid.ColumnDefinitions>
+     <TextBlock x:Name="LocalModelLabel" Text="Chat" VerticalAlignment="Center" Margin="4,0,8,0" FontSize="{x:Static local:UiTypography.AuxiliaryTitle}" FontWeight="{x:Static local:UiTypography.Strong}" Foreground="{StaticResource TextBrushA0A0A0}"/>
+     <StackPanel x:Name="LocalOrderControls" Grid.Column="1" VerticalAlignment="Center" Margin="0,0,3,0">
       <Button x:Name="LocalUpButton" Tag="local-gguf" Content="▲" Click="ModelOrderUp_Click" Style="{StaticResource ModelOrderButtonStyle}"/>
       <Button x:Name="LocalDownButton" Tag="local-gguf" Content="▼" Click="ModelOrderDown_Click" Style="{StaticResource ModelOrderButtonStyle}"/>
-    </StackPanel>
-    <StackPanel x:Name="ApiOrderControls" Grid.Row="2" Grid.Column="1" VerticalAlignment="Center" Margin="0,0,6,0">
-      <Button x:Name="ApiUpButton" Tag="openai-api" Content="▲" Click="ModelOrderUp_Click" Style="{StaticResource ModelOrderButtonStyle}"/>
-      <Button x:Name="ApiDownButton" Tag="openai-api" Content="▼" Click="ModelOrderDown_Click" Style="{StaticResource ModelOrderButtonStyle}"/>
-    </StackPanel>
-    <ToggleButton Grid.Column="2" x:Name="LocalParticipation" Style="{StaticResource ModelParticipationSwitchStyle}" AutomationProperties.Name="Local GGUF" Click="Participation_Click" VerticalAlignment="Center"/>
-    <ToggleButton Grid.Row="2" Grid.Column="2" x:Name="ApiParticipation" Style="{StaticResource ModelParticipationSwitchStyle}" AutomationProperties.Name="OpenAI API" Click="Participation_Click" VerticalAlignment="Center"/>
-   </Grid>
-   <ComboBox Grid.Column="1" Margin="0,0,8,0" x:Name="ModelSelectionPanel" local:ModelPickerPresentation.Kind="Local GGUF" Style="{StaticResource ModelPickerStyle}" FontSize="15" FontWeight="{x:Static local:UiTypography.Emphasis}" DropDownOpened="LocalPicker_Opened" SelectionChanged="LocalPicker_SelectionChanged"/>
-   <Button Grid.Column="2" Width="{x:Static local:UiLayout.ModelPowerWidth}" MinWidth="0" Margin="0" x:Name="LoadButton" Content="Load" Click="ModelPower_Click" Style="{StaticResource LoadModelButtonStyle}" Height="{x:Static local:UiLayout.ButtonHeight}"/>
-   <ComboBox Grid.Row="2" Grid.Column="1" Margin="0,0,8,0" x:Name="OpenAiModelBox" local:ModelPickerPresentation.Kind="OpenAI API" Style="{StaticResource ModelPickerStyle}" FontSize="15" FontWeight="{x:Static local:UiTypography.Emphasis}" DropDownOpened="OpenAiPicker_Opened" SelectionChanged="OpenAiModel_SelectionChanged"/>
-   <Button Grid.Row="2" Grid.Column="2" Width="{x:Static local:UiLayout.ModelPowerWidth}" MinWidth="0" Margin="0" x:Name="ApiPowerButton" Content="Connect API" Click="ModelPower_Click" Style="{StaticResource ApiModelButtonStyle}" Height="{x:Static local:UiLayout.ButtonHeight}"/>
+     </StackPanel>
+     <ToggleButton Grid.Column="2" x:Name="LocalParticipation" Uid="local-gguf" Style="{StaticResource ModelParticipationSwitchStyle}" AutomationProperties.Name="Local GGUF" Click="Participation_Click" VerticalAlignment="Center"/>
+    </Grid>
+    <ComboBox Grid.Column="1" Margin="0,0,8,0" x:Name="ModelSelectionPanel" local:ModelPickerPresentation.Kind="Local GGUF" Style="{StaticResource ModelPickerStyle}" FontSize="15" FontWeight="{x:Static local:UiTypography.Emphasis}" DropDownOpened="LocalPicker_Opened" SelectionChanged="LocalPicker_SelectionChanged"/>
+    <Button Grid.Column="2" Width="{x:Static local:UiLayout.ModelPowerWidth}" MinWidth="0" Margin="0" x:Name="LoadButton" Content="Load" Click="ModelPower_Click" Style="{StaticResource LoadModelButtonStyle}" Height="{x:Static local:UiLayout.ButtonHeight}"/>
+    </Grid>
+   </StackPanel>
+   <Button Grid.Row="1" x:Name="AddApiParticipantButton" Content="＋  Add API participant" Click="AddApiParticipant_Click" HorizontalAlignment="Left" Margin="4,8,0,0" Padding="10,4" MinHeight="{x:Static local:UiLayout.ButtonHeight}" Style="{StaticResource ApiModelButtonStyle}"/>
   </Grid>
  </Border>
  <DockPanel x:Name="CompactNav" Grid.Row="1" Height="32" Margin="{x:Static local:UiLayout.SectionGapMargin}" Visibility="Collapsed">

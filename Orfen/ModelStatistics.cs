@@ -14,7 +14,10 @@ public sealed class ModelResponseMeasurement
     public double? TaskSeconds {get;set;}
     public Guid MessageId { get; set; }
     public string ModelKey { get; set; } = string.Empty;
+    public string? ParticipantId { get; set; }
     public string ModelName { get; set; } = string.Empty;
+    /// <summary>Resolved participant label captured when the measurement was recorded.</summary>
+    public string? ParticipantDisplayName { get; set; }
     public string? ModelSize { get; set; }
     public string? Quantization { get; set; }
     public int? InputTokens { get; set; }
@@ -52,6 +55,8 @@ public static class ModelIdentity
 public static class ChatStatisticsFormatter
 {
     static string TokenCount(int value)=>value.ToString(CultureInfo.InvariantCulture);
+    static string MeasurementKey(ModelResponseMeasurement value)=>string.IsNullOrWhiteSpace(value.ParticipantId)
+        ?value.ModelKey:value.ParticipantId+"\u001f"+value.ModelKey;
 
     public static string? FormatMessage(ModelResponseMeasurement? measurement)
     {
@@ -65,7 +70,8 @@ public static class ChatStatisticsFormatter
         if(values.Count==0)return null;
         string transport=measurement.ModelKey.StartsWith("openai:",StringComparison.OrdinalIgnoreCase)?"API":
             string.IsNullOrWhiteSpace(measurement.ModelKey)?AppText.Pick("Модель","Model"):"GGUF";
-        return transport+" · "+string.Join(" · ",values);
+        string? display=ChatAttribution.ParticipantDisplayLabel(measurement.ParticipantDisplayName,measurement.ModelName);
+        return (string.IsNullOrWhiteSpace(display)?transport:display+" · "+transport)+" · "+string.Join(" · ",values);
     }
 
     public static string? FormatMessageDetails(ModelResponseMeasurement? measurement)=>
@@ -74,8 +80,10 @@ public static class ChatStatisticsFormatter
     public static string? FormatConversationSummary(IReadOnlyCollection<ModelResponseMeasurement> measurements)
     {
         if(measurements.Count==0)return null;
-        var groups=measurements.GroupBy(x=>x.ModelKey.StartsWith("openai:",StringComparison.OrdinalIgnoreCase)?"API":
-            string.IsNullOrWhiteSpace(x.ModelKey)?AppText.Pick("Модель","Model"):"GGUF",StringComparer.OrdinalIgnoreCase);
+        bool disambiguateParticipants=measurements.Where(x=>!string.IsNullOrWhiteSpace(x.ParticipantId))
+            .GroupBy(x=>x.ModelKey,StringComparer.OrdinalIgnoreCase)
+            .Any(group=>group.Select(x=>x.ParticipantId).Distinct(StringComparer.OrdinalIgnoreCase).Count()>1);
+        var groups=measurements.GroupBy(MeasurementKey,StringComparer.OrdinalIgnoreCase);
         var parts=new List<string>();
         foreach(var group in groups)
         {
@@ -85,7 +93,16 @@ public static class ChatStatisticsFormatter
             if(entries.All(x=>x.OutputTokens.HasValue))values.Add($"{AppText.Pick("выход","output")} {entries.Sum(x=>x.OutputTokens!.Value):N0}");
             if(entries.All(x=>x.CachedTokens.HasValue))values.Add($"{AppText.Pick("кеш (в составе входа)","cached (included in input)")} {entries.Sum(x=>x.CachedTokens!.Value):N0}");
             if(entries.All(x=>x.ReasoningTokens.HasValue))values.Add($"{AppText.Pick("рассуждение (в составе выхода)","reasoning (included in output)")} {entries.Sum(x=>x.ReasoningTokens!.Value):N0}");
-            if(values.Count>0)parts.Add(group.Key+" · "+string.Join(" · ",values));
+            if(values.Count>0)
+            {
+                var first=entries[0];
+                string transport=first.ModelKey.StartsWith("openai:",StringComparison.OrdinalIgnoreCase)?"API":
+                    string.IsNullOrWhiteSpace(first.ModelKey)?AppText.Pick("Модель","Model"):"GGUF";
+                string? display=ChatAttribution.ParticipantDisplayLabel(first.ParticipantDisplayName,first.ModelName);
+                if(disambiguateParticipants&&string.IsNullOrWhiteSpace(first.ParticipantDisplayName)&&!string.IsNullOrWhiteSpace(first.ParticipantId))
+                    display=string.IsNullOrWhiteSpace(display)?first.ParticipantId:display+" · "+first.ParticipantId;
+                parts.Add((string.IsNullOrWhiteSpace(display)?transport:display+" · "+transport)+" · "+string.Join(" · ",values));
+            }
         }
         return parts.Count==0?null:string.Join(" | ",parts);
     }
@@ -96,7 +113,10 @@ public static class ChatStatisticsFormatter
         if (completed.Length == 0) return null;
 
         var result = new StringBuilder();
-        if(completed.Select(x=>x.ModelKey).Distinct(StringComparer.OrdinalIgnoreCase).Count()>1)
+        bool disambiguateParticipants=completed.Where(x=>!string.IsNullOrWhiteSpace(x.ParticipantId))
+            .GroupBy(x=>x.ModelKey,StringComparer.OrdinalIgnoreCase)
+            .Any(group=>group.Select(x=>x.ParticipantId).Distinct(StringComparer.OrdinalIgnoreCase).Count()>1);
+        if(completed.Select(MeasurementKey).Distinct(StringComparer.OrdinalIgnoreCase).Count()>1)
         {
             result.AppendLine(AppText.Pick("Итого по диалогу","Conversation total"));
             if(completed.All(x=>x.InputTokens.HasValue))
@@ -104,15 +124,16 @@ public static class ChatStatisticsFormatter
             if(completed.All(x=>x.OutputTokens.HasValue))
                 result.AppendLine($"{AppText.Pick("Выходные токены","Output tokens")}: {completed.Sum(x=>x.OutputTokens!.Value):N0}");
         }
-        foreach (var group in completed.GroupBy(x => x.ModelKey, StringComparer.OrdinalIgnoreCase))
+        foreach (var group in completed.GroupBy(MeasurementKey, StringComparer.OrdinalIgnoreCase))
         {
             var entries = group.ToArray();
             var first = entries[0];
             if (result.Length > 0) result.AppendLine().AppendLine();
             result.AppendLine("---").AppendLine().AppendLine(AppText.Pick("Статистика Orfen","Orfen Statistics")).AppendLine();
-            var model = first.ModelName;
+            var model = ChatAttribution.ParticipantDisplayLabel(first.ParticipantDisplayName,first.ModelName)??first.ModelName;
             if (!string.IsNullOrWhiteSpace(first.ModelSize)) model += $" · {first.ModelSize}";
             if (!string.IsNullOrWhiteSpace(first.Quantization)) model += $" · {first.Quantization}";
+            if(string.IsNullOrWhiteSpace(first.ParticipantDisplayName)&&disambiguateParticipants&&!string.IsNullOrWhiteSpace(first.ParticipantId))model+=$" · {first.ParticipantId}";
             result.AppendLine($"{AppText.Pick("Модель","Model")}: {model}").AppendLine();
             result.AppendLine($"{AppText.Pick("Ответов модели","Model responses")}: {entries.Length:N0}");
             if (entries.All(x => x.InputTokens.HasValue)) result.AppendLine($"{AppText.Pick("Обработано входных токенов","Input tokens processed")}: {entries.Sum(x => x.InputTokens!.Value):N0}");

@@ -24,8 +24,8 @@ internal static class SettingsSnapshotChecks
             LocalModelHistory = [new("private-model", privateRoot + @"\models\private-model.gguf")],
             Participants =
             [
-                new ModelParticipantSettings { ParticipantId = "local-gguf", SourceKind = ModelSourceKind.LocalGguf, ModelReference = privateRoot + @"\models\private-model.gguf", IsActive = true },
-                new ModelParticipantSettings { ParticipantId = "openai-api", SourceKind = ModelSourceKind.OpenAiApi, ModelReference = "gpt-test", IsActive = false }
+                new ModelParticipantSettings { ParticipantId = "local-gguf", SourceKind = ModelSourceKind.LocalGguf, ModelReference = privateRoot + @"\models\private-model.gguf", IsActive = true, AutomaticDisplayName="private-model", AutomaticNameOrdinal=1 },
+                new ModelParticipantSettings { ParticipantId = "openai-api", SourceKind = ModelSourceKind.OpenAiApi, ModelReference = "gpt-test", IsActive = false, DisplayNameOverride="Cloud reviewer", AutomaticDisplayName="gpt-test", AutomaticNameOrdinal=2 }
             ],
             ResponseProcessing = new ResponseProcessingPreferences { RemoveMarkdown = false, RemoveEmoji = true },
             AdditionalSettings = new Dictionary<string, JsonElement>
@@ -71,6 +71,11 @@ internal static class SettingsSnapshotChecks
             Check(modelParticipants[0].GetProperty("participantId").GetString() == "local-gguf" && modelParticipants[0].GetProperty("active").GetBoolean(),
                 "Participant order or active state missing");
             Check(!modelParticipants[1].GetProperty("active").GetBoolean(), "Inactive participant state missing");
+            Check(modelParticipants[1].GetProperty("displayNameOverride").GetString()=="Cloud reviewer"&&
+                  modelParticipants[1].GetProperty("automaticDisplayName").GetString()=="gpt-test"&&
+                  modelParticipants[1].GetProperty("automaticNameOrdinal").GetInt32()==2&&
+                  root.GetProperty("ModelSelection").GetProperty("nextAutomaticNameOrdinal").GetInt32()==3,
+                "Participant display-name settings missing from SettingsSnapshot.");
             var development = root.GetProperty("Development");
             Check(development.GetProperty("toolsEnabled").GetBoolean() && development.GetProperty("fullAccessEnabled").GetBoolean() &&
                 !development.GetProperty("restrictToWorkspace").GetBoolean(), "Development/access states missing");

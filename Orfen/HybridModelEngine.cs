@@ -10,25 +10,57 @@ namespace Orfen;
 
 public sealed partial class HybridModelEngine : ICpuCalibrationRuntimeHost
 {
-    readonly LlamaServer local; readonly OpenAiApiEngine cloud=new();
+    readonly LlamaServer local;
+    HttpClient cloudHttp;
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string,CloudParticipantRuntime> cloudRuntimes=new(StringComparer.OrdinalIgnoreCase);
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string,ContextState> cloudContextStates=new(StringComparer.OrdinalIgnoreCase);
     readonly string runtimeDirectoryPath;
     readonly SemaphoreSlim localRuntimeGate=new(1,1);
     volatile bool cpuCalibrationActive;
     string selectedTransport=ModelSourceKind.LocalGguf;
+    string selectedCloudParticipantId=ModelParticipantCatalog.ApiParticipantId;
     bool useCloud=>selectedTransport==ModelSourceKind.OpenAiApi;
+    OpenAiApiEngine cloud=>CloudRuntime(selectedCloudParticipantId).Engine;
+    string? cloudName=>CloudRuntime(selectedCloudParticipantId).Model;
+    Guid? cloudSession=>CloudRuntime(selectedCloudParticipantId).Session;
+
+    sealed class CloudParticipantRuntime(OpenAiApiEngine engine)
+    {
+        internal readonly OpenAiApiEngine Engine=engine;
+        internal readonly SemaphoreSlim Gate=new(1,1);
+        internal string? Model;
+        internal Guid? Session;
+    }
+
+    CloudParticipantRuntime CloudRuntime(string participantId)
+    {
+        if(string.IsNullOrWhiteSpace(participantId)||string.Equals(participantId,ModelParticipantCatalog.LocalParticipantId,StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("A non-empty OpenAI API participant ID is required.",nameof(participantId));
+        return cloudRuntimes.GetOrAdd(participantId,id=>
+        {
+            var engine=new OpenAiApiEngine(cloudHttp);
+            engine.StatusChanged+=(s,e)=>StatusChanged?.Invoke(this,e);
+            return new(engine);
+        });
+    }
     internal void SelectTransport(string source)
     {
         EnsureNotCalibrating();
         var next=ModelSourceKind.Normalize(source);
-        if(next==selectedTransport)return;
+        if(next==ModelSourceKind.OpenAiApi)selectedCloudParticipantId=ModelParticipantCatalog.ApiParticipantId;
+        if(next==selectedTransport){MonitoringData.Activate(useCloud?cloudSession:localSession);return;}
         selectedTransport=next;
         MonitoringData.Activate(useCloud?cloudSession:localSession);
     }
     public event EventHandler<string>? StatusChanged;
-    public HybridModelEngine():this(null){}
-    public HybridModelEngine(string? runtimeDirectory){runtimeDirectoryPath=runtimeDirectory??AppContext.BaseDirectory;local=new LlamaServer(runtimeDirectoryPath);local.StatusChanged+=(s,e)=>StatusChanged?.Invoke(this,e);cloud.StatusChanged+=(s,e)=>StatusChanged?.Invoke(this,e);}
-    internal HybridModelEngine(string? runtimeDirectory,HttpClient cloudClient):this(runtimeDirectory)
-    {cloud=new OpenAiApiEngine(cloudClient);cloud.StatusChanged+=(s,e)=>StatusChanged?.Invoke(this,e);}
+    public HybridModelEngine():this(null,null){}
+    public HybridModelEngine(string? runtimeDirectory):this(runtimeDirectory,null){}
+    internal HybridModelEngine(string? runtimeDirectory,HttpClient? cloudClient)
+    {
+        runtimeDirectoryPath=runtimeDirectory??AppContext.BaseDirectory;local=new LlamaServer(runtimeDirectoryPath);
+        cloudHttp=cloudClient??new HttpClient{Timeout=Timeout.InfiniteTimeSpan};
+        local.StatusChanged+=(s,e)=>StatusChanged?.Invoke(this,e);
+    }
     internal AgentResourceSample ResourceSample()=>useCloud?AgentResourceSample.Capture(null):local.ResourceSample();
     internal void UseDiagnosticClient(HttpClient client,int contextSize=131072,string? model=null)
     {
@@ -40,13 +72,29 @@ public sealed partial class HybridModelEngine : ICpuCalibrationRuntimeHost
             MonitoringData.Ready(localSession.Value);
         }
     }
+    internal void UseDiagnosticCloudClient(HttpClient client)
+    {
+        cloudHttp=client;
+        foreach(var runtime in cloudRuntimes.Values)runtime.Engine.UseDiagnosticClient(client);
+    }
     public ThinkingSupport ThinkingSupport=>useCloud?ThinkingSupport.Unknown:local.ThinkingSupport; public bool SupportsThinking=>ThinkingSupport==ThinkingSupport.Supported; public bool SupportsSystemRole=>useCloud||local.SupportsSystemRole; public bool SupportsTools=>useCloud||local.SupportsTools; public int ContextSize=>useCloud?cloud.ContextSize:local.ContextSize; public bool IsCloud=>useCloud; internal string ProviderName=>useCloud?"OpenAI API":"llama-server";
     internal string? ActiveModelKey=>useCloud
         ?(cloudName==null?null:ModelIdentity.FromPath("openai:"+cloudName).Key)
-        :(localName==null?null:ModelIdentity.FromPath(localName).Key); internal string? CloudReasoningEffort=>cloud.ReasoningEffort; internal void SetCloudReasoningEffort(string? effort)=>cloud.SetReasoningEffort(effort);
-    internal void SetCloudMaxTokens(int value)=>cloud.MaxTokens=Math.Max(0,value);
+        :(localName==null?null:ModelIdentity.FromPath(localName).Key); internal string? CloudReasoningEffort=>cloud.ReasoningEffort;
+    internal string SelectedParticipantId=>useCloud?selectedCloudParticipantId:ModelParticipantCatalog.LocalParticipantId;
+    internal void SetCloudReasoningEffort(string? effort)=>SetCloudReasoningEffort(selectedCloudParticipantId,effort);
+    internal void SetCloudReasoningEffort(string participantId,string? effort)=>CloudRuntime(participantId).Engine.SetReasoningEffort(effort);
+    internal void SetCloudMaxTokens(int value)=>SetCloudMaxTokens(selectedCloudParticipantId,value);
+    internal void SetCloudMaxTokens(string participantId,int value)=>CloudRuntime(participantId).Engine.MaxTokens=Math.Max(0,value);
     internal bool IsLocalReady=>localName!=null&&local.IsRuntimeReady;
-    internal bool IsCloudReady=>cloudName!=null&&cloud.IsConfigured;
+    internal bool IsCloudReady=>IsCloudParticipantReady(selectedCloudParticipantId);
+    internal bool IsCloudParticipantReady(string participantId)
+        =>cloudRuntimes.TryGetValue(participantId,out var runtime)&&runtime.Model!=null&&runtime.Engine.IsConfigured;
+    internal string? CloudModelReference(string participantId)
+        =>IsCloudParticipantReady(participantId)&&cloudRuntimes.TryGetValue(participantId,out var runtime)?"openai:"+runtime.Model:null;
+    internal string? CloudModel(string participantId)
+        =>IsCloudParticipantReady(participantId)&&cloudRuntimes.TryGetValue(participantId,out var runtime)?runtime.Model:null;
+    internal int CloudMaxTokens=>cloud.MaxTokens;
     internal int MinimumOutput=>LaboratoryGenerationBudget.Minimum(useCloud?cloud.MaxTokens:local.ActiveMaxTokens);
     internal ModelProfile? ActiveLocalProfile=>useCloud?null:local.ActiveProfile;
     internal bool? ReportedLocalSystemRole=>useCloud?null:local.ReportedSystemRole;
@@ -77,8 +125,8 @@ public sealed partial class HybridModelEngine : ICpuCalibrationRuntimeHost
         SelectTransport(ModelSourceKind.OpenAiApi);
         return ConnectCloudAsync(model,effort);
     }
-    Guid? localSession,cloudSession;
-    string? localName,cloudName;
+    Guid? localSession;
+    string? localName;
     internal async Task ConnectLocalAsync(string model,ModelProfile? profile=null)
     {
         await localRuntimeGate.WaitAsync();
@@ -101,15 +149,27 @@ public sealed partial class HybridModelEngine : ICpuCalibrationRuntimeHost
         catch { if(id is Guid failed)MonitoringData.Unloaded(failed);throw; }
     }
     internal async Task ConnectCloudAsync(string model,string? effort=null)
+        =>await ConnectCloudAsync(ModelParticipantCatalog.ApiParticipantId,model,effort,0).ConfigureAwait(true);
+    internal async Task ConnectCloudAsync(string participantId,string model,string? effort=null,int maxTokens=0)
     {
         EnsureNotCalibrating();
-        Guid? id=MonitoringData.Loading("OpenAI API",model,()=>AgentResourceSample.Capture(null),activate:useCloud);
+        var runtime=CloudRuntime(participantId);
+        await runtime.Gate.WaitAsync().ConfigureAwait(true);
         try
         {
-            await cloud.StartAsync(model,effort);cloudName=model;cloudSession=id;
-            if(id is Guid active)MonitoringData.Ready(active);
+            Guid? id=MonitoringData.Loading("OpenAI API",model,()=>AgentResourceSample.Capture(null),activate:useCloud&&
+                string.Equals(selectedCloudParticipantId,participantId,StringComparison.OrdinalIgnoreCase));
+            try
+            {
+                await runtime.Engine.StartAsync(model,effort).ConfigureAwait(true);
+                runtime.Engine.MaxTokens=Math.Max(0,maxTokens);
+                if(runtime.Session is Guid previous)MonitoringData.Unloaded(previous);
+                runtime.Model=model;runtime.Session=id;
+                if(id is Guid active)MonitoringData.Ready(active);
+            }
+            catch { if(id is Guid failed)MonitoringData.Unloaded(failed);throw; }
         }
-        catch { if(id is Guid failed)MonitoringData.Unloaded(failed);throw; }
+        finally{runtime.Gate.Release();}
     }
     internal async Task DisconnectLocalAsync()
     {
@@ -123,16 +183,51 @@ public sealed partial class HybridModelEngine : ICpuCalibrationRuntimeHost
     }
     async Task DisconnectLocalCoreAsync()
     {try { await local.StopAsync(); } finally { if(localSession is Guid id)MonitoringData.Unloaded(id);localSession=null;localName=null; }}
-    internal async Task DisconnectCloudAsync()
+    internal Task DisconnectCloudAsync()=>DisconnectCloudAsync(ModelParticipantCatalog.ApiParticipantId);
+    internal async Task DisconnectCloudAsync(string participantId)
     {
-        try { await cloud.StopAsync(); }
-        finally { if(cloudSession is Guid id)MonitoringData.Unloaded(id);cloudSession=null;cloudName=null; }
+        if(!cloudRuntimes.TryGetValue(participantId,out var runtime))return;
+        await runtime.Gate.WaitAsync().ConfigureAwait(true);
+        try
+        {
+            try { await runtime.Engine.StopAsync().ConfigureAwait(true); }
+            finally
+            {
+                if(runtime.Session is Guid id)MonitoringData.Unloaded(id);
+                runtime.Session=null;runtime.Model=null;
+            }
+        }
+        finally{runtime.Gate.Release();}
     }
     public Task StopAsync()=>useCloud?DisconnectCloudAsync():DisconnectLocalAsync();
     internal async Task StopAllAsync()
     {
-        try { await DisconnectCloudAsync(); }
+        try
+        {
+            foreach(var participantId in cloudRuntimes.Keys.ToArray())
+                try{await DisconnectCloudAsync(participantId).ConfigureAwait(true);}
+                catch(Exception error){AppDiagnostics.Log($"cloud participant shutdown failed: participant={participantId}, error={error.GetType().Name}");}
+        }
         finally { await DisconnectLocalAsync(); MonitoringData.Unloaded(); }
+    }
+
+    internal void SelectParticipant(string participantId,string source)
+    {
+        EnsureNotCalibrating();
+        if(string.Equals(source,ModelSourceKind.LocalGguf,StringComparison.OrdinalIgnoreCase))
+        {
+            if(!string.Equals(participantId,ModelParticipantCatalog.LocalParticipantId,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"Unsupported local participant '{participantId}'.");
+            selectedTransport=ModelSourceKind.LocalGguf;
+        }
+        else if(string.Equals(source,ModelSourceKind.OpenAiApi,StringComparison.OrdinalIgnoreCase))
+        {
+            _=CloudRuntime(participantId);
+            selectedTransport=ModelSourceKind.OpenAiApi;
+            selectedCloudParticipantId=participantId;
+        }
+        else throw new InvalidOperationException($"Unsupported model source '{source}'.");
+        MonitoringData.Activate(useCloud?cloudSession:localSession);
     }
     internal void UpdateLocalGenerationSettings(ModelProfile profile){EnsureNotCalibrating();local.UpdateGenerationSettings(profile);}
     public void UpdateGenerationSettings(ModelProfile profile){EnsureNotCalibrating();if(!useCloud)local.UpdateGenerationSettings(profile);}
@@ -163,8 +258,8 @@ public sealed partial class HybridModelEngine : ICpuCalibrationRuntimeHost
     {lock(historyWindowLock)foreach(var pair in historyWindows.Where(x=>x.Key.Chat==chatId))pair.Value.Reset();}
     internal void ForgetHistoryWindows(Guid chatId)
     {lock(historyWindowLock)foreach(var key in historyWindows.Keys.Where(x=>x.Chat==chatId).ToArray())historyWindows.Remove(key);}
-    readonly ContextState localState=new(),cloudState=new();
-    ContextState Context=>useCloud?cloudState:localState;
+    readonly ContextState localState=new();
+    ContextState Context=>useCloud?cloudContextStates.GetOrAdd(selectedCloudParticipantId,_=>new ContextState()):localState;
     long? workingTokens {get=>Context.WorkingTokens;set=>Context.WorkingTokens=value;}
     int? excludedWorkingBlocks {get=>Context.ExcludedWorking;set=>Context.ExcludedWorking=value;}
     internal long? LastWorkingTokens=>workingTokens;
@@ -241,7 +336,7 @@ public sealed partial class HybridModelEngine : ICpuCalibrationRuntimeHost
         LiveApplicationEvents.Model.Value=useCloud?cloudName:localName==null?null:Path.GetFileName(localName);
         var output=new StringBuilder();
         var liveText=new LiveApplicationEvents.TextStream("Response");
-        LiveApplicationEvents.Data("Request",new{transport=ProviderName,thinking,context_window=ContextSize,reasoning_effort=useCloud?cloud.ReasoningEffort:null,max_tokens=useCloud?cloud.MaxTokens:local.ActiveMaxTokens,messages=m});
+        LiveApplicationEvents.Data("Request",new{participant_id=useCloud?selectedCloudParticipantId:ModelParticipantCatalog.LocalParticipantId,transport=ProviderName,thinking,context_window=ContextSize,reasoning_effort=useCloud?cloud.ReasoningEffort:null,max_tokens=useCloud?cloud.MaxTokens:local.ActiveMaxTokens,messages=m});
         try
         {
             int? excluded=ReferenceEquals(m,selectedChat)?excludedChat:null;
@@ -352,8 +447,9 @@ public static class OpenAiModelContextCatalog
 
 sealed partial class OpenAiApiEngine
 {
-    const string Endpoint="https://api.openai.com/v1/chat/completions"; readonly HttpClient http; string? model;
+    const string Endpoint="https://api.openai.com/v1/chat/completions"; HttpClient http; string? model;
     internal OpenAiApiEngine(HttpClient? client=null){http=client??new HttpClient{Timeout=Timeout.InfiniteTimeSpan};}
+    internal void UseDiagnosticClient(HttpClient client)=>http=client;
     internal int MaxTokens {get;set;}
     internal string? ReasoningEffort {get;private set;}
     // Chat Completions supports reasoning_effort on these reasoning model families.

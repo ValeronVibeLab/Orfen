@@ -169,10 +169,11 @@ public partial class LaboratoryPanel : System.Windows.Controls.UserControl
     static string FormatOperation(LaboratoryOperation operation)
     {
         var actor=(operation.Actor=="Модель"||operation.Actor=="Model")?AppText.DefaultModelLabel:operation.Actor;
+        var participantLabel=ChatAttribution.ParticipantDisplayLabel(operation.ParticipantDisplayName,operation.ModelName);
         var text=new StringBuilder()
             .AppendLine($"#{operation.Sequence} | {operation.Time:dd.MM.yyyy HH:mm:ss}")
             .AppendLine($"{AppText.Pick("Задача","Task")}: {operation.TaskGroupId?.ToString()??"—"}")
-            .AppendLine($"{AppText.Pick("Участник","Participant")}: {operation.ParticipantId??"—"}; {AppText.Pick("источник","source")}: {operation.ModelSource??"—"}; ModelKey: {operation.ModelKey??"—"}")
+            .AppendLine($"{AppText.Pick("Участник","Participant")}: {participantLabel??"—"}; {AppText.Pick("ID","ID")}: {operation.ParticipantId??"—"}; {AppText.Pick("источник","source")}: {operation.ModelSource??"—"}; ModelKey: {operation.ModelKey??"—"}")
             .AppendLine($"Diagnostic stage: {operation.DiagnosticStage??"tool operation"}; agent step: {operation.AgentStep}; turn: {(operation.TurnId==Guid.Empty?"n/a":operation.TurnId)}")
             .AppendLine($"{AppText.Pick("Исполнитель","Actor")}: {actor}")
             .AppendLine($"{AppText.Pick("Модель","Model")}: {operation.ModelName}")

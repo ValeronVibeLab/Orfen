@@ -29,7 +29,9 @@ internal static class ModelPanelUiCheck
                     if(moveUp.IsEnabled)moveUp.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                     typeof(MainWindow).GetField("selectedModelPath",BindingFlags.Instance|BindingFlags.NonPublic)!
                         .SetValue(window,Path.Combine(Path.GetTempPath(),"Qwen-Example.gguf"));
-                    var remote=Find<ComboBox>("OpenAiModelBox");remote.Items.Add("gpt-example");remote.SelectedItem="gpt-example";
+                    var remote=Find<ComboBox>("OpenAiModelBox");
+                    var preferences=(AppPreferences)typeof(MainWindow).GetField("appPreferences",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window)!;
+                    ModelParticipantCatalog.SetReference(preferences.Participants,ModelParticipantCatalog.ApiParticipantId,"openai:gpt-example");
                     typeof(MainWindow).GetMethod("UpdateModelSourceUi",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,null);
                     await Task.Delay(350);window.UpdateLayout();
                     var picker=Find<ComboBox>("ModelSelectionPanel");picker.IsDropDownOpen=true;
@@ -81,23 +83,22 @@ internal static class ModelPanelUiCheck
                     var apiPower=Find<Button>("ApiPowerButton");
                     var localPower=Find<Button>("LoadButton");
                     var pref=(AppPreferences)typeof(MainWindow).GetField("appPreferences",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window)!;
+                    var server=(HybridModelEngine)typeof(MainWindow).GetField("server",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window)!;
+                    ModelParticipantCatalog.SetReference(pref.Participants,ModelParticipantCatalog.ApiParticipantId,null);
                     remote.SelectedItem=null;
                     typeof(MainWindow).GetField("selectedModelPath",BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(window,null);
                     typeof(MainWindow).GetField("localLoadedPath",BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(window,null);
-                    typeof(MainWindow).GetField("cloudLoadedPath",BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(window,null);
                     typeof(MainWindow).GetMethod("UpdateModelSourceUi",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,null);
                     if(apiPower.IsEnabled||localPower.IsEnabled)
                         throw new Exception("Connect and load buttons must both be disabled when their model selections are empty");
                     const string syntheticLocalPath="C:\\model-state-ui-synthetic.gguf";
-                    var server=(HybridModelEngine)typeof(MainWindow).GetField("server",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window)!;
                     server.UseDiagnosticClient(new HttpClient(),8192,syntheticLocalPath);
                     typeof(MainWindow).GetField("localLoadedPath",BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(window,syntheticLocalPath);
                     typeof(MainWindow).GetField("selectedModelPath",BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(window,syntheticLocalPath);
-                    remote.Items.Add("gpt-example");remote.SelectedItem="gpt-example";
-                    server.ConnectCloudAsync("gpt-example").GetAwaiter().GetResult();
-                    typeof(MainWindow).GetField("cloudLoadedPath",BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(window,"openai:gpt-example");
-                    ModelParticipantCatalog.SetReference(pref.Participants,ModelParticipantCatalog.LocalParticipantId,syntheticLocalPath);
                     ModelParticipantCatalog.SetReference(pref.Participants,ModelParticipantCatalog.ApiParticipantId,"openai:gpt-example");
+                    typeof(MainWindow).GetMethod("UpdateModelSourceUi",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,null);
+                    server.ConnectCloudAsync("gpt-example").GetAwaiter().GetResult();
+                    ModelParticipantCatalog.SetReference(pref.Participants,ModelParticipantCatalog.LocalParticipantId,syntheticLocalPath);
                     typeof(MainWindow).GetMethod("SetParticipantActive",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,new object[]{ModelParticipantCatalog.LocalParticipantId,true});
                     typeof(MainWindow).GetMethod("SetParticipantActive",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,new object[]{ModelParticipantCatalog.ApiParticipantId,true});
                     typeof(MainWindow).GetMethod("UpdateModelSourceUi",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,null);
@@ -122,29 +123,36 @@ internal static class ModelPanelUiCheck
                     var settings=Find<Button>("ModelSettingsButton");
                     var localUp=Find<Button>("LocalUpButton");var localDown=Find<Button>("LocalDownButton");
                     var apiUp=Find<Button>("ApiUpButton");var apiDown=Find<Button>("ApiDownButton");
+                    var participantRows=Find<StackPanel>("ParticipantRowsHost");
                     pref.ModelOrder=[ModelSourceKind.LocalGguf,ModelSourceKind.OpenAiApi];
                     typeof(MainWindow).GetMethod("UpdateModelOrderUi",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,null);
                     void Move(Button arrow)=>arrow.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                    void CheckOrder(string first,ComboBox firstPicker,ComboBox secondPicker)
+                    FrameworkElement RowFor(string participantId)=>participantId==ModelParticipantCatalog.LocalParticipantId
+                        ?Find<Grid>("LocalParticipantRow")
+                        :participantRows.Children.OfType<FrameworkElement>().Single(row=>string.Equals(row.Tag as string,participantId,StringComparison.OrdinalIgnoreCase));
+                    void CheckOrder(string first)
                     {
-                        if(pref.ModelOrder[0]!=first||Grid.GetRow(firstPicker)!=0||Grid.GetRow(secondPicker)!=2)
+                        string firstId=first==ModelSourceKind.LocalGguf?ModelParticipantCatalog.LocalParticipantId:ModelParticipantCatalog.ApiParticipantId;
+                        string secondId=first==ModelSourceKind.LocalGguf?ModelParticipantCatalog.ApiParticipantId:ModelParticipantCatalog.LocalParticipantId;
+                        if(pref.ModelOrder[0]!=first||!ReferenceEquals(participantRows.Children[0],RowFor(firstId))||
+                            !ReferenceEquals(participantRows.Children[1],RowFor(secondId)))
                             throw new Exception("Visual order differs from preference");
                     }
-                    CheckOrder(ModelSourceKind.LocalGguf,picker,remote);
+                    CheckOrder(ModelSourceKind.LocalGguf);
                     if(localUp.IsEnabled||!localDown.IsEnabled||!apiUp.IsEnabled||apiDown.IsEnabled)
                         throw new Exception("Initial arrow boundary states");
-                    Move(apiUp);CheckOrder(ModelSourceKind.OpenAiApi,remote,picker);
+                    Move(apiUp);CheckOrder(ModelSourceKind.OpenAiApi);
                     if(apiUp.IsEnabled||!apiDown.IsEnabled||!localUp.IsEnabled||localDown.IsEnabled)
                         throw new Exception("Reordered arrow boundary states");
                     if(!AppPreferences.Load().ModelOrder.SequenceEqual(pref.ModelOrder))throw new Exception("Order was not saved");
-                    Move(localUp);CheckOrder(ModelSourceKind.LocalGguf,picker,remote);
+                    Move(localUp);CheckOrder(ModelSourceKind.LocalGguf);
                     var generating=typeof(MainWindow).GetField("gen",BindingFlags.Instance|BindingFlags.NonPublic)!;
                     using(var cancellation=new CancellationTokenSource())
                     {
                         generating.SetValue(window,cancellation);
                         typeof(MainWindow).GetMethod("UpdateModelOrderUi",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,null);
                         if(localUp.IsEnabled||localDown.IsEnabled||apiUp.IsEnabled||apiDown.IsEnabled)throw new Exception("Arrows enabled during generation");
-                        Move(apiUp);CheckOrder(ModelSourceKind.LocalGguf,picker,remote);
+                        Move(apiUp);CheckOrder(ModelSourceKind.LocalGguf);
                         generating.SetValue(window,null);
                     }
                     typeof(MainWindow).GetMethod("UpdateModelOrderUi",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,null);
@@ -171,23 +179,37 @@ internal static class ModelPanelUiCheck
                         !ReferenceEquals(history.Foreground,OrfenPalette.Get("NeutralActiveBrush")))throw new Exception("History on indicator");
                     if(Math.Abs(picker.ActualWidth-remote.ActualWidth)>1||Math.Abs(picker.ActualHeight-remote.ActualHeight)>1||!settings.IsVisible)
                         throw new Exception("Picker geometry");
-                    var apiConnection=typeof(MainWindow).GetField("cloudLoadedPath",BindingFlags.Instance|BindingFlags.NonPublic)!;
                     var updateSourceUi=typeof(MainWindow).GetMethod("UpdateModelSourceUi",BindingFlags.Instance|BindingFlags.NonPublic)!;
-                    apiConnection.SetValue(window,null);updateSourceUi.Invoke(window,null);
+                    void SetApiReady(bool ready)
+                    {
+                        if(ready)server.ConnectCloudAsync(participantId:ModelParticipantCatalog.ApiParticipantId,model:"gpt-example",effort:null,maxTokens:0).GetAwaiter().GetResult();
+                        else
+                        {
+                            server.DisconnectCloudAsync(ModelParticipantCatalog.ApiParticipantId).GetAwaiter().GetResult();
+                            typeof(MainWindow).GetMethod("SetParticipantActive",BindingFlags.Instance|BindingFlags.NonPublic)!
+                                .Invoke(window,new object[]{ModelParticipantCatalog.ApiParticipantId,false});
+                        }
+                        updateSourceUi.Invoke(window,null);
+                    }
+                    SetApiReady(false);
                     void CheckApiBorder(string resource)
                     {
                         updateSourceUi.Invoke(window,null);
                         if(!ReferenceEquals(remote.BorderBrush,OrfenPalette.Get(resource)))
-                            throw new Exception("API picker border does not match connection state");
+                        {
+                            var participant=ModelParticipantCatalog.Find(pref.Participants,ModelParticipantCatalog.ApiParticipantId);
+                            bool participantReady=(bool)typeof(MainWindow).GetMethod("ParticipantReady",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,new object[]{ModelParticipantCatalog.ApiParticipantId})!;
+                            throw new Exception($"API picker border does not match connection state: expected={resource}, actual={remote.BorderBrush}, runtime={server.CloudModelReference(ModelParticipantCatalog.ApiParticipantId)}, participantReady={participantReady}, saved={participant?.ModelReference}, active={participant?.IsActive}");
+                        }
                     }
                     CheckApiBorder("TextBrush686868");
-                    apiConnection.SetValue(window,"openai:gpt-example");
+                    SetApiReady(true);
                     CheckApiBorder("ModelApiStandbyBorderBrush");
                     if(!ReferenceEquals(remote.Foreground,OrfenPalette.Get("ModelApiTextBrush")))throw new Exception("Connected API name color should indicate loaded source independently of chat participation");
                     Click(api,true);
                     CheckApiBorder("ModelApiBorderBrush");
                     if(!ReferenceEquals(remote.Foreground,OrfenPalette.Get("ModelApiTextBrush")))throw new Exception("API source name remains colored while participating");
-                    apiConnection.SetValue(window,null);
+                    SetApiReady(false);
                     CheckApiBorder("TextBrush686868");
                     if(!ReferenceEquals(remote.Foreground,OrfenPalette.Get("ModelMutedTextBrush")))throw new Exception("Disconnected API model text should be muted");
                     if(api.Template.FindName("Thumb",api) is not System.Windows.Shapes.Ellipse disconnectedApiDot||
@@ -249,25 +271,28 @@ internal static class ModelPanelUiCheck
                     var activityText=Find<TextBlock>("ActivityStatus");var activityDot=Find<System.Windows.Shapes.Ellipse>("ActivityStatusDot");
                     var activityBorder=Find<Border>("ActivityStatusBorder");
                     var setActivity=typeof(MainWindow).GetMethod("SetModelActivityStatus",BindingFlags.Instance|BindingFlags.NonPublic)!;
+                    void SetActivity(string source,string path,ModelActivityPhase phase,string? queuedSource=null,string? queuedPath=null)
+                        =>setActivity.Invoke(window,new object?[]{source,path,phase,queuedSource,queuedPath,null,null,
+                            ModelIdentity.FromPath(path).Name,queuedPath==null?null:ModelIdentity.FromPath(queuedPath).Name});
                     string savedLanguage=AppText.Language;
                     try
                     {
                         AppText.Language="ru";
-                        setActivity.Invoke(window,new object?[]{ModelSourceKind.OpenAiApi,"openai:gpt-example",ModelActivityPhase.PreparingContext,ModelSourceKind.LocalGguf,"C:\\models\\Qwen-Example.gguf"});
-                        if(activityText.Text!="Подготовка контекста · очередь GGUF"||
+                        SetActivity(ModelSourceKind.OpenAiApi,"gpt-example",ModelActivityPhase.PreparingContext,ModelSourceKind.LocalGguf,"C:\\models\\Qwen-Example.gguf");
+                        if(activityText.Text!="gpt-example · Подготовка контекста · очередь Qwen-Example"||
                            !ReferenceEquals(activityDot.Fill,OrfenPalette.Get("MonitoringContextBrush"))||
                            !activityText.ToolTip!.ToString()!.Contains("gpt-example · Подготовка контекста")||
                            !activityText.ToolTip.ToString()!.Contains("Qwen-Example · Ожидает очереди"))
-                            throw new Exception("Context and queued model states must appear in the existing activity line and tooltip");
+                            throw new Exception($"Context and queued model states must appear in the existing activity line and tooltip: status={activityText.Text}; tooltip={activityText.ToolTip}");
                         AppText.Language="en";
-                        setActivity.Invoke(window,new object?[]{ModelSourceKind.OpenAiApi,"openai:gpt-example",ModelActivityPhase.Generating,null,null});
-                        if(activityText.Text!="Generating"||!ReferenceEquals(activityDot.Fill,OrfenPalette.Get("AgentGenerationPhaseBrush")))
+                        SetActivity(ModelSourceKind.OpenAiApi,"gpt-example",ModelActivityPhase.Generating);
+                        if(activityText.Text!="gpt-example · Generating"||!ReferenceEquals(activityDot.Fill,OrfenPalette.Get("AgentGenerationPhaseBrush")))
                             throw new Exception("EN generation status must keep the existing generation color");
-                        setActivity.Invoke(window,new object?[]{ModelSourceKind.LocalGguf,file,ModelActivityPhase.RunningTools,null,null});
-                        if(activityText.Text!="Running tools"||!ReferenceEquals(activityDot.Fill,OrfenPalette.Get("DevelopmentHighlightBrush")))
+                        SetActivity(ModelSourceKind.LocalGguf,file,ModelActivityPhase.RunningTools);
+                        if(!activityText.Text.EndsWith(" · Running tools",StringComparison.Ordinal)||!ReferenceEquals(activityDot.Fill,OrfenPalette.Get("DevelopmentHighlightBrush")))
                             throw new Exception("Tool execution status must use the existing development highlight");
-                        setActivity.Invoke(window,new object?[]{ModelSourceKind.OpenAiApi,"openai:gpt-example",ModelActivityPhase.Error,null,null});
-                        if(activityText.Text!="Error"||!ReferenceEquals(activityDot.Fill,OrfenPalette.Get("StatusErrorBrush"))||
+                        SetActivity(ModelSourceKind.OpenAiApi,"gpt-example",ModelActivityPhase.Error);
+                        if(!activityText.Text.EndsWith(" · Error",StringComparison.Ordinal)||!ReferenceEquals(activityDot.Fill,OrfenPalette.Get("StatusErrorBrush"))||
                            !ReferenceEquals(activityBorder.Background,OrfenPalette.Get("StatusErrorSurfaceBrush")))
                             throw new Exception("Request error status must retain the existing error surface and color");
                         var colors=new Dictionary<ModelActivityPhase,string>
@@ -284,7 +309,7 @@ internal static class ModelPanelUiCheck
                         };
                         foreach(var (phase,brushKey) in colors)
                         {
-                            setActivity.Invoke(window,new object?[]{ModelSourceKind.LocalGguf,file,phase,null,null});
+                            SetActivity(ModelSourceKind.LocalGguf,file,phase);
                             if(!ReferenceEquals(activityDot.Fill,OrfenPalette.Get(brushKey)))throw new Exception($"Activity phase {phase} should use {brushKey}");
                         }
                     var development=(LaboratoryPanel)Find<LaboratoryPanel>("EmbeddedLaboratory");
@@ -354,23 +379,23 @@ internal static class ModelPanelUiCheck
                        !ReferenceEquals(taskPhase.Foreground,OrfenPalette.Get("NeutralSecondaryBrush")))
                         throw new Exception("Idle task panel should show the loaded-model waiting label without a colored dot");
                     beginTask.Invoke(development,new object?[]{"Task panel fixture",Guid.NewGuid()});
-                    setActivity.Invoke(window,new object?[]{ModelSourceKind.OpenAiApi,"openai:gpt-example",ModelActivityPhase.Processing,ModelSourceKind.LocalGguf,file});
+                    SetActivity(ModelSourceKind.OpenAiApi,"gpt-example",ModelActivityPhase.Processing,ModelSourceKind.LocalGguf,file);
                     if(taskTitle.Text!="Task panel fixture"||taskModel.Text!="gpt-example"||
                        !ReferenceEquals(taskModel.Foreground,OrfenPalette.Get("ModelApiTextBrush"))||taskPhase.Text!="Processing"||
                        taskDot is not null||!ReferenceEquals(taskPhase.Foreground,OrfenPalette.Get("NeutralHeadingBrush"))||nextPrefix.Text!="Next →"||
                        nextModel.Text!="synthetic-panel-model"||!ReferenceEquals(nextModel.Foreground,OrfenPalette.Get("ModelLocalTextBrush"))||
                        step.Visibility!=Visibility.Collapsed||taskClock.Text!="—")
                         throw new Exception("API-to-GGUF task summary should separate current model, phase, next participant and timer");
-                    setActivity.Invoke(window,new object?[]{ModelSourceKind.LocalGguf,file,ModelActivityPhase.Generating,null,null});
+                    SetActivity(ModelSourceKind.LocalGguf,file,ModelActivityPhase.Generating);
                     if(taskModel.Text!="synthetic-panel-model"||!ReferenceEquals(taskModel.Foreground,OrfenPalette.Get("ModelLocalTextBrush"))||
                        taskPhase.Text!="Generating"||taskDot is not null||!ReferenceEquals(taskPhase.Foreground,OrfenPalette.Get("AgentGenerationPhaseBrush"))||
                        nextPrefix.Visibility!=Visibility.Collapsed||step.Text!="Step —")
                         throw new Exception("GGUF generation without a queued participant should show the model source and step placeholder");
-                    setActivity.Invoke(window,new object?[]{ModelSourceKind.LocalGguf,file,ModelActivityPhase.RunningTools,ModelSourceKind.OpenAiApi,"openai:gpt-example"});
+                    SetActivity(ModelSourceKind.LocalGguf,file,ModelActivityPhase.RunningTools,ModelSourceKind.OpenAiApi,"gpt-example");
                     if(taskModel.Text!="synthetic-panel-model"||nextModel.Text!="gpt-example"||
                        !ReferenceEquals(nextModel.Foreground,OrfenPalette.Get("ModelApiTextBrush"))||taskPhase.Text!="Running tools")
                         throw new Exception("GGUF-to-API task summary should color the queued API model independently");
-                    setActivity.Invoke(window,new object?[]{ModelSourceKind.LocalGguf,file,ModelActivityPhase.Generating,null,null});
+                    SetActivity(ModelSourceKind.LocalGguf,file,ModelActivityPhase.Generating);
                     var metricType=typeof(MainWindow).Assembly.GetType("Orfen.TaskMetrics")!;
                     Type MetricList(string item)=>typeof(List<>).MakeGenericType(typeof(MainWindow).Assembly.GetType("Orfen."+item)!);
                     object EmptyMetrics(string item)=>Activator.CreateInstance(MetricList(item))!;
@@ -392,10 +417,10 @@ internal static class ModelPanelUiCheck
                     typeof(LaboratoryPanel).GetMethod("UpdateMetrics",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(development,new[]{MakeMetrics("cancelled",154000d,2)});
                     if(taskPhase.Text!="Cancelled"||taskDot is not null||!ReferenceEquals(taskPhase.Foreground,OrfenPalette.Get("NeutralSecondaryBrush")))
                         throw new Exception("Cancelled task should use the existing neutral stop color");
-                    setActivity.Invoke(window,new object?[]{ModelSourceKind.OpenAiApi,"openai:gpt-example",ModelActivityPhase.Error,null,null});
+                    SetActivity(ModelSourceKind.OpenAiApi,"gpt-example",ModelActivityPhase.Error);
                     if(taskPhase.Text!="Error"||taskDot is not null||!ReferenceEquals(taskPhase.Foreground,OrfenPalette.Get("StatusErrorBrush")))
                         throw new Exception("Task panel should preserve the existing error color");
-                    setActivity.Invoke(window,new object?[]{ModelSourceKind.LocalGguf,file,ModelActivityPhase.PreparingContext,null,null});
+                    SetActivity(ModelSourceKind.LocalGguf,file,ModelActivityPhase.PreparingContext);
                     if(taskClock.Text!="—"||step.Text!="Step —"||taskPhase.Text!="Preparing context")
                         throw new Exception("A new model turn should clear prior timing and step values");
                     string longChat="Long task title "+new string('x',100),longModel=new string('q',100);
@@ -485,7 +510,7 @@ internal static class ModelPanelUiCheck
                     CaptureSummary("task-summary-compact-360.png",360);
                     AppText.Language="ru";development.ApplyLanguage();
                     if(copyMenuButton.Content?.ToString()!="Копировать")throw new Exception("Copy menu button should localize with the development panel");
-                    setActivity.Invoke(window,new object?[]{ModelSourceKind.OpenAiApi,"openai:gpt-example",ModelActivityPhase.Planning,ModelSourceKind.LocalGguf,file});
+                    SetActivity(ModelSourceKind.OpenAiApi,"gpt-example",ModelActivityPhase.Planning,ModelSourceKind.LocalGguf,file);
                     if(taskPhase.Text!="Планирование"||nextPrefix.Text!="Далее →"||
                        !ReferenceEquals(taskModel.Foreground,OrfenPalette.Get("ModelApiTextBrush"))||
                        !ReferenceEquals(nextModel.Foreground,OrfenPalette.Get("ModelLocalTextBrush")))
@@ -502,7 +527,12 @@ internal static class ModelPanelUiCheck
             window.Closed+=(_,_)=>{app.Shutdown();Dispatcher.CurrentDispatcher.BeginInvokeShutdown(DispatcherPriority.Background);};
             window.Show();Dispatcher.Run();
         });
-        try{thread.SetApartmentState(ApartmentState.STA);thread.Start();thread.Join();return result;}
+        try
+        {
+            thread.SetApartmentState(ApartmentState.STA);thread.Start();thread.Join();
+            if(result!=0)return result;
+            return 0;
+        }
         finally{Environment.SetEnvironmentVariable("OPENAI_API_KEY",previousApiKey);}
     }
 }

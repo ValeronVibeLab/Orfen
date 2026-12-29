@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.IO;
 using System.Windows.Documents;
@@ -92,8 +93,9 @@ internal sealed record ModelPanelInfo(
 internal sealed record ContextPanelInfo(string Maximum, string Configured, string Generation,
     string Source, bool HistoryEnabled, string HistoryDescription, string GlobalInstructions, string ChatInstructions);
 internal sealed record MemoryPanelInfo(ChatSession? Chat,string ArchiveRoot);
-internal sealed record InteractionParticipantPanelInfo(string ParticipantId,string ModelName,string SourceKind,
-    string ModelTooltip,bool RuntimeAvailable,bool Connected,bool IsActive,int Order);
+internal sealed record InteractionParticipantPanelInfo(string ParticipantId,string ModelName,string DisplayName,
+    string AutomaticName,string? DisplayNameOverride,string SourceKind,string ModelTooltip,
+    bool RuntimeAvailable,bool Connected,bool IsActive,bool CanEdit,int Order);
 
 internal sealed class ControlPanelView : System.Windows.Controls.UserControl
 {
@@ -173,6 +175,10 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
     readonly Dictionary<string,string> instructionDrafts;
     Dictionary<string,string> originalInstructionDrafts;
     StackPanel? interactionParticipantsPanel;
+    InteractionParticipantPanelInfo[]? lastInteractionParticipants;
+    StackPanel? lastInteractionParticipantsHost;
+    string? lastInteractionParticipantsLanguage;
+    bool rebuildingInteractionParticipants;
     string originalGlobalInstructions,originalChatInstructions;
     bool originalCleanMode,originalInspectorEnabled,originalRemoveMarkdown,originalRemoveEmoji;
     bool originalLocalFullHistory;
@@ -187,6 +193,7 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
         ExecutionOptions!=executionOriginal||!SameModules(Modules,moduleOriginal)||WorkingMemoryChanged;
     internal Func<bool>? ConfirmDiscardInstructions {get;set;}
     internal event Action<string>? ActionRequested;
+    internal Action<string,string?>? ParticipantDisplayNameChanged { get; }
     internal TabControl Tabs=>tabs;
     internal TextBlock LoadError=>loadError!;
     internal bool RemoveMarkdown { get; private set; }
@@ -231,8 +238,10 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
         int apiWorkingContextLimit=65536, int ggufWorkingContextLimit=32768, Func<IReadOnlyDictionary<string,ContextComponent>>? contextComponents=null,
         IReadOnlyDictionary<string,string>? instructionTemplates=null,MemoryPanelInfo? memoryInfo=null,
         IReadOnlyList<InteractionParticipantPanelInfo>? interactionParticipants=null,
-        CpuCalibrationPanelActions? cpuCalibrationActions=null)
+        CpuCalibrationPanelActions? cpuCalibrationActions=null,
+        Action<string,string?>? participantDisplayNameChanged=null)
     {
+        ParticipantDisplayNameChanged=participantDisplayNameChanged;
         instructionDrafts=instructionTemplates==null?new():new(instructionTemplates);
         originalInstructionDrafts=new(instructionDrafts);
         originalGlobalInstructions=contextInfo.GlobalInstructions;originalChatInstructions=contextInfo.ChatInstructions;
@@ -370,21 +379,36 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
     internal void UpdateInteractionParticipants(IReadOnlyList<InteractionParticipantPanelInfo> participants)
     {
         if(interactionParticipantsPanel is not{} host)return;
+        if(ReferenceEquals(lastInteractionParticipantsHost,host)&&string.Equals(lastInteractionParticipantsLanguage,AppText.Language,StringComparison.Ordinal)&&
+            lastInteractionParticipants is not null&&lastInteractionParticipants.SequenceEqual(participants))return;
+        var focusedName=System.Windows.Input.Keyboard.FocusedElement as TextBox;
+        string? editingParticipantId=focusedName?.Tag as string;
+        bool preserveEditing=focusedName is not null&&!string.IsNullOrWhiteSpace(editingParticipantId)&&
+            participants.Any(item=>string.Equals(item.ParticipantId,editingParticipantId,StringComparison.OrdinalIgnoreCase));
+        string? draftText=preserveEditing?focusedName!.Text:null;
+        int selectionStart=preserveEditing?focusedName!.SelectionStart:0;
+        int selectionLength=preserveEditing?focusedName!.SelectionLength:0;
+        lastInteractionParticipants=participants.ToArray();
+        lastInteractionParticipantsHost=host;
+        lastInteractionParticipantsLanguage=AppText.Language;
+        rebuildingInteractionParticipants=true;
         host.Children.Clear();
         if(participants.Count==0)
         {
             host.Children.Add(new TextBlock{Text=AppText.Pick("Нет настроенных участников.","No configured participants."),
                 Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsHintStyle")});
+            rebuildingInteractionParticipants=false;
             return;
         }
         Grid NewRow()
         {
             var grid=new Grid{Margin=new Thickness(0,0,0,3)};
             grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(34)});
-            grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(2.4,GridUnitType.Star)});
-            grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.05,GridUnitType.Star)});
-            grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.25,GridUnitType.Star)});
+            grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.4,GridUnitType.Star)});
+            grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
             grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.1,GridUnitType.Star)});
+            grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+            grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(2.4,GridUnitType.Star)});
             return grid;
         }
         void Cell(Grid row,int column,string text,string brush,string? tooltip=null,bool heading=false)
@@ -400,6 +424,7 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
         Cell(header,2,AppText.Pick("Источник","Source"),"MutedBrush",heading:true);
         Cell(header,3,AppText.Pick("Подключение","Connection"),"MutedBrush",heading:true);
         Cell(header,4,AppText.Pick("Участие","Participation"),"MutedBrush",heading:true);
+        Cell(header,5,AppText.Pick("Имя участника","Participant name"),"MutedBrush",heading:true);
         host.Children.Add(header);
         foreach(var participant in participants)
         {
@@ -421,7 +446,58 @@ internal sealed class ControlPanelView : System.Windows.Controls.UserControl
             Cell(row,3,connection,participant.Connected?"StatusSuccessBrush":"NeutralDisabledBrush");
             Cell(row,4,participant.IsActive?AppText.Pick("Участвует","Included"):AppText.Pick("Выключено","Off"),
                 participant.IsActive?"NeutralActiveBrush":"NeutralDisabledBrush");
+            var nameEditor=new Grid{Margin=new Thickness(4,2,4,2),VerticalAlignment=VerticalAlignment.Center};
+            nameEditor.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+            nameEditor.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+            nameEditor.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+            nameEditor.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+            var nameBox=new TextBox{Text=participant.DisplayNameOverride??string.Empty,Tag=participant.ParticipantId,MinWidth=0,Height=UiLayout.ComboBoxHeight,
+                VerticalContentAlignment=VerticalAlignment.Center,IsEnabled=ParticipantDisplayNameChanged!=null&&participant.CanEdit,
+                Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsTextBoxStyle"),
+                ToolTip=AppText.Pick("Пустое поле использует автоматическое имя","Leave empty to use the automatic name")};
+            AutomationProperties.SetName(nameBox,AppText.Pick($"Пользовательское имя участника {participant.Order}",$"Participant display name override {participant.Order}"));
+            void CommitName()
+            {
+                if(ParticipantDisplayNameChanged==null)return;
+                string? value=string.IsNullOrWhiteSpace(nameBox.Text)?null:nameBox.Text.Trim();
+                string? old=string.IsNullOrWhiteSpace(participant.DisplayNameOverride)?null:participant.DisplayNameOverride.Trim();
+                if(!string.Equals(value,old,StringComparison.Ordinal))ParticipantDisplayNameChanged(participant.ParticipantId,value);
+            }
+            nameBox.LostKeyboardFocus+=(_,_)=>{if(!rebuildingInteractionParticipants)CommitName();};
+            nameBox.PreviewKeyDown+=(_,e)=>
+            {
+                if(e.Key!=System.Windows.Input.Key.Enter)return;
+                e.Handled=true;CommitName();System.Windows.Input.Keyboard.ClearFocus();
+            };
+            Grid.SetColumn(nameBox,0);nameEditor.Children.Add(nameBox);
+            var resetName=new Button{Content="↺",Width=30,MinWidth=30,Height=UiLayout.ComboBoxHeight,Padding=new Thickness(0),
+                Margin=new Thickness(4,0,0,0),Style=OrfenAuxiliaryTheme.ResourceStyle("QuietButton"),
+                IsEnabled=ParticipantDisplayNameChanged!=null&&participant.CanEdit&&!string.IsNullOrWhiteSpace(participant.DisplayNameOverride),
+                ToolTip=AppText.Pick("Сбросить к автоматическому имени","Reset to automatic name")};
+            AutomationProperties.SetName(resetName,resetName.ToolTip.ToString());
+            resetName.Click+=(_,_)=>{nameBox.Text=string.Empty;CommitName();};
+            Grid.SetColumn(resetName,1);nameEditor.Children.Add(resetName);
+            var automatic=new TextBlock{Text=AppText.Pick($"Автоматически: {participant.AutomaticName}",$"Automatic: {participant.AutomaticName}"),
+                Style=OrfenAuxiliaryTheme.ResourceStyle("OrfenSettingsHintStyle"),TextTrimming=TextTrimming.CharacterEllipsis,
+                ToolTip=participant.AutomaticName,Margin=new Thickness(0,2,0,0)};
+            Grid.SetRow(automatic,1);Grid.SetColumnSpan(automatic,2);nameEditor.Children.Add(automatic);
+            Grid.SetColumn(nameEditor,5);row.Children.Add(nameEditor);
             host.Children.Add(row);
+        }
+        rebuildingInteractionParticipants=false;
+        if(preserveEditing&&draftText is not null)
+        {
+            host.Dispatcher.BeginInvoke(DispatcherPriority.Input,new Action(()=>
+            {
+                var editor=host.Children.OfType<Grid>().SelectMany(row=>row.Children.OfType<Grid>())
+                    .SelectMany(grid=>grid.Children.OfType<TextBox>())
+                    .FirstOrDefault(box=>string.Equals(box.Tag as string,editingParticipantId,StringComparison.OrdinalIgnoreCase));
+                if(editor is null||!editor.IsEnabled)return;
+                editor.Text=draftText;
+                editor.Focus();
+                System.Windows.Input.Keyboard.Focus(editor);
+                editor.Select(Math.Clamp(selectionStart,0,editor.Text.Length),Math.Clamp(selectionLength,0,editor.Text.Length-Math.Clamp(selectionStart,0,editor.Text.Length)));
+            }));
         }
     }
 
